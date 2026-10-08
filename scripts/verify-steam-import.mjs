@@ -161,9 +161,8 @@ try {
               provider: 'steam',
               remote_id: p.app_id,
               translation_message: null,
-              supplementation_message: p.hikarinagi_remote_id
-                ? '已关联 Hikarinagi 安利墙 · #897'
-                : 'Steam 资料已准备；未找到唯一的安利墙关联，可手动选择作品。',
+              // 安利墙关联始终开启，准备完成即返回关联结果。
+              supplementation_message: '已关联 Hikarinagi 安利墙 · #897',
             };
             break;
           case 'search_metadata':
@@ -296,12 +295,38 @@ try {
   await page.waitForFunction(
     () => !document.querySelector('.steam-footer .primary-button')?.disabled,
   );
-  await dialog.getByRole('button', { name: '选择安利墙关联' }).first().click();
-  await dialog.getByRole('button', { name: '搜索', exact: true }).click();
-  await dialog.locator('.steam-matches button').click();
-  await dialog
-    .getByText('已关联 Hikarinagi 安利墙 · #897', { exact: true })
-    .waitFor();
+  assert.equal(
+    await dialog.getByRole('button', { name: '选择安利墙关联' }).count(),
+    0,
+    'manual wall binding is gone',
+  );
+  assert.equal(
+    await dialog.locator('.steam-supplement').count(),
+    0,
+    'auto binding toggle is gone',
+  );
+  assert.equal(
+    await dialog.locator('.steam-lead, .steam-steps').count(),
+    0,
+    'lead copy and steps are gone',
+  );
+  assert.equal(
+    await dialog.locator('.steam-note').count(),
+    0,
+    'preparation note is not shown after fetching Steam data',
+  );
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.__STEAM_TEST__.calls.filter(
+          (c) =>
+            c.command === 'prepare_steam_import' &&
+            c.payload?.match_hikarinagi !== true,
+        ).length,
+    ),
+    0,
+    'auto wall binding is always enabled',
+  );
   for (const [theme, width, height] of [
     ['light', 1440, 1000],
     ['dark', 1024, 768],

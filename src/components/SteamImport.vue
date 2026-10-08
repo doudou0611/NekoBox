@@ -13,13 +13,11 @@ import {
 } from '../stores/library';
 import type { SteamLocalGame } from '../types/api';
 import type { ImportPreparation } from '../types/importPreparation';
-import type { MetadataCandidate } from '../types/domain';
 interface Row extends SteamLocalGame {
   selected: boolean;
   preparation?: ImportPreparation;
   failure: string;
   localOnly: boolean;
-  community?: string;
 }
 const dialog = ref<HTMLDialogElement>();
 const rows = ref<Row[]>([]),
@@ -28,18 +26,14 @@ const rows = ref<Row[]>([]),
   query = ref('');
 const phase = ref<'scan' | 'review'>('scan'),
   busy = ref<'scan' | 'prepare' | 'commit' | ''>('');
-const supplement = ref(true),
-  libraryCount = ref(0),
+// 安利墙自动关联始终开启：作品资料以 Steam 为准，只关联唯一同名作品。
+const supplement = true;
+const libraryCount = ref(0),
   completed = ref(0),
   progress = ref(0);
-const matching = ref<Row>(),
-  matchQuery = ref(''),
-  matches = ref<MetadataCandidate[]>([]),
-  searching = ref(false);
 let owner = 0,
   batch = '',
-  path = '',
-  searchOwner = 0;
+  path = '';
 const selected = computed(() =>
   rows.value.filter((r) => r.selected && !r.existing_game_id),
 );
@@ -63,7 +57,6 @@ async function clean() {
 async function close() {
   if (busy.value === 'commit') return;
   ++owner;
-  ++searchOwner;
   local.steam_import_open = false;
   try {
     await clean();
@@ -78,7 +71,6 @@ async function scan() {
   warnings.value = [];
   libraryCount.value = 0;
   error.value = '';
-  matching.value = undefined;
   try {
     await clean();
     const result = await api(
@@ -126,7 +118,7 @@ function selectVisible(value: boolean) {
   for (const row of visible.value)
     if (!row.existing_game_id) row.selected = value;
 }
-async function prepare(targets = selected.value, community?: string) {
+async function prepare(targets = selected.value) {
   if (busy.value) return;
   const token = owner;
   busy.value = 'prepare';
@@ -143,30 +135,19 @@ async function prepare(targets = selected.value, community?: string) {
     }
     for (const row of targets) {
       if (token !== owner) return;
-      if (row.preparation && !community) {
+      if (row.preparation) {
         progress.value++;
         continue;
       }
       row.failure = '';
       try {
-        if (community && row.preparation) {
-          const old = row.preparation.preparation_id;
-          row.preparation = undefined;
-          await api('discard_import_metadata', { preparation_ids: [old] });
-        }
-        const binding = community ?? row.community;
         const prepared = await api('prepare_steam_import', {
           app_id: row.app_id,
           directory: row.directory,
           batch_id: batch,
-          match_hikarinagi: supplement.value,
-          ...(binding ? { hikarinagi_remote_id: binding } : {}),
+          match_hikarinagi: supplement,
         });
         if (token !== owner) return;
-        if (row.preparation)
-          await api('discard_import_metadata', {
-            preparation_ids: [row.preparation.preparation_id],
-          });
         row.preparation = prepared;
         row.localOnly = false;
       } catch (e) {
@@ -213,61 +194,12 @@ async function importSelected() {
     busy.value = '';
   }
 }
-function openMatching(row: Row) {
-  matching.value = row;
-  matchQuery.value = row.preparation?.title ?? row.name;
-  matches.value = [];
-  error.value = '';
-}
-async function searchCommunity() {
-  if (!matchQuery.value.trim()) return;
-  const token = ++searchOwner;
-  searching.value = true;
-  error.value = '';
-  try {
-    const result = await api('search_metadata', {
-      query: matchQuery.value.trim(),
-      providers: ['hikarinagi'],
-      manual: true,
-      cache: false,
-    });
-    if (token === searchOwner && local.steam_import_open)
-      matches.value = result;
-  } catch (e) {
-    if (token === searchOwner) error.value = errorText(e);
-  } finally {
-    if (token === searchOwner) searching.value = false;
-  }
-}
-async function chooseCommunity(candidate: MetadataCandidate) {
-  const row = matching.value;
-  if (!row) return;
-  matching.value = undefined;
-  row.community = candidate.remote_id;
-  await prepare([row], candidate.remote_id);
-}
-watch(supplement, async () => {
-  const ids = rows.value.flatMap((r) =>
-    r.preparation ? [r.preparation.preparation_id] : [],
-  );
-  for (const row of rows.value) {
-    row.preparation = undefined;
-    row.failure = '';
-  }
-  if (ids.length)
-    try {
-      await api('discard_import_metadata', { preparation_ids: ids });
-    } catch (e) {
-      error.value = errorText(e);
-    }
-});
 watch(
   () => local.steam_import_open,
   async (value) => {
     if (value) {
       query.value = '';
       path = '';
-      searching.value = false;
       await nextTick();
       dialog.value?.showModal();
       await scan();
@@ -276,7 +208,6 @@ watch(
 );
 onBeforeUnmount(() => {
   ++owner;
-  ++searchOwner;
   void clean().catch(() => {});
 });
 </script>
@@ -308,13 +239,6 @@ onBeforeUnmount(() => {
           <PreviewIcon name="close" />
         </button>
       </header>
-      <p class="steam-lead">把 Steam 中的喜欢，带进你的游戏库。</p>
-      <div class="steam-steps" aria-label="导入步骤">
-        <span class="active">01 选择作品</span><i></i
-        ><span :class="{ active: rows.some((r) => r.preparation) }"
-          >02 准备资料</span
-        ><i></i><span :class="{ active: completed > 0 }">03 确认入库</span>
-      </div>
       <div class="steam-tools">
         <button class="quiet-button" :disabled="!!busy" @click="chooseLibrary">
           <PreviewIcon name="folder" :size="16" />选择其他库</button
@@ -398,34 +322,20 @@ onBeforeUnmount(() => {
                   }}</span></span
                 ></label
               >
-              <p
-                v-if="row.preparation?.supplementation_message"
-                class="steam-note"
-              >
-                {{ row.preparation.supplementation_message }}
-              </p>
               <p v-if="row.failure" class="steam-failure" role="alert">
                 {{ row.failure }}
               </p>
               <div
-                v-if="!row.existing_game_id && row.selected"
+                v-if="!row.existing_game_id && row.selected && row.failure"
                 class="steam-row-actions"
               >
                 <button
-                  v-if="row.preparation && supplement"
-                  class="quiet-button"
-                  :disabled="!!busy"
-                  @click="openMatching(row)"
-                >
-                  选择安利墙关联</button
-                ><button
-                  v-if="row.failure"
                   class="quiet-button"
                   :disabled="!!busy"
                   @click="prepare([row])"
                 >
                   重试准备</button
-                ><label v-if="row.failure && !row.preparation"
+                ><label v-if="!row.preparation"
                   ><input
                     v-model="row.localOnly"
                     type="checkbox"
@@ -438,64 +348,8 @@ onBeforeUnmount(() => {
               没有符合搜索的作品。
             </p>
           </div>
-          <label class="steam-supplement"
-            ><input
-              v-model="supplement"
-              type="checkbox"
-              :disabled="!!busy"
-            /><span
-              >自动关联 Hikarinagi 安利墙<small
-                >作品资料、简介与封面以 Steam
-                为准。只自动关联唯一同名作品。</small
-              ></span
-            ></label
-          >
         </section>
       </Transition>
-      <section
-        v-if="matching"
-        class="steam-matching"
-        aria-label="选择安利墙作品"
-      >
-        <header>
-          <strong>关联安利墙 · {{ matching.name }}</strong
-          ><button
-            class="import-close"
-            aria-label="关闭关联选择"
-            @click="
-              matching = undefined;
-              ++searchOwner;
-              searching = false;
-            "
-          >
-            <PreviewIcon name="close" :size="16" />
-          </button>
-        </header>
-        <form @submit.prevent="searchCommunity">
-          <input
-            v-model="matchQuery"
-            aria-label="安利墙作品名称"
-            placeholder="输入作品名称"
-          /><button class="secondary-button" :disabled="searching">
-            {{ searching ? '搜索中…' : '搜索' }}
-          </button>
-        </form>
-        <div class="steam-matches">
-          <button
-            v-for="candidate in matches"
-            :key="candidate.remote_id"
-            class="quiet-button"
-            @click="chooseCommunity(candidate)"
-          >
-            <strong>{{ candidate.title }}</strong
-            ><small>{{ candidate.subtitle }} · #{{ candidate.remote_id }}</small
-            ><PreviewIcon name="arrow" :size="16" />
-          </button>
-          <p v-if="!searching && !matches.length" class="steam-note">
-            搜索后选择对应作品。此关联仅用于安利墙。
-          </p>
-        </div>
-      </section>
       <details v-if="warnings.length" class="steam-warnings">
         <summary>{{ warnings.length }} 条扫描提示</summary>
         <p v-for="warning in warnings" :key="warning">{{ warning }}</p>
@@ -543,11 +397,8 @@ onBeforeUnmount(() => {
   overflow: auto;
 }
 .steam-head,
-.steam-lead,
-.steam-steps,
 .steam-tools,
-.steam-footer,
-.steam-supplement {
+.steam-footer {
   flex-shrink: 0;
 }
 .steam-review {
@@ -570,17 +421,8 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 @media (max-height: 650px) {
-  .steam-lead {
-    display: none;
-  }
-  .steam-steps {
-    padding: 8px 0;
-  }
   .steam-tools {
     padding-bottom: 8px;
-  }
-  .steam-supplement small {
-    display: none;
   }
   .steam-footer {
     margin-top: 10px;
@@ -592,8 +434,7 @@ onBeforeUnmount(() => {
 .steam-tools,
 .steam-selection,
 .steam-footer,
-.steam-footer-buttons,
-.steam-steps {
+.steam-footer-buttons {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -616,23 +457,6 @@ onBeforeUnmount(() => {
   background: var(--accent-wash);
   box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 5%, transparent);
 }
-.steam-lead {
-  margin: 18px 0;
-  color: var(--muted);
-}
-.steam-steps {
-  font-size: 11px;
-  color: var(--muted);
-  padding: 12px 0 20px;
-}
-.steam-steps .active {
-  color: var(--accent);
-}
-.steam-steps i {
-  width: 24px;
-  height: 1px;
-  background: var(--border);
-}
 .steam-tools {
   flex-wrap: wrap;
   padding-bottom: 16px;
@@ -645,8 +469,7 @@ onBeforeUnmount(() => {
 .steam-selection {
   margin-bottom: 12px;
 }
-.steam-selection input,
-.steam-matching input {
+.steam-selection input {
   min-width: 0;
   flex: 1;
   padding: 10px 14px;
@@ -725,12 +548,6 @@ input[type='checkbox'] {
   font-size: 10px;
   color: var(--accent);
 }
-.steam-note {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.65;
-  margin: 8px 0 0 80px;
-}
 .steam-failure {
   color: var(--danger);
   font-size: 12px;
@@ -749,19 +566,6 @@ input[type='checkbox'] {
 .steam-row-actions .quiet-button {
   padding: 5px 0;
   font-size: 11px;
-}
-.steam-supplement {
-  display: flex;
-  gap: 10px;
-  margin-top: 16px;
-  font-size: 12px;
-}
-.steam-supplement small {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 5px;
-  line-height: 1.6;
 }
 .steam-empty {
   display: grid;
@@ -818,37 +622,6 @@ input[type='checkbox'] {
 .steam-warnings p {
   line-height: 1.6;
 }
-.steam-matching {
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  padding: 14px;
-  border-radius: 14px;
-  background: var(--accent-wash);
-}
-.steam-matching header,
-.steam-matching form {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.steam-matches {
-  max-height: 170px;
-  overflow: auto;
-}
-.steam-matches button {
-  display: flex;
-  gap: 10px;
-  text-align: left;
-  width: 100%;
-}
-.steam-matches small {
-  color: var(--muted);
-}
-.steam-matching .steam-note {
-  margin-left: 0;
-}
 .steam-stage-enter-active,
 .steam-stage-leave-active {
   transition:
@@ -886,18 +659,8 @@ input[type='checkbox'] {
   .steam-row-choice {
     gap: 9px;
   }
-  .steam-note,
   .steam-row-actions {
     margin-left: 0;
-  }
-  .steam-steps {
-    gap: 8px;
-  }
-  .steam-steps i {
-    width: 12px;
-  }
-  .steam-matches button {
-    flex-wrap: wrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {
