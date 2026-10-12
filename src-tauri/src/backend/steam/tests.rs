@@ -4,14 +4,17 @@ use sha2::{Digest, Sha256};
 use std::fs;
 
 #[test]
-fn parses_localized_fields_and_rejects_wrong_identity() {
+fn store_details_only_supply_a_name_and_identity() {
     let data = serde_json::json!({"123":{"success":true,"data":{"steam_appid":123,"name":"作品","short_description":"<p>中文 &amp; 简介</p>","developers":["开发商"],"publishers":["发行商"],"release_date":{"date":"2024年7月13日"},"metacritic":{"score":85}}}});
-    let fields = fields(details(&data, "123").unwrap());
-    assert!(fields.contains(&("description".into(), "中文 & 简介".into())));
-    assert!(fields.contains(&("release_date".into(), "2024-07-13".into())));
-    assert!(fields.contains(&("source_rating".into(), "8.50".into())));
-    assert!(details(&data, "999").is_err());
+    let data = details(&data, "123").unwrap();
+    // Steam text stays out of the projection: only the name crosses over.
+    assert_eq!(text(data, "name").as_deref(), Some("作品"));
     assert!(details(&serde_json::json!({"123":{"success":false}}), "123").is_err());
+    assert!(details(
+        &serde_json::json!({"999":{"success":true,"data":{"steam_appid":999,"name":"x"}}}),
+        "123"
+    )
+    .is_err());
 }
 #[test]
 fn modern_covers_use_hashed_assets_with_trusted_host_only() {
@@ -23,6 +26,91 @@ fn modern_covers_use_hashed_assets_with_trusted_host_only() {
     assert!(!trusted_steam_image(
         "https://user@cdn.akamai.steamstatic.com/steam/apps/123/a.jpg"
     ));
+}
+#[test]
+fn store_details_retry_an_explicit_region_without_changing_language_or_identity() {
+    let mut requests = Vec::new();
+    let data = store_details_with("1044620", |url| {
+        requests.push(url.to_owned());
+        if url.ends_with("cc=cn") {
+            return Ok(serde_json::json!({"1044620":{"success":false}}));
+        }
+        Ok(serde_json::json!({"1044620":{"success":true,"data":{
+            "steam_appid":1044620,"name":"苍之彼方的四重奏"
+        }}}))
+    })
+    .unwrap();
+    assert_eq!(text(&data, "name").as_deref(), Some("苍之彼方的四重奏"));
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].ends_with("appids=1044620&l=schinese&cc=cn"));
+    assert!(requests[1].ends_with("appids=1044620&l=schinese&cc=us"));
+    assert!(store_details_with("1044620", |_| Ok(serde_json::json!({
+        "1044620":{"success":true,"data":{"steam_appid":123,"name":"Other game"}}
+    })))
+    .is_err());
+}
+
+#[test]
+fn store_details_stop_after_success_or_cancellation() {
+    let mut calls = 0;
+    store_details_with("123", |_| {
+        calls += 1;
+        Ok(serde_json::json!({"123":{"success":true,"data":{"steam_appid":123,"name":"作品"}}}))
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    calls = 0;
+    let error = store_details_with("123", |_| {
+        calls += 1;
+        Err(ServiceError(ErrorCode::Cancelled, "已取消"))
+    })
+    .unwrap_err();
+    assert_eq!(error.0, ErrorCode::Cancelled);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn steam_fastly_images_require_exact_official_hosts_and_asset_paths() {
+    for host in [
+        "shared.fastly.steamstatic.com",
+        "store.fastly.steamstatic.com",
+    ] {
+        assert!(trusted_steam_image(&format!(
+            "https://{host}/store_item_assets/steam/apps/1044620/library.jpg"
+        )));
+        assert!(!trusted_steam_image(&format!(
+            "https://{host}.evil.test/store_item_assets/steam/apps/1044620/library.jpg"
+        )));
+        assert!(!trusted_steam_image(&format!(
+            "http://{host}/steam/apps/1044620/library.jpg"
+        )));
+        assert!(!trusted_steam_image(&format!(
+            "https://{host}/untrusted.jpg"
+        )));
+    }
+}
+
+#[test]
+#[ignore = "requires live Steam public APIs; isolated temporary library only"]
+fn live_aokana_steam_name_and_cover() {
+    let (root, b, _) = fixture();
+    let http = client().unwrap();
+    let data = store_details_with("1044620", |url| json(&b, &http, url)).unwrap();
+    assert_eq!(text(&data, "name").as_deref(), Some("苍之彼方的四重奏"));
+    let cover = store_cover(&b, &http, "1044620", &data).unwrap();
+    let path = b.data_directory.join(&cover);
+    let image = image::open(&path).unwrap();
+    assert!(
+        image.height() > image.width(),
+        "Steam library capsule should be portrait"
+    );
+    println!(
+        "1044620: 苍之彼方的四重奏; cached Steam cover {}x{}",
+        image.width(),
+        image.height()
+    );
+    drop(b);
+    fs::remove_dir_all(root).unwrap();
 }
 fn fixture() -> (PathBuf, Backend, String) {
     let root = std::env::temp_dir().join(format!("nb-steam-{}", id()));
@@ -66,15 +154,13 @@ fn prepared(b: &Backend, directory: &str, batch: &str) -> import_metadata::Prepa
             )?;
             stage
                 .database()?
-                .set_metadata_priority(&q.game_id, &["steam".into()])?;
+                .set_metadata_priority(&q.game_id, &["steam".into(), "hikarinagi".into()])?;
             stage.database()?.apply_remote_fields(
                 &q.game_id,
                 "steam",
                 "123",
                 &[
                     ("title".into(), "Steam 中文作品".into()),
-                    ("description".into(), "Steam 简介".into()),
-                    ("developer".into(), "Steam 开发商".into()),
                     ("cover_path".into(), relative),
                 ],
                 &[],
@@ -114,8 +200,8 @@ fn steam_preparation_is_isolated_and_commit_preserves_primary_metadata_and_ident
     .unwrap()
     .game;
     assert_eq!(game.summary.title, "Steam 中文作品");
-    assert_eq!(game.description.as_deref(), Some("Steam 简介"));
-    assert_eq!(game.summary.developer.as_deref(), Some("Steam 开发商"));
+    assert_eq!(game.description, None);
+    assert_eq!(game.summary.developer, None);
     assert!(game.summary.installations[0].can_launch());
     assert_eq!(
         game.summary.installations[0].steam_app_id.as_deref(),
@@ -146,7 +232,7 @@ fn steam_preparation_is_isolated_and_commit_preserves_primary_metadata_and_ident
     )
     .unwrap();
     let rebound = b.database().unwrap().get_game(&game.summary.id).unwrap();
-    assert_eq!(rebound.description, game.description);
+    // The Steam name still owns the display title after a later wall binding.
     assert_eq!(rebound.summary.title, game.summary.title);
     let sources = b
         .database()
@@ -240,7 +326,7 @@ fn multiple_libraries_deduplicate_ids_and_show_corrupt_manifest_warnings_without
 }
 #[test]
 #[ignore = "requires live Steam public APIs; isolated temporary library only"]
-fn live_steam_metadata_uses_store_cover_and_never_writes_real_library() {
+fn live_steam_metadata_only_claims_name_and_cover() {
     let (root, b, directory) = fixture();
     let game = b
         .database()
@@ -263,18 +349,20 @@ fn live_steam_metadata_uses_store_cover_and_never_writes_real_library() {
             manual: false,
             title_hint: None,
         },
-        None,
-        false,
     )
     .unwrap();
     let detail = b.database().unwrap().get_game(&game).unwrap();
     assert!(detail.summary.title.to_lowercase().contains("atri"));
-    assert!(detail.description.as_deref().is_some_and(|s| !s.is_empty()));
     assert!(b
         .data_directory
         .join(detail.summary.cover_url.unwrap())
         .is_file());
-    assert!(detail.metadata.iter().all(|f| f.provider == "steam"));
+    // Steam contributes a name and a cover only; anything else comes from the scrapers.
+    assert!(detail
+        .metadata
+        .iter()
+        .filter(|f| f.provider == "steam")
+        .all(|f| matches!(f.field.as_str(), "title" | "cover_path")));
     assert!(
         !modern_covers(&b, &client().unwrap(), "1230140")
             .unwrap()
@@ -282,42 +370,67 @@ fn live_steam_metadata_uses_store_cover_and_never_writes_real_library() {
         "modern StoreBrowse capsule available"
     );
     println!(
-        "Steam live metadata and cached cover verified: {}",
+        "Steam name and cover verified without claiming store text: {}",
         detail.summary.title
     );
     drop(b);
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
-fn only_unique_exact_community_names_are_bound() {
-    let candidate = |id: &str, title: &str| {
-        serde_json::from_value::<crate::domain::models::MetadataCandidate>(serde_json::json!({"provider":"hikarinagi","remote_id":id,"title":title,"subtitle":null,"cover_url":null,"confidence":1.0,"matched_fields":["title"],"explanation":"fixture","fetched_at":now(),"cached":false})).unwrap()
-    };
-    let aliases = vec!["ATRI -My Dear Moments-".into()];
-    assert_eq!(
-        unique_community_id(&aliases, &[candidate("897", "ATRI My Dear Moments")]).as_deref(),
-        Some("897")
-    );
-    assert!(unique_community_id(&aliases, &[candidate("897", "ATRI fan disc")]).is_none());
-    assert!(unique_community_id(
-        &aliases,
-        &[
-            candidate("897", "ATRI My Dear Moments"),
-            candidate("898", "ATRI My Dear Moments")
-        ]
-    )
-    .is_none());
-    assert_eq!(
-        unique_community_id(
-            &aliases,
-            &[
-                candidate("897", "ATRI My Dear Moments"),
-                candidate("897", "ATRI My Dear Moments")
-            ]
+fn store_name_and_cover_win_over_later_source_fields() {
+    let (root, b, directory) = fixture();
+    let game = b
+        .database()
+        .unwrap()
+        .import_installation(
+            &directory,
+            "作品",
+            None,
+            crate::domain::protocol::InstallSource::Manual,
+            &[],
+            "",
         )
-        .as_deref(),
-        Some("897")
-    );
+        .unwrap();
+    let mut order = vec!["steam".to_owned()];
+    order.extend(metadata_sources::get(&b).unwrap().enabled());
+    b.database()
+        .unwrap()
+        .set_metadata_priority(&game, &order)
+        .unwrap();
+    b.database()
+        .unwrap()
+        .apply_remote_fields(
+            &game,
+            "steam",
+            "123",
+            &[("title".into(), "Steam 商店名".into())],
+            &[],
+            &now(),
+            true,
+        )
+        .unwrap();
+    b.database()
+        .unwrap()
+        .apply_remote_fields(
+            &game,
+            "hikarinagi",
+            "897",
+            &[
+                ("title".into(), "安利墙译名".into()),
+                ("description".into(), "安利墙简介".into()),
+                ("developer".into(), "安利墙开发商".into()),
+            ],
+            &[],
+            &now(),
+            true,
+        )
+        .unwrap();
+    let detail = b.database().unwrap().get_game(&game).unwrap();
+    assert_eq!(detail.summary.title, "Steam 商店名");
+    assert_eq!(detail.description.as_deref(), Some("安利墙简介"));
+    assert_eq!(detail.summary.developer.as_deref(), Some("安利墙开发商"));
+    drop(b);
+    fs::remove_dir_all(root).unwrap();
 }
 #[test]
 fn local_only_steam_entry_can_later_receive_store_data_without_freezing_manifest_title() {

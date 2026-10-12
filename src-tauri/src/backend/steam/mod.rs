@@ -1,10 +1,7 @@
 //! Task-local Steam metadata. Community bindings never project catalog fields.
 pub mod scan;
 use super::*;
-use crate::domain::{
-    models::GameDetail,
-    requests::{ConfirmMetadataMatchRequest, SearchMetadataRequest},
-};
+use crate::domain::{models::GameDetail, requests::ConfirmMetadataMatchRequest};
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,13 +12,6 @@ pub struct PrepareRequest {
     pub app_id: String,
     pub directory: String,
     pub batch_id: String,
-    #[serde(default = "default_true")]
-    pub match_hikarinagi: bool,
-    #[serde(default)]
-    pub hikarinagi_remote_id: Option<String>,
-}
-fn default_true() -> bool {
-    true
 }
 #[derive(Deserialize)]
 pub struct ImportRequest {
@@ -47,14 +37,7 @@ pub fn prepare(b: &Backend, q: PrepareRequest) -> Result<import_metadata::Prepar
             provider: "steam".into(),
             remote_id: q.app_id,
         },
-        |stage, request| {
-            confirm(
-                stage,
-                request,
-                q.hikarinagi_remote_id.as_deref(),
-                q.match_hikarinagi,
-            )
-        },
+        confirm,
     )
 }
 pub fn import(b: &Backend, q: ImportRequest) -> Result<ImportResult> {
@@ -140,89 +123,21 @@ fn text(value: &Value, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
         .map(str::to_owned)
 }
-fn plain_text(html: &str) -> String {
-    let html = html
-        .replace("<br>", "\n")
-        .replace("<br />", "\n")
-        .replace("</p>", "\n\n");
-    let mut inside = false;
-    html.chars()
-        .filter(|c| match c {
-            '<' => {
-                inside = true;
-                false
-            }
-            '>' => {
-                inside = false;
-                false
-            }
-            _ => !inside,
-        })
-        .collect::<String>()
-        .replace("&nbsp;", " ")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-        .trim()
-        .to_owned()
-}
-fn date(value: &str) -> Option<String> {
-    let normalized = value.replace(['年', '月'], "-").replace(['日', ' '], "");
-    for format in ["%Y-%m-%d", "%Y/%m/%d"] {
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(&normalized, format) {
-            return Some(date.to_string());
+// An implicit region can hide an otherwise available game (for example 1044620).
+// Keep the requested language while retrying an explicit alternate storefront.
+fn store_details_with(app_id: &str, mut fetch: impl FnMut(&str) -> Result<Value>) -> Result<Value> {
+    let mut failure = None;
+    for country in ["cn", "us"] {
+        let url = format!(
+            "https://store.steampowered.com/api/appdetails?appids={app_id}&l=schinese&cc={country}"
+        );
+        match fetch(&url).and_then(|payload| details(&payload, app_id).cloned()) {
+            Ok(data) => return Ok(data),
+            Err(error) if error.0 == ErrorCode::Cancelled => return Err(error),
+            Err(error) => failure = Some(error),
         }
     }
-    for format in ["%b %d, %Y", "%d %b, %Y", "%B %d, %Y", "%d %B, %Y"] {
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(value.trim(), format) {
-            return Some(date.to_string());
-        }
-    }
-    None
-}
-fn fields(data: &Value) -> Vec<(String, String)> {
-    let list = |key| {
-        data.get(key).and_then(Value::as_array).map(|v| {
-            v.iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join("、")
-        })
-    };
-    let tags = data.get("genres").and_then(Value::as_array).map(|v| {
-        v.iter()
-            .filter_map(|v| text(v, "description"))
-            .filter_map(|tag| localized_source_tag(&tag))
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
-    let rating = data
-        .pointer("/metacritic/score")
-        .and_then(Value::as_f64)
-        .filter(|v| *v > 0.0 && *v <= 100.0)
-        .map(|v| format!("{:.2}", v / 10.0));
-    [
-        ("title", text(data, "name")),
-        ("developer", list("developers")),
-        ("publisher", list("publishers")),
-        (
-            "description",
-            text(data, "short_description").map(|s| plain_text(&s)),
-        ),
-        (
-            "release_date",
-            data.pointer("/release_date/date")
-                .and_then(Value::as_str)
-                .and_then(date),
-        ),
-        ("source_tags", tags),
-        ("source_rating", rating),
-    ]
-    .into_iter()
-    .filter_map(|(key, v)| v.filter(|v| !v.is_empty()).map(|v| (key.into(), v)))
-    .collect()
+    Err(failure.unwrap())
 }
 pub(crate) fn trusted_steam_image(url: &str) -> bool {
     let Ok(value) = reqwest::Url::parse(url) else {
@@ -239,6 +154,8 @@ pub(crate) fn trusted_steam_image(url: &str) -> bool {
                     | "shared.akamai.steamstatic.com"
                     | "cdn.cloudflare.steamstatic.com"
                     | "shared.cloudflare.steamstatic.com"
+                    | "shared.fastly.steamstatic.com"
+                    | "store.fastly.steamstatic.com"
                     | "steamcdn-a.akamaihd.net"
             )
         )
@@ -291,33 +208,6 @@ fn modern_covers(b: &Backend, http: &Client, id: &str) -> Result<Vec<String>> {
         .flat_map(|item| asset_covers(item, id))
         .collect())
 }
-fn exact(value: &str) -> String {
-    value
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-fn unique_community_id(
-    aliases: &[String],
-    candidates: &[crate::domain::models::MetadataCandidate],
-) -> Option<String> {
-    let mut ids = candidates
-        .iter()
-        .filter(|c| {
-            aliases.iter().any(|a| {
-                let key = exact(a);
-                !key.is_empty()
-                    && (key == exact(&c.title)
-                        || c.subtitle.as_ref().is_some_and(|s| key == exact(s)))
-            })
-        })
-        .map(|c| c.remote_id.clone())
-        .collect::<Vec<_>>();
-    ids.sort();
-    ids.dedup();
-    (ids.len() == 1).then(|| ids[0].clone())
-}
 pub(crate) fn bind_community(b: &Backend, game_id: &str, remote_id: &str) -> Result<()> {
     if remote_id.is_empty()
         || remote_id.len() > 20
@@ -337,40 +227,64 @@ pub(crate) fn bind_community(b: &Backend, game_id: &str, remote_id: &str) -> Res
     )?;
     Ok(())
 }
-/// The caller owns an isolated repository; the real library has no writes here.
-pub(crate) fn confirm(
-    b: &Backend,
-    q: &ConfirmMetadataMatchRequest,
-    community_id: Option<&str>,
-    supplement: bool,
-) -> Result<Option<String>> {
+/// Only the Steam name and cover are authoritative here. Every other field is
+/// scraped from the enabled sources in their configured order, like HIKARI FIELD.
+pub(crate) fn confirm(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<Option<String>> {
     scan::app_id(&q.remote_id)?;
     let http = client()?;
-    let url = format!(
-        "https://store.steampowered.com/api/appdetails?appids={}&l=schinese",
-        q.remote_id
-    );
-    let payload = json(b, &http, &url)?;
-    let data = details(&payload, &q.remote_id)?;
-    let title = text(data, "name").ok_or_else(|| invalid("Steam 游戏标题为空。"))?;
-    b.database()?
-        .set_metadata_priority(&q.game_id, &["steam".into()])?;
-    let mut fields = fields(data);
-    let fetched = now();
-    let mut cover = None;
-    let mut cover_failure = None;
+    let data = store_details_with(&q.remote_id, |url| json(b, &http, url))?;
+    let title = text(&data, "name").ok_or_else(|| invalid("Steam 游戏标题为空。"))?;
+    let cover = match store_cover(b, &http, &q.remote_id, &data) {
+        Ok(cover) => Some(cover),
+        Err(e) if e.0 == ErrorCode::Cancelled => return Err(e),
+        Err(_) => None,
+    };
+    let mut order = vec!["steam".to_owned()];
+    order.extend(metadata_sources::get(b)?.enabled());
+    b.database()?.set_metadata_priority(&q.game_id, &order)?;
+    let mut fields = vec![("title".to_owned(), title.clone())];
+    if let Some(path) = cover {
+        fields.push(("cover_path".to_owned(), path));
+    }
+    b.database()?.apply_remote_fields(
+        &q.game_id,
+        "steam",
+        &q.remote_id,
+        &fields,
+        &[],
+        &now(),
+        true,
+    )?;
+    let result = metadata_sources::confirm(
+        b,
+        &ConfirmMetadataMatchRequest {
+            title_hint: Some(title),
+            game_id: q.game_id.clone(),
+            provider: "steam".into(),
+            remote_id: q.remote_id.clone(),
+            manual: false,
+        },
+    )?;
+    let snapshot = b.database()?.prepared_metadata(&q.game_id)?;
+    if import_metadata::validate_cover(b, &snapshot.cover_path).is_err() {
+        return Err(invalid("Steam 封面未能保存，请重试刮削。"));
+    }
+    Ok(result.supplementation_message)
+}
+/// Store art is the only Steam field with a fallback chain; text stays out of it.
+fn store_cover(b: &Backend, http: &Client, app_id: &str, data: &Value) -> Result<String> {
     let mut candidates = vec![
         Some(format!(
             "https://cdn.akamai.steamstatic.com/steam/apps/{}/library_600x900_schinese.jpg",
-            q.remote_id
+            app_id
         )),
         Some(format!(
             "https://cdn.akamai.steamstatic.com/steam/apps/{}/library_600x900.jpg",
-            q.remote_id
+            app_id
         )),
         text(data, "header_image"),
     ];
-    match modern_covers(b, &http, &q.remote_id) {
+    match modern_covers(b, http, app_id) {
         Ok(urls) => {
             candidates.splice(0..0, urls.into_iter().map(Some));
         }
@@ -380,6 +294,7 @@ pub(crate) fn confirm(
             }
         }
     }
+    let mut failure = None;
     for url in candidates
         .into_iter()
         .flatten()
@@ -387,80 +302,16 @@ pub(crate) fn confirm(
     {
         active(b)?;
         match bangumi::cache_image_for(b, "steam", &url) {
-            Ok(path) => {
-                cover = Some(path);
-                fields.push(("cover_url".into(), url));
-                break;
-            }
+            Ok(path) => return Ok(path),
             Err(e) => {
                 if e.0 == ErrorCode::Cancelled {
                     return Err(e);
                 }
-                cover_failure = Some(e);
+                failure = Some(e);
             }
         }
     }
-    let cover = cover
-        .ok_or_else(|| cover_failure.unwrap_or(invalid("Steam 封面未能保存，请重试刮削。")))?;
-    fields.push(("cover_path".into(), cover));
-    let cap = app_settings::get(b)?.tag_limit;
-    b.database()?.apply_remote_fields(
-        &q.game_id,
-        "steam",
-        &q.remote_id,
-        &fields,
-        &[],
-        &fetched,
-        true,
-    )?;
-    b.database()?.limit_source_tags(&q.game_id, cap)?;
-    if !supplement {
-        return Ok(Some("已使用 Steam 资料；安利墙自动关联已关闭。".into()));
-    }
-    active(b)?;
-    let binding = if let Some(id) = community_id {
-        Some(id.to_owned())
-    } else {
-        let mut aliases = vec![title];
-        if let Some(hint) = &q.title_hint {
-            if !aliases.contains(hint) {
-                aliases.push(hint.clone());
-            }
-        }
-        let mut candidates = vec![];
-        for alias in &aliases {
-            match hikarinagi::search(
-                b,
-                &SearchMetadataRequest {
-                    manual: false,
-                    batch_id: None,
-                    query: alias.clone(),
-                    providers: vec!["hikarinagi".into()],
-                    cache: false,
-                },
-            ) {
-                Ok(items) => candidates.extend(items),
-                Err(e) => {
-                    active(b)?;
-                    return Ok(Some(format!(
-                        "Steam 资料已准备；安利墙关联暂不可用：{}",
-                        e.1
-                    )));
-                }
-            }
-        }
-        unique_community_id(&aliases, &candidates)
-    };
-    active(b)?;
-    match binding {
-        Some(id) => {
-            bind_community(b, &q.game_id, &id)?;
-            Ok(Some(format!("已关联 Hikarinagi 安利墙 · #{id}")))
-        }
-        None => Ok(Some(
-            "Steam 资料已准备；未找到唯一的安利墙关联，可手动选择作品。".into(),
-        )),
-    }
+    Err(failure.unwrap_or_else(|| invalid("Steam 封面未能保存，请重试刮削。")))
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ pub(super) const DISPLAY_TITLE_SQL: &str = r#"CASE WHEN EXISTS(
             FROM settings s WHERE s.key='metadata.sources'),
         '["hikarinagi","bangumi","vndb"]'
     )) o ON o.value=m.provider
-    WHERE m.game_id=g.id AND (m.field_name IN ('title','title_zh','title_en','title_ja','title_alt') OR (m.field_name='title_zh_translation' AND coalesce((SELECT json_extract(value_json,'$.enabled') FROM settings WHERE key='metadata.translation'),0)=1 AND EXISTS(SELECT 1 FROM settings ts,json_each(ts.value_json,'$.fields') tf WHERE ts.key='metadata.translation' AND tf.value='title')))
+    WHERE m.game_id=g.id AND m.field_name IN ('title','title_zh','title_en','title_ja','title_alt','title_zh_translation')
     AND json_type(m.value_json)='text' AND trim(json_extract(m.value_json,'$'))!=''
     AND (m.is_user_edited=1 OR m.provider IN ('manual','hikarifield','steam') OR o.value IS NOT NULL)
     ORDER BY m.is_user_edited DESC, CASE WHEN m.provider='manual' THEN -2 WHEN m.provider IN ('hikarifield','steam') THEN -1 ELSE o.key END,
@@ -121,24 +121,12 @@ pub(super) fn sourced(
             r.get::<_, bool>(3)?,
         ))
     })?;
-    let translation: backend::translation::Settings = tx
-        .query_row(
-            "SELECT value_json FROM settings WHERE key='metadata.translation'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
     for row in rows {
         let (provider, field, value, manually_edited) = row?;
         let value = serde_json::from_str::<String>(&value).ok();
-        let allowed_translation = match field.as_str() {
-            "title_zh_translation" => translation.fields.iter().any(|f| f == "title"),
-            "description_zh_translation" => translation.fields.iter().any(|f| f == "description"),
-            _ => false,
-        };
-        if (field.ends_with("_translation") && !(translation.enabled && allowed_translation))
+        // Translation settings govern future requests, never existing saved text.
+        if (field.ends_with("_translation")
+            && !["title_zh_translation", "description_zh_translation"].contains(&field.as_str()))
             || (!manually_edited && provider != "manual" && !order.contains(&provider))
         {
             continue;
@@ -234,6 +222,9 @@ pub(super) fn merge(
     Ok(())
 }
 impl Database {
+    pub(crate) fn metadata_source_order(&self, game: &str) -> Result<Vec<String>> {
+        source_order(&self.connection, game)
+    }
     pub(crate) fn save_translation_config(
         &mut self,
         settings: &backend::translation::Settings,

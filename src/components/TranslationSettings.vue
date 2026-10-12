@@ -69,7 +69,7 @@ async function save(test = false) {
       testResult.value = result.translated_text;
       notify('翻译接口测试成功。');
     } else {
-      notify('翻译设置已保存，下次刮削时生效。');
+      notify('翻译服务与自动翻译设置已保存，下次刮削时生效。');
     }
   } catch (e) {
     error.value = errorText(e);
@@ -82,18 +82,18 @@ onMounted(load);
 <template>
   <SettingsSection
     title="资料语言与翻译"
-    description="选择遇到哪些语言时翻译，以及要翻译的资料字段。"
+    description="配置共用的翻译服务，并选择后续刮削时的自动翻译规则。"
   >
     <form class="settings-card translation-card" @submit.prevent="save()">
       <SettingsSwitch
         v-model="settings.enabled"
-        label="使用资料翻译"
-        description="按所选语言与字段翻译，保留原文和手工内容。"
+        label="刮削时自动翻译"
+        description="自动翻译所选外文资料；详情页的单独翻译不受此开关影响。"
         :disabled="!loaded || busy"
       />
       <SettingsChoice
         v-model="language"
-        label="遇到哪种语言时翻译"
+        label="自动翻译语言"
         :options="[
           { value: 'en', label: '英文' },
           { value: 'ja', label: '日文' },
@@ -102,7 +102,7 @@ onMounted(load);
         :disabled="!loaded || busy"
       />
       <fieldset class="preference-choice" :disabled="!loaded || busy">
-        <legend>翻译范围</legend>
+        <legend>自动翻译范围</legend>
         <div class="preference-options">
           <label
             v-for="field in fieldOptions"
@@ -122,7 +122,7 @@ onMounted(load);
         </div>
       </fieldset>
       <p class="settings-explanation">
-        译为简体中文。开发商与发行商不参与翻译；已有作品可通过下方全库更新重新翻译。
+        译为简体中文。开发商与发行商不参与翻译。详情页可独立选择本次翻译内容；关闭自动翻译不会撤回已保存的译文。
       </p>
       <div class="preference-fields">
         <label class="preference-field preference-field-full"
@@ -199,7 +199,12 @@ onMounted(load);
         <button
           type="button"
           class="secondary-button"
-          :disabled="!loaded || busy || !settings.enabled"
+          :disabled="
+            !loaded ||
+            busy ||
+            !settings.endpoint.trim() ||
+            !settings.model.trim()
+          "
           @click="save(true)"
         >
           保存并测试翻译

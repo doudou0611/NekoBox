@@ -9,6 +9,9 @@ import {
   loadDetail,
   launchInstallation,
 } from '../stores/library';
+import InstallationSelect from './InstallationSelect.vue';
+import GameRemovalDialog from './GameRemovalDialog.vue';
+import { installationOptions } from '../services/installationVersions';
 import SettingsChoice from './settings/SettingsChoice.vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
 import GameProcessPicker from './GameProcessPicker.vue';
@@ -42,12 +45,25 @@ const error = ref(''),
   busy = ref(false),
   loading = ref(false),
   processMessage = ref('');
+const removing = ref(false);
+const removeConfirm = ref(false);
+const selectedOption = computed(() =>
+  installationOptions(game.value?.installations ?? []).find(
+    (item) => item.value === selected.value,
+  ),
+);
+const isLocal = computed(() => selectedOption.value?.source === '本地');
 let version = 0;
 watch(
   () => [props.game_id, game.value?.installations.map((i) => i.id).join(',')],
   () => {
     if (!game.value?.installations.some((i) => i.id === selected.value))
-      selected.value = game.value?.installations[0]?.id ?? '';
+      selected.value =
+        game.value?.installations.find(
+          (i) => i.id === game.value?.preferred_installation_id,
+        )?.id ??
+        game.value?.installations[0]?.id ??
+        '';
   },
   { immediate: true },
 );
@@ -83,6 +99,7 @@ watch(
   async (id) => {
     const request = ++version;
     detail.value = null;
+    if (!removing.value) removeConfirm.value = false;
     error.value = '';
     processMessage.value = '';
     loading.value = !!id;
@@ -125,7 +142,7 @@ async function save() {
     if (id !== selected.value || gameId !== props.game_id) return;
     assign(result);
     await loadDetail(gameId);
-    notify('启动配置已保存，下次启动时生效。');
+    notify('启动配置已保存，此版本已设为默认启动版本。');
   } catch (e) {
     if (id === selected.value) error.value = errorText(e);
   } finally {
@@ -193,27 +210,44 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
           <p>每个版本保留独立的入口与启动偏好。</p>
         </div>
       </header>
-      <label class="workspace-field"
-        ><span>安装版本</span
-        ><select v-model="selected" :disabled="busy || !desktop">
-          <option v-if="!game?.installations.length" value="">
-            尚无安装版本
-          </option>
-          <option
-            v-for="(install, index) in game?.installations"
-            :key="install.id"
-            :value="install.id"
-          >
-            版本 {{ index + 1 }} · {{ install.absolute_path }}
-          </option>
-        </select></label
-      >
-      <p v-if="detail" class="workspace-hint">{{ detail.absolute_path }}</p>
+      <InstallationSelect
+        v-model="selected"
+        :installations="game?.installations ?? []"
+        :disabled="busy || removing || !desktop"
+      />
+      <div v-if="detail" class="installation-actions">
+        <p class="workspace-hint">
+          {{
+            game?.preferred_installation_id === selected
+              ? '默认启动版本'
+              : '保存启动配置，可将此版本设为默认'
+          }}
+        </p>
+        <button
+          v-if="isLocal"
+          class="text-button installation-remove"
+          :disabled="busy || removing"
+          @click="removeConfirm = !removeConfirm"
+        >
+          <PreviewIcon name="trash" :size="15" />移除本地版本
+        </button>
+      </div>
+      <GameRemovalDialog
+        v-model="removeConfirm"
+        :game-id="game_id"
+        :install-id="selected"
+        mode="version"
+        @busy="removing = $event"
+      />
+      <p v-if="!game?.installations.length" class="workspace-hint">
+        尚未导入游戏版本。游戏资料与游玩记录已保留，重新导入同一作品即可继续。
+      </p>
       <p v-if="loading" role="status">正在读取此版本的配置…</p>
     </section>
     <fieldset
+      v-if="game?.installations.length"
       class="workspace-editable"
-      :disabled="busy || loading || !detail || !desktop"
+      :disabled="busy || removing || loading || !detail || !desktop"
     >
       <section
         v-if="isSteam"
@@ -401,7 +435,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         <div class="workspace-process-actions">
           <GameProcessPicker
             :install-id="selected"
-            :disabled="busy || !detail"
+            :disabled="busy || removing || !detail"
             @selected="chosenProcess"
           /><button
             class="quiet-button"
@@ -477,16 +511,20 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
       <div>
         <p v-if="error" class="workspace-error" role="alert">{{ error }}</p>
         <p v-else>
-          {{ detail ? '保存配置后，下次启动时生效。' : '请先导入安装版本。' }}
+          {{ detail ? '保存配置并设为默认启动版本。' : '请先导入安装版本。' }}
         </p>
       </div>
       <button
         class="secondary-button"
-        :disabled="busy || (!detail?.executable_path && !isSteam)"
+        :disabled="busy || removing || (!detail?.executable_path && !isSteam)"
         @click="detail && launchInstallation(detail.id)"
       >
         启动此版本</button
-      ><button class="primary-button" :disabled="busy || !detail" @click="save">
+      ><button
+        class="primary-button"
+        :disabled="busy || removing || !detail"
+        @click="save"
+      >
         <PreviewIcon name="check" :size="16" />{{
           busy ? '保存中…' : '保存启动配置'
         }}
@@ -494,3 +532,23 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
     </div>
   </div>
 </template>
+
+<style>
+.installation-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.installation-actions .workspace-hint {
+  margin: 0;
+}
+.installation-remove {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--danger);
+}
+</style>

@@ -26,8 +26,6 @@ const rows = ref<Row[]>([]),
   query = ref('');
 const phase = ref<'scan' | 'review'>('scan'),
   busy = ref<'scan' | 'prepare' | 'commit' | ''>('');
-// 安利墙自动关联始终开启：作品资料以 Steam 为准，只关联唯一同名作品。
-const supplement = true;
 const libraryCount = ref(0),
   completed = ref(0),
   progress = ref(0);
@@ -145,7 +143,6 @@ async function prepare(targets = selected.value) {
           app_id: row.app_id,
           directory: row.directory,
           batch_id: batch,
-          match_hikarinagi: supplement,
         });
         if (token !== owner) return;
         row.preparation = prepared;
@@ -311,20 +308,26 @@ onBeforeUnmount(() => {
                   ><strong>{{ row.preparation?.title ?? row.name }}</strong
                   ><small :title="row.directory"
                     >AppID {{ row.app_id }} · {{ row.directory }}</small
-                  ><span class="steam-status">{{
+                  ><span v-if="!row.failure" class="steam-status">{{
                     row.existing_game_id
                       ? '已在游戏库'
                       : row.localOnly
                         ? '仅导入安装信息'
                         : row.preparation
-                          ? '资料与封面已准备'
+                          ? row.preparation.target_game_title
+                            ? `将添加 Steam 版本到《${row.preparation.target_game_title}》`
+                            : '资料与封面已准备'
                           : '等待准备资料'
                   }}</span></span
                 ></label
               >
-              <p v-if="row.failure" class="steam-failure" role="alert">
-                {{ row.failure }}
-              </p>
+              <div
+                v-if="row.failure && !row.existing_game_id"
+                class="steam-row-feedback"
+                role="status"
+              >
+                <span class="steam-pending">等待准备资料</span>
+              </div>
               <div
                 v-if="!row.existing_game_id && row.selected && row.failure"
                 class="steam-row-actions"
@@ -335,12 +338,13 @@ onBeforeUnmount(() => {
                   @click="prepare([row])"
                 >
                   重试准备</button
-                ><label v-if="!row.preparation"
+                ><label v-if="!row.preparation" class="steam-local-option"
                   ><input
                     v-model="row.localOnly"
                     type="checkbox"
                     :disabled="!!busy"
-                  />仅导入安装信息，稍后刮削</label
+                  /><span>仅导入安装信息</span
+                  ><small>稍后再刮削补齐资料</small></label
                 >
               </div>
             </article>
@@ -464,7 +468,7 @@ onBeforeUnmount(() => {
 .steam-tools > span {
   margin-left: auto;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .steam-selection {
   margin-bottom: 12px;
@@ -509,7 +513,7 @@ onBeforeUnmount(() => {
   align-items: center;
   cursor: pointer;
 }
-input[type='checkbox'] {
+input[type="checkbox"] {
   accent-color: var(--accent);
   width: 16px;
   height: 16px;
@@ -537,35 +541,90 @@ input[type='checkbox'] {
   white-space: nowrap;
 }
 .steam-copy strong {
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
 }
 .steam-copy small {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   margin: 5px 0;
 }
 .steam-status {
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   color: var(--accent);
 }
 .steam-failure {
   color: var(--danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.7;
   overflow-wrap: anywhere;
+}
+.steam-row-feedback {
+  margin: 10px 0 0 80px;
+}
+.steam-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: 999px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-glass));
+  font-size: calc(11px * var(--font-scale, 1));
+  line-height: 1.3;
+}
+.steam-pending::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
 }
 .steam-row-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: 80px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
 }
 .steam-row-actions .quiet-button {
-  padding: 5px 0;
-  font-size: 11px;
+  align-self: center;
+  padding: 7px 11px;
+  font-size: calc(11px * var(--font-scale, 1));
+}
+.steam-local-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, auto);
+  align-content: center;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  padding: 8px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-glass) 86%, transparent);
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    background 180ms ease;
+}
+.steam-local-option:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-glass));
+}
+.steam-local-option input {
+  grid-row: span 2;
+  margin: 0;
+}
+.steam-local-option span {
+  color: var(--text);
+  font-size: calc(11px * var(--font-scale, 1));
+}
+.steam-local-option small {
+  color: var(--muted);
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .steam-empty {
   display: grid;
@@ -578,10 +637,10 @@ input[type='checkbox'] {
 .steam-empty strong {
   color: var(--text);
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: calc(20px * var(--font-scale, 1));
 }
 .steam-empty small {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .steam-orbit {
   width: 36px;
@@ -606,16 +665,16 @@ input[type='checkbox'] {
   display: block;
 }
 .steam-footer strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .steam-footer small {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   margin-top: 5px;
 }
 .steam-warnings {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   margin-top: 12px;
   overflow-wrap: anywhere;
 }
@@ -662,6 +721,9 @@ input[type='checkbox'] {
   .steam-row-actions {
     margin-left: 0;
   }
+  .steam-row-feedback {
+    margin-left: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .steam-stage-enter-active,
@@ -673,11 +735,11 @@ input[type='checkbox'] {
     animation: none;
   }
 }
-:global([data-motion='reduced']) .steam-orbit {
+:global([data-motion="reduced"]) .steam-orbit {
   animation: none;
 }
-:global([data-motion='reduced']) .steam-stage-enter-active,
-:global([data-motion='reduced']) .steam-stage-leave-active {
+:global([data-motion="reduced"]) .steam-stage-enter-active,
+:global([data-motion="reduced"]) .steam-stage-leave-active {
   transition: none;
 }
 </style>

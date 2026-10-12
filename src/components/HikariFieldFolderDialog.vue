@@ -123,12 +123,12 @@ h2 {
 }
 .hf-folder-copy {
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.9;
 }
 .hf-folder-copy strong {
   color: var(--text);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .hf-folder-picker {
   display: flex;
@@ -155,10 +155,10 @@ h2 {
 .hf-destination small,
 .hf-folder-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .hf-destination p {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   overflow-wrap: anywhere;
   margin: 6px 0 0;
   line-height: 1.7;
@@ -189,7 +189,7 @@ footer {
     transition: none !important;
   }
 }
-:global(:root[data-motion='reduced'] .hf-folder-dialog *) {
+:global(:root[data-motion="reduced"] .hf-folder-dialog *) {
   transition: none !important;
 }
 </style>

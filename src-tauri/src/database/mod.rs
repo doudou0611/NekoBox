@@ -7,6 +7,8 @@ pub(crate) mod application_backup;
 mod detail_metadata;
 mod hikarifield;
 mod home;
+mod import_identity;
+mod installation_versions;
 mod library;
 mod metadata;
 mod migrations;

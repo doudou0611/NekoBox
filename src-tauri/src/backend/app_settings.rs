@@ -3,6 +3,41 @@ use super::*;
 use serde::{Deserialize, Serialize};
 pub const KEY: &str = "app.preferences";
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Typography {
+    pub body_font_id: Option<String>,
+    pub title_font_id: Option<String>,
+    pub text_scale: u16,
+    pub body_weight: u16,
+    pub title_weight: u16,
+}
+impl Default for Typography {
+    fn default() -> Self {
+        Self {
+            body_font_id: None,
+            title_font_id: None,
+            text_scale: 100,
+            body_weight: 400,
+            title_weight: 500,
+        }
+    }
+}
+impl Typography {
+    pub fn validate(&self) -> Result<()> {
+        if !(80..=150).contains(&self.text_scale)
+            || !(100..=900).contains(&self.body_weight)
+            || !(100..=900).contains(&self.title_weight)
+            || [&self.body_font_id, &self.title_font_id]
+                .iter()
+                .any(|id| id.as_ref().is_some_and(|id| !super::fonts::valid_id(id)))
+        {
+            return Err(invalid("字体设置无效，请检查字号、字重和所选字体。"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -10,6 +45,8 @@ pub struct Settings {
     pub palette: String,
     pub glass_enabled: bool,
     pub startup_page: String,
+    pub close_behavior: String,
+    pub typography: Typography,
     pub gallery_columns: usize,
     pub bangumi_cover_source: String,
     pub vndb_cover_source: String,
@@ -32,6 +69,8 @@ impl Default for Settings {
             palette: "wisteria".into(),
             glass_enabled: true,
             startup_page: "home".into(),
+            close_behavior: "ask".into(),
+            typography: Typography::default(),
             gallery_columns: 5,
             bangumi_cover_source: "hikarinagi".into(),
             vndb_cover_source: "hikarinagi".into(),
@@ -51,6 +90,7 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn validate(&self) -> Result<()> {
+        self.typography.validate()?;
         if self.sidebar_game_order.len() > 1024
             || self
                 .sidebar_game_order
@@ -74,6 +114,7 @@ impl Settings {
             ]
             .contains(&self.palette.as_str())
             || !["home", "games"].contains(&self.startup_page.as_str())
+            || !["ask", "tray", "exit"].contains(&self.close_behavior.as_str())
             || !(3..=9).contains(&self.gallery_columns)
             || !["original", "hikarinagi"].contains(&self.bangumi_cover_source.as_str())
             || !["original", "hikarinagi"].contains(&self.vndb_cover_source.as_str())
@@ -119,6 +160,20 @@ pub fn get(b: &Backend) -> Result<Settings> {
 }
 pub fn save(b: &Backend, settings: Settings) -> Result<Settings> {
     settings.validate()?;
+    if get(b)?.typography != settings.typography {
+        let fonts = super::fonts::list(b)?;
+        for id in [
+            &settings.typography.body_font_id,
+            &settings.typography.title_font_id,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !fonts.iter().any(|font| &font.id == id) {
+                return Err(invalid("所选字体已不存在，请重新选择。"));
+            }
+        }
+    }
     b.database()?.put_setting(KEY, &settings)?;
     #[cfg(not(test))]
     super::network::configure(settings.clone());
@@ -128,6 +183,48 @@ pub fn save(b: &Backend, settings: Settings) -> Result<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typography_defaults_are_compatible_and_limits_are_validated() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"theme":"dark","typography":{"body_weight":600}}"#).unwrap();
+        assert_eq!(settings.typography.text_scale, 100);
+        assert_eq!(settings.typography.title_weight, 500);
+        assert!(settings.typography.body_font_id.is_none());
+        assert!(settings.validate().is_ok());
+        for scale in [79, 151, u16::MAX] {
+            let mut t = Typography::default();
+            t.text_scale = scale;
+            assert!(t.validate().is_err());
+        }
+        for weight in [0, 99, 901, u16::MAX] {
+            let mut t = Typography::default();
+            t.body_weight = weight;
+            assert!(t.validate().is_err());
+        }
+        let mut t = Typography::default();
+        t.title_font_id = Some("../private.ttf".into());
+        assert!(t.validate().is_err());
+    }
+    #[test]
+    fn old_preferences_prompt_before_close_and_choices_persist() {
+        let mut settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(settings.close_behavior, "ask");
+        settings.close_behavior = "invalid".into();
+        assert!(settings.validate().is_err());
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        for behavior in ["tray", "exit", "ask"] {
+            settings.close_behavior = behavior.into();
+            save(&b, settings.clone()).unwrap();
+            assert_eq!(get(&b).unwrap().close_behavior, behavior);
+            assert_eq!(get(&b).unwrap().theme, "dark");
+        }
+        drop(b);
+        let reopened = Backend::open(root.join("data")).unwrap();
+        assert_eq!(get(&reopened).unwrap().close_behavior, "ask");
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn gallery_columns_default_bounds_and_persistence() {
         let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();

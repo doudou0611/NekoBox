@@ -386,7 +386,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .playtime-toolbar select,
-input:not([type='checkbox']) {
+input:not([type="checkbox"]) {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -417,11 +417,11 @@ input:not([type='checkbox']) {
   color: var(--muted);
 }
 .playtime-summary strong {
-  font-size: 22px;
+  font-size: calc(22px * var(--font-scale, 1));
   margin-top: 8px;
 }
 .playtime-summary small {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   font-weight: normal;
 }
 .playtime-chart {
@@ -454,11 +454,11 @@ figcaption {
   display: flex;
   justify-content: space-between;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   margin-top: 8px;
 }
 .playtime-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.7;
 }
 .playtime-ranking {
@@ -488,10 +488,10 @@ figcaption {
 }
 .playtime-sessions p {
   margin: 8px 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .playtime-sessions span {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .playtime-session-actions {
   display: flex;

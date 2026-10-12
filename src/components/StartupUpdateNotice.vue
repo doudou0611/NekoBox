@@ -197,13 +197,13 @@ function viewUpdates() {
 }
 .startup-update-heading h2 {
   margin: 3px 0 0;
-  font-size: 22px;
+  font-size: calc(22px * var(--font-scale, 1));
   line-height: 1.5;
 }
 .startup-update-eyebrow {
   margin: 0;
   color: var(--subtle);
-  font: 8px var(--font-mono);
+  font: calc(8px * var(--font-scale, 1)) var(--font-mono);
   letter-spacing: 0.13em;
 }
 .startup-update-brand {
@@ -241,13 +241,13 @@ function viewUpdates() {
   gap: 10px;
   margin-top: 24px;
   color: var(--subtle);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .startup-update-versions strong {
   color: var(--text);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .startup-update-tag {
   margin-left: auto;
@@ -255,13 +255,13 @@ function viewUpdates() {
   border-radius: var(--radius-pill);
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   flex-shrink: 0;
 }
 .startup-update-message {
   margin: 12px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .startup-update-notes {
@@ -276,7 +276,7 @@ function viewUpdates() {
   list-style: none;
   cursor: pointer;
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .startup-update-notes summary::-webkit-details-marker {
   display: none;
@@ -294,7 +294,7 @@ function viewUpdates() {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .startup-update-actions {
@@ -311,7 +311,7 @@ function viewUpdates() {
 .startup-update-footnote {
   margin: 14px 0 0;
   color: var(--subtle);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   line-height: 1.6;
 }
 .startup-update-download {
@@ -325,7 +325,7 @@ function viewUpdates() {
 .startup-update-download p {
   margin-top: 8px;
   color: var(--subtle);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .update-notice-enter-active {
@@ -344,11 +344,11 @@ function viewUpdates() {
   opacity: 0;
   transform: translateY(16px) scale(0.98);
 }
-:global(:root[data-motion='light']) .update-notice-enter-from,
-:global(:root[data-motion='light']) .update-notice-leave-to {
+:global(:root[data-motion="light"]) .update-notice-enter-from,
+:global(:root[data-motion="light"]) .update-notice-leave-to {
   transform: none;
 }
-:global(:root[data-motion='reduced']) .startup-update-panel {
+:global(:root[data-motion="reduced"]) .startup-update-panel {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -369,7 +369,7 @@ function viewUpdates() {
     max-height: calc(100dvh - 32px);
   }
   .startup-update-heading h2 {
-    font-size: 18px;
+    font-size: calc(18px * var(--font-scale, 1));
   }
   .startup-update-heading {
     gap: 10px;

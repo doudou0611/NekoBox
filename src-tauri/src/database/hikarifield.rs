@@ -30,19 +30,7 @@ impl Database {
     ) -> Result<bool> {
         let mapped = self.hf_game_id(app.id)?;
         let existing = if mapped.is_none() {
-            let mut stmt = self
-                .connection
-                .prepare("SELECT id FROM games WHERE trim(title)=? OR trim(title_zh)=?")?;
-            let ids = stmt
-                .query_map(params![app.name.trim(), app.name.trim()], |r| {
-                    r.get::<_, String>(0)
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            if ids.len() == 1 {
-                ids.into_iter().next()
-            } else {
-                None
-            }
+            super::import_identity::target(&self.connection, &app.name, None, None)?
         } else {
             mapped
         };
@@ -114,25 +102,29 @@ impl Database {
     }
     pub fn attach_hf_installation(&mut self, game_id: &str, path: &str, exe: &str) -> Result<()> {
         self.get_game(game_id)?;
-        let existing: Option<(String, String)> = self
-            .connection
-            .query_row(
-                "SELECT id,game_id FROM game_installations WHERE absolute_path=? COLLATE NOCASE",
-                [path],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if existing.as_ref().is_some_and(|(_, g)| g != game_id) {
+        let existing = super::import_identity::installation_at_path(&self.connection, path, false)?;
+        if existing
+            .as_ref()
+            .is_some_and(|(_, game, _)| game != game_id)
+        {
             return Err(backend::invalid(
                 "此安装目录已关联其他游戏，请先检查库记录。",
             ));
         }
-        let install_id = existing.map(|(id, _)| id).unwrap_or_else(backend::id);
+        let mark_origin = existing
+            .as_ref()
+            .is_none_or(|(_, _, status)| status == "ignored");
+        let install_id = existing.map(|(id, _, _)| id).unwrap_or_else(backend::id);
         let folder = std::path::Path::new(path)
             .file_name()
             .unwrap_or_default()
             .to_string_lossy();
-        self.connection.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,executable_path,source,scan_status) VALUES(?1,?2,?3,?4,?5,'local','scanned') ON CONFLICT(id) DO UPDATE SET executable_path=excluded.executable_path",params![install_id,game_id,path,folder,exe])?;
+        let transaction = self.connection.transaction()?;
+        transaction.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,executable_path,source,scan_status) VALUES(?1,?2,?3,?4,?5,'local','scanned') ON CONFLICT(id) DO UPDATE SET executable_path=excluded.executable_path,source=CASE WHEN game_installations.scan_status='ignored' THEN 'local' ELSE game_installations.source END,scan_status='scanned'",params![install_id,game_id,path,folder,exe])?;
+        if mark_origin {
+            transaction.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'\"hikarifield\"') ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", params![backend::id(),format!("launch.origin.{install_id}")])?;
+        }
+        transaction.commit()?;
         Ok(())
     }
 }

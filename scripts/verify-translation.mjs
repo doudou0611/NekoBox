@@ -7,6 +7,13 @@ const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
 const evidence = resolve('.tools/translation-evidence');
 mkdirSync(evidence, { recursive: true });
+const source = await fetch(
+  `${base}/src/components/TranslationSettings.vue`,
+).then((response) => response.text());
+const vueModule = source.match(
+  /from "(\/node_modules\/[^"]*vue\.js[^"]*)"/,
+)?.[1];
+assert(vueModule, 'Cannot locate the Vite Vue module');
 const browser = await chromium.launch({
   headless: true,
   executablePath:
@@ -18,11 +25,14 @@ try {
     viewport: { width: 1280, height: 950 },
   });
   const errors = [];
+  page.setDefaultTimeout(7000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => {
     window.isTauri = true;
     window.translationFixture = {
       enabled: false,
+      languages: ['all'],
+      fields: ['title', 'description', 'source_tags'],
       endpoint: '',
       model: '',
       has_api_key: false,
@@ -39,6 +49,8 @@ try {
           const p = request.payload;
           data = window.translationFixture = {
             enabled: p.enabled,
+            languages: p.languages,
+            fields: p.fields,
             endpoint: p.endpoint,
             model: p.model,
             has_api_key: p.clear_api_key
@@ -70,7 +82,7 @@ try {
     route.fulfill({
       contentType: 'text/html',
       body: `<html data-theme="dark"><head><meta charset="utf-8"></head><body><main id="test-root"></main><script type="module">
-  import {createApp} from '/node_modules/.vite/deps/vue.js';
+  import {createApp} from '${vueModule}';
   import Panel from '/src/components/TranslationSettings.vue';
   import '/src/style.css'; import '/src/appearance.css';
   window.mountTranslation = () => { window.translationApp = createApp(Panel); window.translationApp.mount('#test-root'); }; window.mountTranslation();
@@ -79,7 +91,7 @@ try {
   );
   await page.goto(`${base}/__translation_component_test`);
   const toggle = page.getByRole('checkbox', {
-    name: '翻译外文资料',
+    name: '刮削时自动翻译',
     exact: true,
   });
   await page
@@ -90,11 +102,16 @@ try {
     await page.getByRole('button', { name: '保存并测试翻译' }).isDisabled(),
     true,
   );
-  await toggle.check();
   await page
     .getByLabel('API 地址', { exact: true })
     .fill('https://fixture.example/v1');
   await page.getByLabel('模型名称', { exact: true }).fill('fixture-model');
+  // The shared service can be saved and tested while auto translation is off.
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(
+    await page.getByRole('button', { name: '保存并测试翻译' }).isDisabled(),
+    false,
+  );
   const key = page.getByLabel('API Key', { exact: true });
   assert.equal(await key.getAttribute('type'), 'password');
   await key.fill('fixture-secret');
@@ -108,7 +125,7 @@ try {
     window.mountTranslation();
   });
   await page.getByPlaceholder('已保存密钥，留空保留').waitFor();
-  assert.equal(await toggle.isChecked(), true);
+  assert.equal(await toggle.isChecked(), false);
   assert.equal(
     await page.getByLabel('模型名称', { exact: true }).inputValue(),
     'fixture-model',
@@ -140,7 +157,9 @@ try {
     requests.filter((r) => r.command === 'save_translation_settings')[0]
       .payload,
     {
-      enabled: true,
+      enabled: false,
+      languages: ['all'],
+      fields: ['title', 'description', 'source_tags'],
       endpoint: 'https://fixture.example/v1',
       model: 'fixture-model',
       api_key: 'fixture-secret',
@@ -162,7 +181,7 @@ try {
     .waitFor();
   assert.equal(
     await preview
-      .getByRole('checkbox', { name: '翻译外文资料', exact: true })
+      .getByRole('checkbox', { name: '刮削时自动翻译', exact: true })
       .isDisabled(),
     true,
   );

@@ -95,7 +95,7 @@ try {
     import { createApp, h, ref, nextTick } from '${vue}';
     import MetadataMatch from '/src/components/MetadataMatch.vue';
     import { api } from '/src/stores/library.ts';
-    import '/src/style.css'; import '/src/appearance.css';
+    import '/src/style.css'; import '/src/appearance.css'; import '/src/ui-foundation.css';
     const show = ref(true), game = ref('first'), localResult = ref('');
     window.testLeave = () => { show.value = false; };
     window.testReturn = async () => { show.value = true; await nextTick(); };
@@ -196,6 +196,52 @@ try {
   passed.push('切换作品取消旧搜索，未触发确认绑定');
   await open();
   await page.screenshot({ path: resolve(evidence, 'returned-search.png') });
+  await choose('VNDB', 8);
+  await page.evaluate(() => window.pendingSearches[7].finish('NUKITASHI'));
+  await page.getByText('NUKITASHI', { exact: true }).waitFor();
+  for (const width of [1600, 1280, 520]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(250);
+    const layout = await page.evaluate(() => {
+      const dialog = document.querySelector('dialog[open]');
+      const bounds = dialog.getBoundingClientRect();
+      const buttons = [...dialog.querySelectorAll('[data-source-choice]')];
+      return {
+        left: bounds.left,
+        right: bounds.right,
+        center: bounds.left + bounds.width / 2,
+        overflow: dialog.scrollWidth > dialog.clientWidth,
+        buttons: buttons.map((button) => {
+          const rect = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const text = range.getBoundingClientRect();
+          return {
+            width: rect.width,
+            top: rect.top,
+            height: rect.height,
+            paddingLeft: style.paddingLeft,
+            paddingRight: style.paddingRight,
+            textOffset:
+              text.left + text.width / 2 - (rect.left + rect.width / 2),
+          };
+        }),
+      };
+    });
+    assert(layout.left >= 0 && layout.right <= width);
+    assert(Math.abs(layout.center - width / 2) < 1);
+    assert.equal(layout.overflow, false);
+    for (const button of layout.buttons) {
+      assert(Math.abs(button.width - layout.buttons[0].width) < 1);
+      assert(Math.abs(button.top - layout.buttons[0].top) < 1);
+      assert.equal(button.height, layout.buttons[0].height);
+      assert.equal(button.paddingLeft, button.paddingRight);
+      assert(Math.abs(button.textOffset) < 1);
+    }
+    await page.screenshot({ path: resolve(evidence, `picker-${width}.png`) });
+  }
+  passed.push('1600/1280/520px 弹窗居中无溢出，来源标签等宽且文字居中');
   writeFileSync(
     resolve(evidence, 'result.json'),
     JSON.stringify(

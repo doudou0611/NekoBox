@@ -14,12 +14,12 @@
 }
 .workspace-heading h2 {
   margin: 8px 0 10px;
-  font: 32px var(--font-display);
+  font: calc(32px * var(--font-scale, 1)) var(--font-display);
 }
 .workspace-heading p:not(.eyebrow) {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .workspace-status {
@@ -32,7 +32,7 @@
   background: var(--accent-wash);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .workspace-status.is-locked {
   color: var(--muted);
@@ -76,15 +76,15 @@
   border: 1px solid var(--border);
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
-  font: 11px var(--font-mono);
+  font: calc(11px * var(--font-scale, 1)) var(--font-mono);
 }
 .workspace-card h3 {
   margin: 1px 0 7px;
-  font: 19px var(--font-display);
+  font: calc(19px * var(--font-scale, 1)) var(--font-display);
 }
 .workspace-card-heading p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.7;
   margin: 0;
 }
@@ -100,7 +100,7 @@
   gap: 10px;
   min-width: 0;
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .workspace-field > span {
   display: flex;
@@ -122,7 +122,7 @@
   color: var(--text);
   padding: 12px 14px;
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   transition:
     border-color var(--micro-duration),
     box-shadow var(--micro-duration),
@@ -186,7 +186,7 @@
 .workspace-notice {
   color: var(--muted);
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
@@ -223,7 +223,7 @@
   border-radius: 12px;
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
-  font: 19px var(--font-display);
+  font: calc(19px * var(--font-scale, 1)) var(--font-display);
 }
 .workspace-source > div {
   display: grid;
@@ -231,10 +231,10 @@
   min-width: 0;
 }
 .workspace-source strong {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .workspace-source code {
-  font: 11px var(--font-mono);
+  font: calc(11px * var(--font-scale, 1)) var(--font-mono);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -250,7 +250,7 @@
 .workspace-extra summary {
   cursor: pointer;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   margin-bottom: 14px;
 }
 .workspace-extra[open] > :not(summary) {
@@ -268,7 +268,7 @@
 }
 .workspace-argument-row > span {
   color: var(--subtle);
-  font: 10px var(--font-mono);
+  font: calc(10px * var(--font-scale, 1)) var(--font-mono);
 }
 .workspace-env-row {
   display: grid;
@@ -322,13 +322,13 @@
 .workspace-save-bar p {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.6;
 }
 .workspace-save-bar .workspace-error,
 .workspace-error {
   color: var(--danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
@@ -350,7 +350,7 @@
 }
 .workspace-process-picker > p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .workspace-process-search {
@@ -421,7 +421,7 @@
     transform: none;
   }
 }
-:root[data-motion='reduced']
+:root[data-motion="reduced"]
   :is(
     .workspace-card,
     .workspace-process-picker,
@@ -453,7 +453,7 @@
     flex-wrap: wrap;
   }
   .workspace-heading h2 {
-    font-size: 28px;
+    font-size: calc(28px * var(--font-scale, 1));
   }
   .workspace-fields--three {
     grid-template-columns: 1fr;

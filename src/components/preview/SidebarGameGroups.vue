@@ -777,7 +777,7 @@ function onEditorKeydown(event: KeyboardEvent) {
   width: auto;
   padding: 0 var(--space-8);
   white-space: nowrap;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .game-group + .game-group {
   margin-top: var(--space-16);
@@ -890,7 +890,7 @@ function onEditorKeydown(event: KeyboardEvent) {
 }
 .group-game.game-sort-before::after,
 .group-game.game-sort-after::after {
-  content: '';
+  content: "";
   position: absolute;
   left: 4px;
   right: 4px;
@@ -931,7 +931,7 @@ function onEditorKeydown(event: KeyboardEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--type-small);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .game-status {
   color: var(--subtle);

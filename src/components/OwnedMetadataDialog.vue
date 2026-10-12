@@ -269,7 +269,7 @@ footer > p {
 }
 .eyebrow {
   margin: 0;
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   letter-spacing: 0.15em;
 }
 h2 {
@@ -279,7 +279,7 @@ h2 {
 .owned-intro {
   margin: 18px 0 22px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.9;
 }
 .owned-progress-panel {
@@ -295,8 +295,8 @@ h2 {
   gap: 9px;
 }
 .owned-progress-heading strong {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .owned-live-dot {
   width: 6px;
@@ -310,12 +310,12 @@ h2 {
 }
 .owned-percentage {
   color: var(--accent);
-  font-size: 30px;
+  font-size: calc(30px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
 .owned-percentage small {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   margin-left: 3px;
 }
 .owned-progress {
@@ -368,7 +368,7 @@ h2 {
 }
 .owned-current strong {
   margin: 4px 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .owned-current span {
   font-size: var(--type-caption);
@@ -381,7 +381,7 @@ h2 {
 }
 .owned-progress-note {
   margin: 17px 0 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.8;
   color: var(--muted);
 }
@@ -391,8 +391,8 @@ h2 {
 }
 .owned-list-heading h3 {
   margin: 0;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .owned-list-heading span {
   font-size: var(--type-caption);
@@ -433,7 +433,7 @@ h2 {
 }
 .owned-item-copy strong {
   display: block;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -456,10 +456,10 @@ h2 {
   color: var(--muted);
   flex-shrink: 0;
 }
-.owned-item[data-status='completed'] .owned-status {
+.owned-item[data-status="completed"] .owned-status {
   color: var(--success);
 }
-.owned-item:is([data-status='failed'], [data-status='no_match']) .owned-status {
+.owned-item:is([data-status="failed"], [data-status="no_match"]) .owned-status {
   color: var(--warning);
 }
 .owned-item.active .owned-status {
@@ -469,7 +469,7 @@ h2 {
   text-align: center;
   padding: 24px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .owned-empty svg {
   color: var(--accent);
@@ -511,16 +511,16 @@ footer > div {
     padding: 20px;
   }
   h2 {
-    font-size: 21px;
+    font-size: calc(21px * var(--font-scale, 1));
   }
   .owned-progress-panel {
     padding: 16px;
   }
   .owned-progress-heading strong {
-    font-size: 12px;
+    font-size: calc(12px * var(--font-scale, 1));
   }
   .owned-percentage {
-    font-size: 26px;
+    font-size: calc(26px * var(--font-scale, 1));
   }
   .owned-list {
     max-height: min(340px, max(140px, calc(100dvh - 550px)));
@@ -554,8 +554,8 @@ footer > div {
     transition: none !important;
   }
 }
-:global(:root[data-motion='reduced'] .owned-metadata-dialog),
-:global(:root[data-motion='reduced'] .owned-metadata-dialog *) {
+:global(:root[data-motion="reduced"] .owned-metadata-dialog),
+:global(:root[data-motion="reduced"] .owned-metadata-dialog *) {
   animation: none !important;
   transition: none !important;
 }

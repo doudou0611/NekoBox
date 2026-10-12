@@ -44,7 +44,7 @@ watch(
   margin-bottom: 24px;
   max-width: 480px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 select {
   color: var(--text);

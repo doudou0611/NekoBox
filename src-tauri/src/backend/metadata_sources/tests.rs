@@ -169,6 +169,7 @@ fn supplementation_respects_disabled_source_snapshot_and_order_over_language() {
             Ok(vec![candidate(&q.providers[0], "2")])
         },
         true,
+        false,
     )
     .unwrap();
     assert_eq!(*calls.borrow(), vec!["hikarinagi", "bangumi"]);
@@ -195,6 +196,7 @@ fn an_old_binding_does_not_hide_a_new_fetch_failure() {
         },
         |_, _| Ok(vec![]),
         true,
+        false,
     );
     assert!(result.is_err());
 }
@@ -217,6 +219,7 @@ fn ambiguous_same_title_candidates_never_bind_another_work() {
             ])
         },
         true,
+        false,
     )
     .unwrap();
     assert_eq!(*calls.borrow(), vec!["hikarinagi"]);
@@ -263,6 +266,7 @@ fn partial_cover_failure_keeps_fresh_metadata_and_can_use_next_source_cover() {
         },
         |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
         true,
+        false,
     )
     .unwrap();
     assert!(result
@@ -303,6 +307,7 @@ fn detail_binding_failure_retries_only_unique_enabled_source_and_reports_actual_
         },
         |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
         true,
+        false,
     )
     .unwrap();
     assert_eq!(result.provider, "bangumi");
@@ -319,7 +324,7 @@ fn hikarinagi_bilingual_intro_is_preferred_before_later_source_chinese() {
     let mut config = all_sources();
     config.sources[2].enabled = false;
     save(&f.b, config).unwrap();
-    confirm_with(&f.b,&f.request(),|b,q|{let r=apply_fields(b,q,q.provider=="bangumi")?;if q.provider=="hikarinagi"{b.database()?.apply_remote_fields(&q.game_id,&q.provider,&q.remote_id,&[("description_zh".into(),"女仆 Scarlet Ikaruga Wisteria 来到宿舍，主人公与她一起生活并结识了许多朋友。".into())],&[],&now(),false)?;}Ok(r)},|_,q|Ok(vec![candidate(&q.providers[0],"2")]),true).unwrap();
+    confirm_with(&f.b,&f.request(),|b,q|{let r=apply_fields(b,q,q.provider=="bangumi")?;if q.provider=="hikarinagi"{b.database()?.apply_remote_fields(&q.game_id,&q.provider,&q.remote_id,&[("description_zh".into(),"女仆 Scarlet Ikaruga Wisteria 来到宿舍，主人公与她一起生活并结识了许多朋友。".into())],&[],&now(),false)?;}Ok(r)},|_,q|Ok(vec![candidate(&q.providers[0],"2")]),true, false).unwrap();
     assert_eq!(
         f.b.database()
             .unwrap()
@@ -344,7 +349,8 @@ fn manual_binding_temporarily_enables_selected_source_and_preserves_global_confi
         &request,
         |_, _| panic!("disabled"),
         |_, _| panic!("disabled"),
-        true
+        true,
+        false
     )
     .is_err());
     request.manual = true;
@@ -358,6 +364,7 @@ fn manual_binding_temporarily_enables_selected_source_and_preserves_global_confi
         },
         |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
         true,
+        false,
     )
     .unwrap();
     assert_eq!(*calls.borrow(), vec!["hikarinagi", "vndb", "bangumi"]);
@@ -390,6 +397,7 @@ fn automatic_confirmation_keeps_settings_order_even_when_requested_source_is_las
         },
         |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
         true,
+        false,
     )
     .unwrap();
     assert_eq!(*calls.borrow(), vec!["hikarinagi", "bangumi", "vndb"]);
@@ -451,6 +459,7 @@ fn failed_match_does_not_change_live_priority_or_metadata() {
         |_, _| Err(invalid("Fixture network failure")),
         |_, _| Ok(vec![]),
         false,
+        false,
     );
     assert!(result.is_err());
     assert_eq!(
@@ -485,6 +494,7 @@ fn successful_match_commits_new_cache_but_failed_match_discards_it() {
         },
         |_, _| Ok(vec![]),
         false,
+        false,
     )
     .unwrap();
     assert!(f
@@ -509,6 +519,7 @@ fn successful_match_commits_new_cache_but_failed_match_discards_it() {
             Err(invalid("Fixture failure"))
         },
         |_, _| Ok(vec![]),
+        false,
         false
     )
     .is_err());
@@ -539,6 +550,7 @@ fn scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations()
         |b, q| apply_fields(b, q, true),
         |_, _| panic!("single-source confirmation"),
         false,
+        false,
     )
     .unwrap();
     let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
@@ -552,4 +564,48 @@ fn scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations()
         .iter()
         .any(|m| m.provider == "hikarifield" && m.field == "title"));
     assert!(detail.summary.hikari_field.is_some());
+}
+
+#[test]
+fn steam_import_keeps_its_name_and_cover_when_every_source_misses() {
+    let f = Fixture::new();
+    let q = f.request();
+    confirm_with(
+        &f.b,
+        &q,
+        |b, q| {
+            b.database()?.apply_remote_fields(
+                &q.game_id,
+                "steam",
+                &q.remote_id,
+                &[("title".into(), "Steam 商店名".into())],
+                &[],
+                &now(),
+                true,
+            )
+        },
+        |_, _| Ok(vec![]),
+        true,
+        true,
+    )
+    .unwrap();
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(detail.summary.title, "Steam 商店名");
+    assert!(detail.description.is_none());
+    assert!(detail
+        .metadata
+        .iter()
+        .any(|m| m.provider == "steam" && m.field == "title"));
+    assert!(detail
+        .metadata
+        .iter()
+        .all(|m| m.provider == "steam" || m.provider == "manual"));
+    // The saved order keeps the Steam name ahead of every scraper.
+    assert_eq!(
+        f.b.database()
+            .unwrap()
+            .setting::<serde_json::Value>(&format!("metadata.priority.{}", f.game))
+            .unwrap(),
+        Some(serde_json::json!(["steam", "hikarinagi"]))
+    );
 }

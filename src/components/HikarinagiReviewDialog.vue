@@ -328,8 +328,8 @@ fieldset {
 legend,
 label {
   margin-bottom: 12px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .review-stars {
   display: grid;
@@ -368,7 +368,7 @@ label {
 .review-score {
   margin: 12px 0 24px;
   color: var(--accent-ink, var(--accent));
-  font-size: 17px;
+  font-size: calc(17px * var(--font-scale, 1));
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -396,16 +396,16 @@ textarea:focus-visible {
   margin: 8px 0 0;
   color: var(--muted);
   text-align: right;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .review-hint {
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.7;
 }
 .review-error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.7;
 }
 footer {

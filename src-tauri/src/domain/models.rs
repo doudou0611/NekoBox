@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GameInstallation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_origin: Option<String>,
     pub id: String,
     pub game_id: String,
     pub absolute_path: String,
@@ -31,6 +33,8 @@ pub struct Tag {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GameSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_installation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hikari_field: Option<crate::backend::hikarifield::LibraryEntry>,
     pub id: String,

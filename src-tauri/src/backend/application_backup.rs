@@ -373,6 +373,25 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
     let mut attachments = BTreeMap::new();
     let mut current_save_paths = BTreeMap::new();
     // Only referenced content is captured, never the entire application directory.
+    if selected(&chosen, "settings") {
+        for row in data.tables.get("settings").into_iter().flatten() {
+            if row.get("key").and_then(serde_json::Value::as_str) != Some(super::fonts::KEY) {
+                continue;
+            }
+            let library: Vec<super::fonts::FontEntry> = row
+                .get("value_json")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| serde_json::from_str(value).ok())
+                .ok_or_else(|| invalid("字体库记录无效。"))?;
+            for font in library {
+                add(
+                    &mut attachments,
+                    format!("fonts/{}", font.filename),
+                    super::fonts::read_cached(b, &font.filename)?,
+                )?;
+            }
+        }
+    }
     if selected(&chosen, "covers") {
         let mut paths = std::collections::BTreeSet::new();
         for table in ["games", "collections"] {
@@ -624,6 +643,10 @@ pub fn decode(bytes: &[u8], password: Option<&str>) -> Result<Package> {
         let allowed = name == "data.json"
             || name == "credentials.json" && selected(&manifest.categories, "credentials")
             || name.starts_with("covers/") && selected(&manifest.categories, "covers")
+            || name
+                .strip_prefix("fonts/")
+                .is_some_and(super::fonts::valid_filename)
+                && selected(&manifest.categories, "settings")
             || name.starts_with("backup-screenshots/")
                 && selected(&manifest.categories, "screenshots")
             || name.starts_with("save-backups/") && selected(&manifest.categories, "save_archives")
@@ -1035,7 +1058,9 @@ fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<
         if name.starts_with("current-saves/") {
             continue;
         }
-        let category = if name.starts_with("covers/") {
+        let category = if name.starts_with("fonts/") {
+            "settings"
+        } else if name.starts_with("covers/") {
             "covers"
         } else if name.starts_with("backup-screenshots/") {
             "screenshots"
@@ -1044,6 +1069,18 @@ fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<
         };
         if !selected(chosen, category) {
             continue;
+        }
+        if category == "settings" {
+            let filename = name
+                .strip_prefix("fonts/")
+                .ok_or_else(|| invalid("字体附件路径无效。"))?;
+            if !super::fonts::valid_filename(filename)
+                || bytes.len() as u64 > super::fonts::LIMIT
+                || filename.split('.').next() != Some(hash(bytes).as_str())
+                || ttf_parser::Face::parse(bytes, 0).is_err()
+            {
+                return Err(invalid("字体附件无效或完整性校验失败。"));
+            }
         }
         if category == "covers" || category == "screenshots" {
             let filename = Path::new(name)
@@ -1597,6 +1634,65 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_backup_keeps_font_bytes_and_preferences_together() {
+        let root = root();
+        let source = Backend::open(root.join("source")).unwrap();
+        let fixture = include_bytes!("fonts/tests/fixtures/demo.ttf");
+        let original = root.join("demo.ttf");
+        fs::write(&original, fixture).unwrap();
+        let fonts = super::super::fonts::import(
+            &source,
+            super::super::fonts::ImportFontRequest {
+                path: original.to_string_lossy().into_owned(),
+            },
+        )
+        .unwrap();
+        let font = &fonts[0];
+        let mut settings = app_settings::get(&source).unwrap();
+        settings.typography.body_font_id = Some(font.id.clone());
+        settings.typography.text_scale = 130;
+        app_settings::save(&source, settings).unwrap();
+        let chosen = vec!["settings".into()];
+        let pack = capture(&source, chosen.clone(), "manual").unwrap();
+        assert_eq!(
+            pack.attachments[&format!("fonts/{}", font.filename)],
+            fixture
+        );
+        let bytes = encode(pack, None).unwrap();
+        let mut recovered = decode(&bytes, None).unwrap();
+        let target = Backend::open(root.join("target")).unwrap();
+        restore_assets(&target, &mut recovered, &chosen).unwrap();
+        target
+            .database()
+            .unwrap()
+            .restore_application_data(&recovered.data, &chosen)
+            .unwrap();
+        assert_eq!(
+            super::super::fonts::read_cached(&target, &font.filename).unwrap(),
+            fixture
+        );
+        assert_eq!(
+            app_settings::get(&target)
+                .unwrap()
+                .typography
+                .body_font_id
+                .as_deref(),
+            Some(font.id.as_str())
+        );
+        assert_eq!(
+            app_settings::get(&target).unwrap().typography.text_scale,
+            130
+        );
+        assert!(capture(&source, vec!["metadata".into()], "manual")
+            .unwrap()
+            .attachments
+            .keys()
+            .all(|name| !name.starts_with("fonts/")));
+        drop(target);
+        drop(source);
+        fs::remove_dir_all(root).unwrap();
+    }
     fn root() -> PathBuf {
         let p = std::env::temp_dir().join(format!("gm-app-backup-{}", id()));
         fs::create_dir_all(&p).unwrap();

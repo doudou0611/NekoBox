@@ -311,7 +311,7 @@ onBeforeUnmount(() => {
 }
 .metadata-match-heading h3 {
   margin: 4px 0 0;
-  font-size: 17px;
+  font-size: calc(17px * var(--font-scale, 1));
 }
 .metadata-source,
 .metadata-disclosure,
@@ -342,11 +342,29 @@ small {
 .metadata-picker h2 {
   margin: 0;
 }
+.metadata-picker .quiet-button {
+  padding-inline: var(--space-16);
+}
 .metadata-provider {
-  display: flex;
-  gap: 8px;
-  margin-top: 16px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 360px);
+  gap: 4px;
+  margin-block: 16px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-glass);
+}
+.metadata-provider .quiet-button {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: calc(var(--radius-control) - 4px);
+  line-height: 1.4;
+  transition:
+    background var(--feedback-duration) var(--ease-standard),
+    color var(--feedback-duration) var(--ease-standard);
 }
 .metadata-provider .active {
   color: var(--accent-ink, var(--accent));
@@ -357,6 +375,7 @@ small {
   gap: 12px;
   list-style: none;
   padding: 0;
+  margin-block: 0;
 }
 .metadata-candidates li {
   display: flex;
@@ -382,6 +401,14 @@ small {
 }
 .metadata-error {
   color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .metadata-provider .quiet-button {
+    transition: none;
+  }
+}
+:root[data-motion="reduced"] .metadata-provider .quiet-button {
+  transition: none;
 }
 @media (max-width: 640px) {
   .metadata-picker {

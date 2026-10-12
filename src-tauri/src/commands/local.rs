@@ -321,6 +321,28 @@ command!(
     |b, q, _| b.database()?.installation(&q.install_id)
 );
 command!(
+    remove_local_installation,
+    RemoveLocalInstallationRequest,
+    GameDetail,
+    |b, q, _| {
+        if !q.confirmed {
+            return Err(backend::invalid("移除本地版本需要确认。"));
+        }
+        b.remove_local_installation(&q.install_id)
+    }
+);
+command!(
+    remove_installation,
+    RemoveLocalInstallationRequest,
+    GameDetail,
+    |b, q, _| {
+        if !q.confirmed {
+            return Err(backend::invalid("移除游戏版本需要确认。"));
+        }
+        b.remove_installation(&q.install_id)
+    }
+);
+command!(
     configure_installation,
     ConfigureInstallationRequest,
     InstallationDetails,
@@ -500,6 +522,12 @@ command!(
     backend::translation::TestResult,
     |b, _, _| backend::translation::test_translation(&b)
 );
+command!(
+    translate_game_metadata,
+    backend::translation::TranslateGameRequest,
+    backend::translation::TranslateGameResult,
+    |b, q, _| backend::translation::translate_game(&b, q)
+);
 
 command!(
     hikarinagi_account,
@@ -663,6 +691,24 @@ command!(
     EmptyRequest,
     backend::app_settings::Settings,
     |b, _, _| backend::app_settings::get(&b)
+);
+command!(
+    list_fonts,
+    EmptyRequest,
+    Vec<backend::fonts::FontEntry>,
+    |b, _, _| backend::fonts::list(&b)
+);
+command!(
+    import_font,
+    backend::fonts::ImportFontRequest,
+    Vec<backend::fonts::FontEntry>,
+    |b, q, _| backend::fonts::import(&b, q)
+);
+command!(
+    delete_font,
+    backend::fonts::DeleteFontRequest,
+    backend::fonts::DeleteFontResult,
+    |b, q, _| backend::fonts::delete(&b, q)
 );
 command!(
     save_app_settings,

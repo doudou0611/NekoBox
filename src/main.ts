@@ -6,5 +6,6 @@ import './appearance.css';
 import './settings.css';
 import './sidebar-tools.css';
 import './detail-workspace.css';
+import './typography.css';
 import { createAppRouter } from './router';
 createApp(App).use(createPinia()).use(createAppRouter()).mount('#app');

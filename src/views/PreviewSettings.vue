@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { open } from '@tauri-apps/plugin-dialog';
 import { preview } from '../preview/store';
@@ -23,6 +23,7 @@ import SettingsChoice from '../components/settings/SettingsChoice.vue';
 import SettingsSection from '../components/settings/SettingsSection.vue';
 import AppUpdates from '../components/settings/AppUpdates.vue';
 import GalleryColumns from '../components/settings/GalleryColumns.vue';
+import FontSettings from '../components/settings/FontSettings.vue';
 
 const route = useRoute();
 const chapters = [
@@ -54,6 +55,12 @@ const chapters = [
 ];
 const active = ref('appearance');
 const draft = reactive<AppSettings>({ ...appSettings.value });
+watch(
+  () => appSettings.value.close_behavior,
+  (value) => {
+    draft.close_behavior = value;
+  },
+);
 const busy = ref(false);
 const error = ref('');
 const nav = ref<HTMLElement>();
@@ -251,6 +258,7 @@ onUnmounted(() => {
           </div>
         </div>
       </SettingsSection>
+      <FontSettings />
       <SettingsSection
         title="作品陈列"
         description="按你的习惯，调整游戏库封面的排列密度。"
@@ -292,6 +300,47 @@ onUnmounted(() => {
               @click="save(['startup_page'])"
             >
               保存启动页
+            </button>
+          </div>
+        </div>
+      </SettingsSection>
+      <SettingsSection
+        title="窗口与托盘"
+        description="收起窗口时，让 NekoBox 按你的习惯停留。"
+      >
+        <div class="settings-card">
+          <SettingsChoice
+            v-model="draft.close_behavior"
+            label="关闭窗口时"
+            :options="[
+              {
+                value: 'ask',
+                label: '每次询问',
+                description: '关闭前选择本次行为',
+              },
+              {
+                value: 'tray',
+                label: '最小化到托盘',
+                description: '后台任务与游戏计时继续',
+              },
+              {
+                value: 'exit',
+                label: '退出软件',
+                description: '关闭窗口并结束 NekoBox',
+              },
+            ]"
+            :disabled="busy || !appSettings.loaded"
+          />
+          <p class="close-settings-note">
+            点击托盘图标可恢复窗口，右键菜单可直接退出。
+          </p>
+          <div class="preference-actions">
+            <button
+              class="secondary-button"
+              :disabled="busy || !appSettings.loaded"
+              @click="save(['close_behavior'])"
+            >
+              保存关闭行为
             </button>
           </div>
         </div>

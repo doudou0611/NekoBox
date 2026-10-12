@@ -16,7 +16,7 @@
 }
 .home-v1 .home-welcome h1 {
   font-family: var(--font-display);
-  font-size: 34px;
+  font-size: calc(34px * var(--font-scale, 1));
   letter-spacing: 0.04em;
   line-height: 1.35;
   margin: 8px 0;
@@ -24,7 +24,7 @@
 .home-v1 .home-lead {
   color: var(--muted);
   margin: 0;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   letter-spacing: 0.06em;
 }
 .home-v1 .home-welcome-actions {
@@ -46,7 +46,7 @@
   padding: 0;
 }
 .home-v1 .home-hero .hero-title {
-  font-size: clamp(32px, 4cqw, 52px);
+  font-size: calc(clamp(32px, 4cqw, 52px) * var(--font-scale, 1));
   line-height: 1.3;
   margin: 12px 0 16px;
   overflow-wrap: anywhere;
@@ -54,13 +54,13 @@
 }
 .home-v1 .home-hero .hero-subtitle {
   margin: 16px 0 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.6;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 .home-v1 .home-hero .hero-kicker {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   gap: 8px;
   letter-spacing: 0.04em;
   flex-wrap: wrap;
@@ -71,11 +71,11 @@
   gap: 8px;
   flex-wrap: wrap;
   color: var(--hero-muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .home-v1 .home-hero .hero-footnote {
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   margin: 16px 0 24px;
 }
 .home-v1 .home-hero .hero-actions {
@@ -108,7 +108,7 @@
   object-fit: contain;
 }
 .home-v1 .hero-cover-caption {
-  font-size: 8px;
+  font-size: calc(8px * var(--font-scale, 1));
   letter-spacing: 0.15em;
   display: block;
   margin: 10px 0 0;
@@ -118,7 +118,7 @@
   right: 32px;
   bottom: 16px;
   color: var(--hero-muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   letter-spacing: 0.2em;
   opacity: 0.6;
 }
@@ -143,7 +143,7 @@
 }
 .home-v1 .home-section-heading h2 {
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: calc(24px * var(--font-scale, 1));
   letter-spacing: 0.035em;
   line-height: 1.4;
   margin: 0;
@@ -154,7 +154,7 @@
 .home-v1 .home-small,
 .home-small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.7;
   margin: 7px 0 0;
 }
@@ -162,7 +162,7 @@
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--accent-ink, var(--accent));
   line-height: 1.6;
 }
@@ -198,14 +198,14 @@
 }
 .home-v1 .home-counts strong {
   grid-column: 1/-1;
-  font-size: 34px;
-  font-weight: 500;
+  font-size: calc(34px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   color: var(--text);
 }
 .home-v1 .home-counts span {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--muted);
   margin-top: 5px;
 }
@@ -218,7 +218,7 @@
   gap: 10px;
   align-items: center;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
   margin-top: 12px;
 }
@@ -246,17 +246,17 @@
   margin-bottom: 16px;
 }
 .home-v1 .home-playtime h2 {
-  font-size: 21px;
+  font-size: calc(21px * var(--font-scale, 1));
 }
 .home-v1 .home-today-number {
   display: block;
-  font-size: clamp(24px, 3.4cqw, 36px);
-  font-weight: 500;
+  font-size: calc(clamp(24px, 3.4cqw, 36px) * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   font-variant-numeric: tabular-nums;
   line-height: 1.6;
 }
 .home-v1 .home-week-total {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   color: var(--muted);
   margin: 4px 0 18px;
 }
@@ -271,7 +271,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   gap: 6px;
 }
@@ -303,7 +303,7 @@
 }
 .home-v1 .home-stat-note,
 .home-stat-note {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.8;
   color: var(--muted);
   margin: 16px 0 0;
@@ -323,7 +323,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   margin-bottom: 10px;
 }
 .home-v1 .home-distribution-row button,
@@ -338,10 +338,10 @@
 .home-v1 .home-distribution-row small {
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .home-v1 .home-percentage {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   min-width: 32px;
   text-align: right;
@@ -375,7 +375,7 @@
   bottom: 12px;
   right: 20px;
   font-family: var(--font-display);
-  font-size: 30px;
+  font-size: calc(30px * var(--font-scale, 1));
   line-height: 1.1;
   letter-spacing: 0.07em;
   color: var(--muted);
@@ -400,13 +400,13 @@
   gap: 16px;
   flex-wrap: wrap;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.8;
   padding: 16px 0;
 }
 .home-v1 .home-soft-empty,
 .home-soft-empty {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.9;
   color: var(--muted);
   padding: 16px 0;
@@ -451,12 +451,12 @@
 }
 .home-v1 .home-recommendations .card-title {
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   color: var(--text);
   line-height: 1.6;
 }
 .home-v1 .home-recommendations .recommendation-reason {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
   line-height: 1.7;
   display: block;
@@ -516,7 +516,7 @@
   padding: 8px;
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .home-v1 .home-rec-menu button:hover {
   background: var(--accent-wash);
@@ -552,29 +552,29 @@
   color: var(--accent-ink, var(--accent));
 }
 .home-v1 .home-calendar-row time span {
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .home-v1 .home-calendar-row time strong {
-  font-weight: 500;
-  font-size: 24px;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
+  font-size: calc(24px * var(--font-scale, 1));
   line-height: 1.4;
 }
 .home-v1 .home-calendar-row > div {
   min-width: 0;
 }
 .home-v1 .home-calendar-row button {
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   text-align: left;
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .home-v1 .home-calendar-row p {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
   margin: 3px 0;
 }
 .home-v1 .home-calendar-row small {
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   color: var(--muted);
   line-height: 1.6;
   display: block;
@@ -589,7 +589,7 @@
     var(--surface-glass);
 }
 .home-v1 .home-memory-date {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   margin: 0 0 20px;
   letter-spacing: 0.08em;
@@ -604,23 +604,23 @@
   margin-top: 20px;
 }
 .home-v1 .home-memory-entry > p {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
   margin: 8px 0;
 }
 .home-v1 .home-memory-title {
   font-family: var(--font-display);
-  font-size: 25px;
+  font-size: calc(25px * var(--font-scale, 1));
   line-height: 1.5;
   text-align: left;
   overflow-wrap: anywhere;
 }
 .home-v1 .home-memory-entry .home-memory-duration {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   margin: 12px 0 20px;
 }
 .home-v1 .home-memory-entry details {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.9;
   color: var(--muted);
 }
@@ -636,7 +636,7 @@
   right: 20px;
   bottom: 12px;
   font-family: var(--font-display);
-  font-size: 27px;
+  font-size: calc(27px * var(--font-scale, 1));
   line-height: 1.15;
   letter-spacing: 0.05em;
   opacity: 0.08;
@@ -655,7 +655,7 @@
   align-items: center;
   gap: 8px;
   color: var(--accent-ink, var(--accent));
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px 16px;
@@ -672,13 +672,13 @@
 }
 .home-v1 .home-empty h2 {
   font-family: var(--font-display);
-  font-size: 28px;
+  font-size: calc(28px * var(--font-scale, 1));
   margin: 0;
   line-height: 1.6;
 }
 .home-v1 .home-empty p {
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .home-v1 .home-empty .eyebrow {
@@ -709,7 +709,7 @@
 }
 .home-v1 .home-error,
 .home-error {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--danger);
   line-height: 1.8;
   overflow-wrap: anywhere;
@@ -732,12 +732,12 @@
 }
 .home-dialog .home-random-result h3 {
   font-family: var(--font-display);
-  font-size: 28px;
+  font-size: calc(28px * var(--font-scale, 1));
   margin: 8px 0 16px;
   line-height: 1.5;
 }
 .home-dialog .home-random-result p {
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.8;
   color: var(--muted);
 }
@@ -763,15 +763,15 @@
 }
 .home-dialog .home-preference-row p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   margin: 6px 0;
 }
 .home-dialog .home-preference-row strong {
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .home-dialog .home-preference-row small {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
 }
 .home-gallery-enter-active,
@@ -788,48 +788,48 @@
 .home-gallery-leave-active {
   position: absolute;
 }
-:root[data-motion='full'] .home-v1.first-visit .home-reveal {
+:root[data-motion="full"] .home-v1.first-visit .home-reveal {
   animation: home-page-reveal var(--hero-duration) var(--ease-standard) both;
 }
-:root[data-motion='full'] .home-v1.first-visit .home-hero {
+:root[data-motion="full"] .home-v1.first-visit .home-hero {
   animation-delay: 50ms;
 }
-:root[data-motion='full'] .home-v1.first-visit .home-section {
+:root[data-motion="full"] .home-v1.first-visit .home-section {
   animation-delay: 100ms;
 }
-.home-v1[data-running='true'] .hero-halo,
-.home-v1[data-hero-visible='false'] .hero-halo {
+.home-v1[data-running="true"] .hero-halo,
+.home-v1[data-hero-visible="false"] .hero-halo {
   animation-play-state: paused;
 }
-.home-v1[data-hero-visible='false'] .home-hero-skeleton .home-skeleton,
-.home-v1[data-stats-visible='false'] .home-playtime .home-skeleton,
-:root[data-decorations='paused'] .home-v1 .home-skeleton {
+.home-v1[data-hero-visible="false"] .home-hero-skeleton .home-skeleton,
+.home-v1[data-stats-visible="false"] .home-playtime .home-skeleton,
+:root[data-decorations="paused"] .home-v1 .home-skeleton {
   animation-play-state: paused;
 }
-:root[data-motion='light'] .home-v1 .home-skeleton,
-:root[data-motion='reduced'] .home-v1 .home-skeleton {
+:root[data-motion="light"] .home-v1 .home-skeleton,
+:root[data-motion="reduced"] .home-v1 .home-skeleton {
   animation: none;
 }
-:root[data-motion='reduced'] .home-v1 .home-hero-cover {
+:root[data-motion="reduced"] .home-v1 .home-hero-cover {
   transform: none;
   transition: none;
 }
-:root[data-motion='reduced'] .home-dialog .home-random-result {
+:root[data-motion="reduced"] .home-dialog .home-random-result {
   animation: none;
 }
-:root[data-motion='reduced']
+:root[data-motion="reduced"]
   :is(.home-gallery-enter-from, .home-gallery-leave-to) {
   transform: none;
   opacity: 1;
 }
-:root[data-global-glass='off'] .home-v1 .home-panel {
+:root[data-global-glass="off"] .home-v1 .home-panel {
   background: var(--surface);
   backdrop-filter: none;
 }
 :root:is(
-    [data-window-material='macos-vibrancy'],
-    [data-window-material='windows-acrylic']
-  )[data-global-glass='on']
+    [data-window-material="macos-vibrancy"],
+    [data-window-material="windows-acrylic"]
+  )[data-global-glass="on"]
   .home-v1
   .home-panel {
   backdrop-filter: none;
@@ -875,7 +875,7 @@
     height: 220px;
   }
   .home-v1 .home-hero .hero-title {
-    font-size: 34px;
+    font-size: calc(34px * var(--font-scale, 1));
   }
   .home-v1 .home-playtime,
   .home-v1 .home-almanac {
@@ -895,7 +895,7 @@
     padding-left: 16px;
   }
   .home-v1 .home-counts strong {
-    font-size: 30px;
+    font-size: calc(30px * var(--font-scale, 1));
   }
 }
 @container home (max-width:559px) {
@@ -909,10 +909,10 @@
     justify-content: space-between;
   }
   .home-v1 .home-welcome h1 {
-    font-size: 30px;
+    font-size: calc(30px * var(--font-scale, 1));
   }
   .home-v1 .home-welcome .eyebrow {
-    font-size: 8px;
+    font-size: calc(8px * var(--font-scale, 1));
   }
   .home-v1 .home-hero {
     display: flex;
@@ -934,7 +934,7 @@
     display: none;
   }
   .home-v1 .home-hero .hero-title {
-    font-size: 30px;
+    font-size: calc(30px * var(--font-scale, 1));
   }
   .home-v1 .home-hero .hero-actions {
     display: flex;
@@ -957,7 +957,7 @@
     padding: 20px;
   }
   .home-v1 .home-section-heading h2 {
-    font-size: 22px;
+    font-size: calc(22px * var(--font-scale, 1));
   }
   .home-v1 .home-distribution-row > div {
     flex-wrap: wrap;
@@ -988,7 +988,7 @@
     height: 160px;
   }
   .home-dialog .home-random-result h3 {
-    font-size: 24px;
+    font-size: calc(24px * var(--font-scale, 1));
   }
   .home-dialog .home-preference-row {
     align-items: flex-start;

@@ -109,7 +109,7 @@ async function scan(installId: string) {
 }
 .screenshot-scan-path strong {
   font-size: var(--type-small);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .screenshot-scan-path span {
   color: var(--muted);

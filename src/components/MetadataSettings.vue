@@ -329,7 +329,7 @@ onMounted(() => {
 }
 .drag-handle {
   cursor: grab;
-  font-size: 22px;
+  font-size: calc(22px * var(--font-scale, 1));
   color: var(--muted);
   touch-action: none;
   user-select: none;
@@ -344,7 +344,7 @@ onMounted(() => {
   background: var(--surface-hover);
   color: var(--muted);
 }
-.source-switch[aria-checked='true'] {
+.source-switch[aria-checked="true"] {
   background: var(--accent);
   color: var(--accent-text);
 }

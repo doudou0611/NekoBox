@@ -1517,7 +1517,7 @@ onUnmounted(() => {
 }
 .import-choice-dialog .import-choice strong {
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: calc(20px * var(--font-scale, 1));
 }
 .import-choice-dialog .import-choice small {
   line-height: 1.7;
@@ -1530,10 +1530,10 @@ onUnmounted(() => {
   }
 }
 
-:global([data-motion='reduced'])
+:global([data-motion="reduced"])
   .local-import.import-choice-dialog
   .import-choice:hover:not(:disabled),
-:global([data-motion='reduced'])
+:global([data-motion="reduced"])
   .local-import.import-choice-dialog
   .import-choice {
   transition: none;
@@ -1570,7 +1570,7 @@ onUnmounted(() => {
   color: var(--text);
   text-align: left;
 }
-.single-candidate[aria-pressed='true'] {
+.single-candidate[aria-pressed="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-wash);
 }
@@ -1726,7 +1726,7 @@ onUnmounted(() => {
 .import-choice small {
   margin-top: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .import-hint {
   margin: 0;
@@ -1745,7 +1745,7 @@ onUnmounted(() => {
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   overflow-wrap: anywhere;
 }
 .import-review-dialog .import-heading {
@@ -1795,8 +1795,8 @@ onUnmounted(() => {
   gap: 9px;
 }
 .review-progress-heading strong {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   font-variant-numeric: tabular-nums;
 }
 .review-live-dot {
@@ -1810,7 +1810,7 @@ onUnmounted(() => {
   animation: review-progress-breathe 1.8s ease-in-out infinite;
 }
 .review-percentage {
-  font-size: 28px;
+  font-size: calc(28px * var(--font-scale, 1));
   line-height: 1.2;
   color: var(--accent-ink, var(--accent));
   font-variant-numeric: tabular-nums;
@@ -1818,7 +1818,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .review-percentage small {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   margin-left: 3px;
 }
 .review-progress-track {
@@ -1838,18 +1838,18 @@ onUnmounted(() => {
 .review-progress-caption {
   margin-top: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
   flex-wrap: wrap;
   gap: 4px 10px;
 }
 .review-progress-caption b {
-  font-weight: 400;
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
 }
 .review-progress-bottom {
   margin-top: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   gap: 8px;
 }
 .review-progress-bottom p {
@@ -1860,14 +1860,14 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .review-imported-count {
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   flex-shrink: 0;
 }
 .review-card-details,
 .review-card-heading p,
 .review-executable-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 @keyframes review-progress-breathe {
   50% {
@@ -1882,10 +1882,10 @@ onUnmounted(() => {
     animation: none;
   }
 }
-:global([data-motion='reduced']) .review-progress-track > span {
+:global([data-motion="reduced"]) .review-progress-track > span {
   transition: none;
 }
-:global([data-motion='reduced']) .review-live-dot.running {
+:global([data-motion="reduced"]) .review-live-dot.running {
   animation: none;
 }
 .review-list {
@@ -1909,15 +1909,15 @@ onUnmounted(() => {
     background-color var(--feedback-duration) var(--ease-standard),
     box-shadow var(--feedback-duration) var(--ease-standard);
 }
-.review-card[data-scraped='true'],
-.review-card[data-imported='true'] {
+.review-card[data-scraped="true"],
+.review-card[data-imported="true"] {
   border-color: var(--success);
   background: color-mix(in srgb, var(--success) 7%, var(--surface-hover));
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--success) 15%, transparent);
 }
-.review-card[data-scraped='true']::after {
-  content: '';
+.review-card[data-scraped="true"]::after {
+  content: "";
   position: absolute;
   inset: -1px;
   border: 1px solid var(--success);
@@ -2006,17 +2006,17 @@ onUnmounted(() => {
     transition: none;
   }
 }
-:global([data-motion='reduced']) .review-select input,
-:global([data-motion='reduced']) .review-check-mark {
+:global([data-motion="reduced"]) .review-select input,
+:global([data-motion="reduced"]) .review-check-mark {
   transition: none;
 }
-.review-card[data-selected='false'] {
+.review-card[data-selected="false"] {
   opacity: 0.62;
 }
 .review-card-heading h3 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 500;
+  font-size: calc(15px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .review-search-name {
   display: flex;
@@ -2024,7 +2024,7 @@ onUnmounted(() => {
   gap: 6px;
   margin-top: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .review-search-name input {
   width: min(280px, 48vw);
@@ -2050,12 +2050,12 @@ onUnmounted(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   white-space: nowrap;
 }
-.review-status[data-status='scraped'],
-.review-status[data-status='manual'],
-.review-status[data-status='imported'] {
+.review-status[data-status="scraped"],
+.review-status[data-status="manual"],
+.review-status[data-status="imported"] {
   border-color: color-mix(in srgb, var(--success) 50%, var(--border));
   background: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
@@ -2111,7 +2111,7 @@ onUnmounted(() => {
   gap: 6px;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .review-executable select {
   width: 100%;
@@ -2179,7 +2179,7 @@ onUnmounted(() => {
 }
 .review-duplicate {
   color: var(--warning, #a26b2a);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   white-space: nowrap;
 }
 .review-row > .quiet-button {
@@ -2252,7 +2252,7 @@ onUnmounted(() => {
 .manual-results small,
 .manual-empty {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .manual-results .manual-result-cover {
   flex: 0 0 28px;
@@ -2291,19 +2291,19 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: var(--type-small);
 }
-:global(:root[data-motion='light'] .review-card[data-scraped='true']::after) {
+:global(:root[data-motion="light"] .review-card[data-scraped="true"]::after) {
   animation-duration: 280ms;
 }
-:global(:root[data-motion='light'] .review-success-mark path) {
+:global(:root[data-motion="light"] .review-success-mark path) {
   animation-duration: 220ms;
 }
-:global(:root[data-motion='reduced'] .local-import),
-:global(:root[data-motion='reduced'] .review-card[data-scraped='true']::after),
-:global(:root[data-motion='reduced'] .review-success-mark path) {
+:global(:root[data-motion="reduced"] .local-import),
+:global(:root[data-motion="reduced"] .review-card[data-scraped="true"]::after),
+:global(:root[data-motion="reduced"] .review-success-mark path) {
   animation: none;
 }
-:global(:root[data-motion='reduced'] .review-success-enter-from),
-:global(:root[data-motion='reduced'] .review-success-leave-to) {
+:global(:root[data-motion="reduced"] .review-success-enter-from),
+:global(:root[data-motion="reduced"] .review-success-leave-to) {
   transform: none;
 }
 @media (max-width: 620px) {
@@ -2314,10 +2314,10 @@ onUnmounted(() => {
 </style>
 
 <style scoped>
-.review-card[data-failed='true'] {
+.review-card[data-failed="true"] {
   border: 1px solid var(--danger);
 }
-.review-status[data-status='failed'] {
+.review-status[data-status="failed"] {
   border: 1px solid var(--danger);
   color: var(--danger);
 }

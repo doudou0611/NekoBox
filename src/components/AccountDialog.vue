@@ -441,11 +441,11 @@ onUnmounted(() => {
 .account-heading h2 {
   margin: 8px 0 0;
   font-size: var(--type-dialog);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
   letter-spacing: -0.025em;
 }
 .account-heading-copy {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
   line-height: 1.8;
   margin-top: 9px;
@@ -477,15 +477,15 @@ onUnmounted(() => {
   padding: 12px 6px;
   min-height: 44px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
   transition: color 220ms ease;
 }
 .account-tabs button:hover,
-.account-tabs button[aria-selected='true'] {
+.account-tabs button[aria-selected="true"] {
   color: var(--accent-ink, var(--accent));
 }
 .account-tabs button:focus-visible {
@@ -538,29 +538,29 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .sync-heading svg {
   color: var(--accent-ink, var(--accent));
 }
 .account-sync-card > div > p {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.85;
   margin: 10px 0;
 }
 .account-sync-card small {
   color: var(--muted);
   display: block;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.8;
   margin-bottom: 18px;
 }
 .account-sync-card > .secondary-button {
   min-height: 44px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .sync-confirmation {
   margin-top: 20px;
@@ -573,7 +573,7 @@ onUnmounted(() => {
 .account-sync-card .provider-feedback > p {
   margin: 0;
   color: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .account-card-enter-active {
   transition:
@@ -593,31 +593,31 @@ onUnmounted(() => {
   opacity: 0;
   transform: translateY(-4px);
 }
-:global(:root[data-motion='light'] .account-card-enter-active),
-:global(:root[data-motion='light'] .account-card-leave-active) {
+:global(:root[data-motion="light"] .account-card-enter-active),
+:global(:root[data-motion="light"] .account-card-leave-active) {
   transition: opacity 120ms ease;
 }
-:global(:root[data-motion='light'] .account-card-enter-from),
-:global(:root[data-motion='light'] .account-card-leave-to),
-:global(:root[data-motion='reduced'] .account-card-enter-from),
-:global(:root[data-motion='reduced'] .account-card-leave-to) {
+:global(:root[data-motion="light"] .account-card-enter-from),
+:global(:root[data-motion="light"] .account-card-leave-to),
+:global(:root[data-motion="reduced"] .account-card-enter-from),
+:global(:root[data-motion="reduced"] .account-card-leave-to) {
   transform: none;
 }
-:global(:root[data-motion='light'] .account-card-stage) {
+:global(:root[data-motion="light"] .account-card-stage) {
   transition-duration: 220ms;
 }
-:global(:root[data-motion='light'] .account-dialog[open]) {
+:global(:root[data-motion="light"] .account-dialog[open]) {
   animation: none;
 }
-:global(:root[data-motion='reduced'] .account-card-enter-active),
-:global(:root[data-motion='reduced'] .account-card-leave-active),
-:global(:root[data-motion='reduced'] .account-tab-indicator),
-:global(:root[data-motion='reduced'] .account-card-stage),
-:global(:root[data-motion='reduced'] .account-tabs button),
-:global(:root[data-motion='reduced'] .account-status-dot) {
+:global(:root[data-motion="reduced"] .account-card-enter-active),
+:global(:root[data-motion="reduced"] .account-card-leave-active),
+:global(:root[data-motion="reduced"] .account-tab-indicator),
+:global(:root[data-motion="reduced"] .account-card-stage),
+:global(:root[data-motion="reduced"] .account-tabs button),
+:global(:root[data-motion="reduced"] .account-status-dot) {
   transition: none;
 }
-:global(:root[data-motion='reduced'] .account-dialog[open]) {
+:global(:root[data-motion="reduced"] .account-dialog[open]) {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -642,7 +642,7 @@ onUnmounted(() => {
     font-size: var(--type-dialog);
   }
   .account-tabs button {
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale, 1));
     gap: 6px;
     padding-inline: 2px;
     white-space: nowrap;

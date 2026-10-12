@@ -118,6 +118,8 @@ pub struct TitleEvidence {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct InstallationDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_origin: Option<String>,
     pub id: String,
     pub game_id: String,
     pub absolute_path: String,
@@ -190,6 +192,11 @@ pub struct ScanReport {
     pub issue_count: u64,
     pub issues: Vec<ScanIssue>,
     pub truncated: bool,
+}
+#[derive(Debug, Deserialize)]
+pub struct RemoveLocalInstallationRequest {
+    pub install_id: String,
+    pub confirmed: bool,
 }
 #[derive(Debug, Deserialize)]
 pub struct InstallIdRequest {

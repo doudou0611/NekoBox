@@ -6,7 +6,7 @@
 }
 .activity-heading-mark {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   line-height: 1.8;
   letter-spacing: 0.14em;
   text-align: right;
@@ -14,7 +14,7 @@
 .activity-heading-mark > span {
   display: block;
   margin-top: 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   letter-spacing: 0.12em;
 }
 .activity-dashboard {
@@ -41,7 +41,7 @@
   isolation: isolate;
 }
 .activity-ranges::before {
-  content: '';
+  content: "";
   position: absolute;
   z-index: -1;
   left: 4px;
@@ -63,19 +63,19 @@
   border-radius: var(--radius-pill);
   background: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   white-space: nowrap;
 }
-.activity-ranges button[aria-pressed='true'] {
+.activity-ranges button[aria-pressed="true"] {
   color: var(--activity-ink);
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .activity-ranges button:hover {
   color: var(--text);
 }
 .activity-refresh {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
 }
 .activity-context {
@@ -85,7 +85,7 @@
   gap: 4px 16px;
   margin: 14px 0 24px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .activity-content {
@@ -99,7 +99,7 @@
 .activity-update-note,
 .activity-error-banner {
   margin-bottom: 16px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .activity-update-note {
   color: var(--muted);
@@ -135,7 +135,7 @@
   overflow: hidden;
 }
 .activity-metrics::before {
-  content: '';
+  content: "";
   position: absolute;
   width: 260px;
   height: 160px;
@@ -167,8 +167,8 @@
   align-items: baseline;
   gap: 4px;
   min-height: 56px;
-  font-size: clamp(29px, 3.4cqw, 40px);
-  font-weight: 450;
+  font-size: calc(clamp(29px, 3.4cqw, 40px) * var(--font-scale, 1));
+  font-weight: clamp(100, calc(450 + var(--body-font-weight, 400) - 400), 900);
   letter-spacing: -0.04em;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -178,14 +178,14 @@
   color: var(--activity-ink);
 }
 .activity-metric strong small {
-  font-size: 13px;
-  font-weight: 400;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
   letter-spacing: 0;
   color: var(--muted);
 }
 .metric-label {
   margin-top: 2px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .metric-detail {
   margin-top: 5px;
@@ -211,18 +211,18 @@
 .activity-kicker {
   margin-bottom: 4px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   line-height: 1.6;
   letter-spacing: 0.17em;
 }
 .activity-section h2 {
-  font-size: 24px;
+  font-size: calc(24px * var(--font-scale, 1));
   letter-spacing: 0.02em;
   line-height: 1.5;
 }
 .activity-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .activity-chart {
@@ -239,7 +239,7 @@
   height: 190px;
   padding-bottom: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .trend-plot {
@@ -307,13 +307,13 @@
   gap: 12px;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .activity-data-table {
   margin: 18px 0 0 56px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .activity-data-table summary,
 .calendar-thresholds summary {
@@ -339,7 +339,7 @@
 }
 .activity-table-scroll th {
   color: var(--muted);
-  font-weight: 400;
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
 }
 .activity-calendar {
   padding-bottom: 20px;
@@ -350,12 +350,12 @@
   border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--text);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .activity-calendar-context {
   margin: -8px 0 20px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .activity-calendar-context > span {
   margin: 0 6px;
@@ -371,7 +371,7 @@
   grid-template-rows: repeat(7, 1fr);
   gap: 3px;
   margin: 26px 0 10px;
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   line-height: 13px;
   color: var(--muted);
 }
@@ -392,7 +392,7 @@
   min-width: calc(var(--calendar-columns) * 14px + 1px);
   padding: 0 2px;
   height: 24px;
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
   color: var(--muted);
 }
 .calendar-months span {
@@ -468,7 +468,7 @@
 }
 .calendar-footer p {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .calendar-legend {
   display: flex;
@@ -479,7 +479,7 @@
 .calendar-legend > span {
   margin: 0 3px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .calendar-legend i {
   display: inline-block;
@@ -490,11 +490,11 @@
 .calendar-thresholds {
   margin-top: 12px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .calendar-thresholds p {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .activity-two-columns {
@@ -525,7 +525,7 @@
 }
 .ranking-number {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .activity-mini-cover {
@@ -564,7 +564,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .ranking-track {
   margin-top: 7px;
@@ -582,8 +582,8 @@
 }
 .activity-ranking-row > strong {
   color: var(--muted);
-  font-size: 11px;
-  font-weight: 400;
+  font-size: calc(11px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -599,9 +599,9 @@
   border-top: 1px solid var(--border);
   background: none;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
-.activity-expand[aria-expanded='true'] svg {
+.activity-expand[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
 .activity-expand:hover {
@@ -614,7 +614,7 @@
 .activity-hours-caption {
   margin: -10px 0 22px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--font-scale, 1));
 }
 .activity-hours-caption > span {
   opacity: 0.85;
@@ -629,7 +629,7 @@
   grid-template-columns: 40px minmax(0, 1fr) 62px;
   align-items: center;
   gap: 12px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .activity-hour-list li > span {
@@ -638,8 +638,8 @@
 .activity-hour-list li > strong {
   text-align: right;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 400;
+  font-size: calc(10px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
   white-space: nowrap;
 }
 .hour-track {
@@ -666,7 +666,7 @@
   justify-content: center;
   padding: 28px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.9;
   text-align: center;
 }
@@ -683,17 +683,17 @@
 .activity-empty-notice p {
   flex: 1;
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .activity-empty-notice p > span {
   display: block;
   margin-top: 3px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .activity-empty-notice a {
   white-space: nowrap;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .journal-day + .journal-day {
   margin-top: 22px;
@@ -703,14 +703,14 @@
   align-items: center;
   gap: 12px;
   font-family: var(--font-body);
-  font-weight: 500;
-  font-size: 12px;
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
+  font-size: calc(12px * var(--font-scale, 1));
   margin-bottom: 8px;
   color: var(--activity-ink);
 }
 .journal-day h3 small {
-  font-size: 10px;
-  font-weight: 400;
+  font-size: calc(10px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--title-font-weight, 500) - 500), 900);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -754,8 +754,8 @@
 }
 .journal-game-link strong {
   display: block;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -763,7 +763,7 @@
 .journal-time {
   display: block;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -815,10 +815,10 @@
   margin-top: 20px;
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .journal-pagination button {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .activity-date-filter {
   display: flex;
@@ -829,7 +829,7 @@
   background: var(--accent-wash);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--activity-ink);
 }
 .activity-date-filter button {
@@ -895,38 +895,38 @@
   background-size: 200% 100%;
   animation: activity-shimmer 1.6s linear infinite;
 }
-:root[data-motion='full'] .activity-content > * {
+:root[data-motion="full"] .activity-content > * {
   animation: activity-enter var(--layout-duration) var(--ease-standard) both;
 }
-:root[data-motion='full'] .activity-content > :nth-child(2) {
+:root[data-motion="full"] .activity-content > :nth-child(2) {
   animation-delay: 40ms;
 }
-:root[data-motion='full'] .activity-content > :nth-child(3) {
+:root[data-motion="full"] .activity-content > :nth-child(3) {
   animation-delay: 80ms;
 }
-:root[data-motion='full'] .activity-content > :nth-child(4) {
+:root[data-motion="full"] .activity-content > :nth-child(4) {
   animation-delay: 120ms;
 }
-:root[data-motion='full'] .activity-content > :nth-child(5) {
+:root[data-motion="full"] .activity-content > :nth-child(5) {
   animation-delay: 160ms;
 }
-:root[data-motion='full'] .trend-line {
+:root[data-motion="full"] .trend-line {
   stroke-dasharray: 1;
   animation: activity-line var(--layout-duration) var(--ease-standard) both;
 }
-:root[data-motion='light'] .activity-content {
+:root[data-motion="light"] .activity-content {
   animation: activity-fade var(--feedback-duration) var(--ease-standard);
 }
-:root[data-motion='reduced'] .activity-content,
-:root[data-motion='reduced'] .activity-content > *,
-:root[data-motion='reduced'] .trend-line,
-:root[data-motion='reduced'] .skeleton-metrics i,
-:root[data-motion='reduced'] .skeleton-chart,
-:root[data-motion='reduced'] .skeleton-calendar {
+:root[data-motion="reduced"] .activity-content,
+:root[data-motion="reduced"] .activity-content > *,
+:root[data-motion="reduced"] .trend-line,
+:root[data-motion="reduced"] .skeleton-metrics i,
+:root[data-motion="reduced"] .skeleton-chart,
+:root[data-motion="reduced"] .skeleton-calendar {
   animation: none;
 }
-:root[data-motion='reduced'] .activity-ranges::before,
-:root[data-motion='reduced'] .activity-dashboard * {
+:root[data-motion="reduced"] .activity-ranges::before,
+:root[data-motion="reduced"] .activity-dashboard * {
   transition: none;
 }
 @keyframes activity-enter {
@@ -986,7 +986,7 @@
     border-left: 0;
   }
   .activity-metric strong {
-    font-size: 34px;
+    font-size: calc(34px * var(--font-scale, 1));
     min-height: 45px;
   }
   .activity-metric {
@@ -996,13 +996,13 @@
     margin-bottom: 10px;
   }
   .activity-context {
-    font-size: 10px;
+    font-size: calc(10px * var(--font-scale, 1));
   }
   .activity-section h2 {
-    font-size: 22px;
+    font-size: calc(22px * var(--font-scale, 1));
   }
   .activity-section-heading .activity-note {
-    font-size: 10px;
+    font-size: calc(10px * var(--font-scale, 1));
   }
   .activity-heading-mark {
     display: none;
@@ -1036,7 +1036,7 @@
     gap: 8px;
   }
   .activity-ranges button {
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale, 1));
   }
   .activity-context {
     gap: 4px;
@@ -1059,10 +1059,10 @@
     padding: 0 14px;
   }
   .activity-metric strong {
-    font-size: 28px;
+    font-size: calc(28px * var(--font-scale, 1));
   }
   .activity-metric strong small {
-    font-size: 11px;
+    font-size: calc(11px * var(--font-scale, 1));
   }
 }
 @container (max-width: 260px) {
@@ -1073,7 +1073,7 @@
     border-left: 0;
   }
   .activity-ranges button {
-    font-size: 10px;
+    font-size: calc(10px * var(--font-scale, 1));
   }
 }
 @media (forced-colors: active) {
@@ -1113,7 +1113,7 @@
   overflow-y: auto;
   padding-right: 6px;
 }
-:root[data-decorations='paused'] .activity-dashboard * {
+:root[data-decorations="paused"] .activity-dashboard * {
   animation-play-state: paused;
 }
 

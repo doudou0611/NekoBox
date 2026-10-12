@@ -975,11 +975,12 @@ function remove(s: SaveSnapshot) {
   letter-spacing: 0.2em;
 }
 .save-heading h3 {
-  font: 500 clamp(24px, 2.4vw, 32px)/1.5 var(--font-display);
+  font: 500 clamp(calc(24px * var(--font-scale, 1)), 2.4vw, 32px)/1.5
+    var(--font-display);
   margin: var(--space-8) 0;
 }
 .save-panel p {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
   margin: 0;
 }
@@ -1027,22 +1028,22 @@ function remove(s: SaveSnapshot) {
   min-width: 0;
 }
 .save-location h4 {
-  font-size: 17px;
-  font-weight: 500;
+  font-size: calc(17px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
   margin: var(--space-8) 0 var(--space-4);
 }
 .save-source {
   color: var(--muted);
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
-  font-size: 11px !important;
+  font-size: calc(11px * var(--font-scale, 1)) !important;
 }
 .save-status {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   color: var(--success);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .save-status i {
   width: 6px;
@@ -1068,26 +1069,26 @@ function remove(s: SaveSnapshot) {
 .save-stats dt,
 .save-diff-stats dt {
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   margin-bottom: var(--space-8);
 }
 .save-stats dd {
   margin: 0;
-  font-size: 24px;
-  font-weight: 400;
+  font-size: calc(24px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
 .save-stats dd span {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   margin-left: var(--space-8);
 }
 .save-stats .save-size {
-  font-size: 18px;
+  font-size: calc(18px * var(--font-scale, 1));
 }
 .save-stats .save-recent {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .save-workspace,
@@ -1116,12 +1117,12 @@ function remove(s: SaveSnapshot) {
   background: var(--accent-wash);
 }
 .save-disclosure strong {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .save-disclosure small {
   display: block;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   margin-top: var(--space-4);
 }
@@ -1180,11 +1181,11 @@ function remove(s: SaveSnapshot) {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: var(--space-8);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
   min-width: 0;
 }
-.save-panel label > input:not([type='checkbox']),
+.save-panel label > input:not([type="checkbox"]),
 .save-panel label > select {
   grid-column: 1 / -1;
 }
@@ -1195,9 +1196,9 @@ function remove(s: SaveSnapshot) {
 .save-field-label {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
-.save-panel input:not([type='checkbox']),
+.save-panel input:not([type="checkbox"]),
 .save-panel select {
   width: 100%;
   min-width: 0;
@@ -1207,7 +1208,7 @@ function remove(s: SaveSnapshot) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 11px 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   transition:
     border-color var(--micro-duration),
     box-shadow var(--micro-duration);
@@ -1234,7 +1235,7 @@ function remove(s: SaveSnapshot) {
   border: 1px dashed var(--border-strong);
   padding: var(--space-12);
   border-radius: var(--radius-md);
-  font-size: 11px !important;
+  font-size: calc(11px * var(--font-scale, 1)) !important;
 }
 .save-path-actions {
   display: flex;
@@ -1244,7 +1245,7 @@ function remove(s: SaveSnapshot) {
 }
 .save-path-actions button {
   padding: var(--space-8);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .save-candidates {
   display: grid;
@@ -1255,7 +1256,7 @@ function remove(s: SaveSnapshot) {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.save-candidates button[aria-pressed='true'] {
+.save-candidates button[aria-pressed="true"] {
   border-color: var(--accent-ink, var(--accent));
   background: var(--accent-wash);
 }
@@ -1284,8 +1285,8 @@ function remove(s: SaveSnapshot) {
   min-width: 0;
 }
 .save-toggle-row strong {
-  font-size: 12px;
-  font-weight: 400;
+  font-size: calc(12px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
 }
 .save-toggle-row small,
 .save-retention small {
@@ -1316,7 +1317,7 @@ function remove(s: SaveSnapshot) {
     border-color var(--feedback-duration);
 }
 .save-switch::after {
-  content: '';
+  content: "";
   display: block;
   width: 14px;
   height: 14px;
@@ -1348,7 +1349,7 @@ function remove(s: SaveSnapshot) {
   margin-top: var(--space-12);
   padding-top: var(--space-16);
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
 }
 .save-retention input {
@@ -1371,7 +1372,7 @@ function remove(s: SaveSnapshot) {
   color: var(--muted);
 }
 .save-policy-summary p {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .save-composer,
 .save-history,
@@ -1397,12 +1398,12 @@ function remove(s: SaveSnapshot) {
   min-width: 0;
 }
 .save-section-heading h4 {
-  font-weight: 500;
-  font-size: 16px;
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
+  font-size: calc(16px * var(--font-scale, 1));
   margin: 0 0 var(--space-4);
 }
 .save-section-heading p {
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
 }
 .save-section-heading > button {
   margin-left: auto;
@@ -1471,7 +1472,7 @@ function remove(s: SaveSnapshot) {
   border-radius: var(--radius-md);
 }
 .save-diff-stats dd {
-  font-size: 24px;
+  font-size: calc(24px * var(--font-scale, 1));
   margin: 0;
   font-variant-numeric: tabular-nums;
   color: var(--accent-ink, var(--accent));
@@ -1537,7 +1538,7 @@ function remove(s: SaveSnapshot) {
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   transition:
     background var(--feedback-duration),
     color var(--feedback-duration),
@@ -1576,7 +1577,7 @@ function remove(s: SaveSnapshot) {
   min-width: 0;
 }
 .save-snapshot::before {
-  content: '';
+  content: "";
   position: absolute;
   width: 1px;
   top: 0;
@@ -1627,8 +1628,8 @@ function remove(s: SaveSnapshot) {
   margin-bottom: var(--space-4);
 }
 .save-snapshot h5 {
-  font-weight: 500;
-  font-size: 14px;
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
+  font-size: calc(14px * var(--font-scale, 1));
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -1686,7 +1687,7 @@ function remove(s: SaveSnapshot) {
   background: transparent;
   border: 0;
   padding: var(--space-4) 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--accent-ink, var(--accent));
   cursor: pointer;
 }
@@ -1749,7 +1750,7 @@ function remove(s: SaveSnapshot) {
 }
 .save-empty h4,
 .save-onboarding h4 {
-  font: 500 24px/1.6 var(--font-display);
+  font: 500 calc(24px * var(--font-scale, 1))/1.6 var(--font-display);
   margin: 0;
 }
 .save-empty p,
@@ -1767,7 +1768,7 @@ function remove(s: SaveSnapshot) {
 }
 .save-empty-art::before,
 .save-empty-art::after {
-  content: '';
+  content: "";
   position: absolute;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
@@ -1826,7 +1827,7 @@ function remove(s: SaveSnapshot) {
   color: var(--accent-ink, var(--accent));
 }
 .save-history-empty h5 {
-  font: 500 20px var(--font-display);
+  font: 500 calc(20px * var(--font-scale, 1)) var(--font-display);
   margin: var(--space-16) 0 var(--space-8);
   color: var(--text);
 }
@@ -1933,7 +1934,7 @@ function remove(s: SaveSnapshot) {
     flex-direction: column;
   }
   .save-heading h3 {
-    font-size: 24px;
+    font-size: calc(24px * var(--font-scale, 1));
   }
   .save-overview,
   .save-composer,
@@ -1980,12 +1981,12 @@ function remove(s: SaveSnapshot) {
     justify-content: center;
   }
 }
-:global(:root[data-motion='reduced']) .save-panel *,
-:global(:root[data-motion='reduced']) .save-panel *::after {
+:global(:root[data-motion="reduced"]) .save-panel *,
+:global(:root[data-motion="reduced"]) .save-panel *::after {
   animation: none !important;
   transition: none !important;
 }
-:global(:root[data-motion='reduced']) .save-snapshot:hover .save-timeline-dot {
+:global(:root[data-motion="reduced"]) .save-snapshot:hover .save-timeline-dot {
   transform: none;
 }
 @media (prefers-reduced-motion: reduce) {

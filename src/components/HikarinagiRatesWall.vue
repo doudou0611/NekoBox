@@ -309,8 +309,8 @@ const fetchedTime = computed(() => {
 .wall-heading h2 {
   margin: 0;
   font-family: var(--font-body);
-  font-size: 20px;
-  font-weight: 600;
+  font-size: calc(20px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(600 + var(--title-font-weight, 500) - 500), 900);
 }
 .wall-refresh {
   display: grid;
@@ -332,14 +332,14 @@ const fetchedTime = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 .wall-rating strong {
-  font-size: 58px;
-  font-weight: 650;
+  font-size: calc(58px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(650 + var(--body-font-weight, 400) - 400), 900);
   line-height: 1;
   letter-spacing: -0.04em;
 }
 .wall-rating > span {
   color: var(--muted);
-  font-size: 18px;
+  font-size: calc(18px * var(--font-scale, 1));
 }
 .wall-stars {
   display: flex;
@@ -361,7 +361,7 @@ const fetchedTime = computed(() => {
 .wall-rater-count {
   margin: 10px 0 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
 }
 .wall-histogram {
   display: flex;
@@ -375,7 +375,7 @@ const fetchedTime = computed(() => {
   text-align: center;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
 }
 .wall-bar-track {
   height: 58px;
@@ -393,7 +393,7 @@ const fetchedTime = computed(() => {
 }
 .wall-bar-column.peak {
   color: var(--text);
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .wall-bar-column.peak .wall-bar {
   background: var(--accent-ink, var(--accent));
@@ -415,7 +415,7 @@ const fetchedTime = computed(() => {
   background: transparent;
   color: var(--text);
   font-size: var(--type-label);
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .wall-rating-action:hover {
   background: var(--accent-wash);
@@ -446,7 +446,7 @@ const fetchedTime = computed(() => {
 }
 .wall-statuses dd {
   margin: 0;
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
   font-variant-numeric: tabular-nums;
 }
 .wall-keywords {
@@ -466,7 +466,7 @@ const fetchedTime = computed(() => {
   padding: 3px 9px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
   overflow-wrap: anywhere;
 }
 .wall-keywords li > span:first-child {
@@ -484,7 +484,7 @@ const fetchedTime = computed(() => {
 .wall-empty,
 .wall-error {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
 }
 .wall-error {

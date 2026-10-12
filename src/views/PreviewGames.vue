@@ -593,7 +593,7 @@ function clearFilters() {
 }
 .selection-count {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .batch-toolbar .secondary-button {
   min-height: 36px;
@@ -612,7 +612,7 @@ function clearFilters() {
   margin-top: 0;
 }
 .games-group-dialog p {
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--muted);
 }
 .games-group-dialog label {
@@ -666,7 +666,7 @@ function clearFilters() {
   background: var(--surface-hover);
   color: var(--text);
 }
-.game-name-dialog [role='alert'] {
+.game-name-dialog [role="alert"] {
   color: var(--danger);
 }
 </style>

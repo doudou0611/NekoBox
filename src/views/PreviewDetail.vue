@@ -13,6 +13,7 @@ import {
   launchGame,
 } from '../stores/library';
 import LocalInstallation from '../components/LocalInstallation.vue';
+import GameLibraryActions from '../components/GameLibraryActions.vue';
 import {
   hikariField,
   gameDownload,
@@ -35,6 +36,9 @@ const game = computed(() =>
 const tab = ref('overview');
 const remoteOnly = computed(
   () => Boolean(game.value?.hikari_field) && !game.value?.launchable,
+);
+const unavailable = computed(
+  () => desktop && !remoteOnly.value && !game.value?.launchable,
 );
 const download = computed(() => gameDownload(game.value?.game_id || ''));
 const startingDownload = computed(() =>
@@ -163,10 +167,13 @@ function moveTab(event: KeyboardEvent) {
             <button
               class="primary-button"
               :disabled="
-                remoteOnly &&
-                Boolean(
-                  download || startingDownload || !game.hikari_field?.released,
-                )
+                unavailable ||
+                (remoteOnly &&
+                  Boolean(
+                    download ||
+                    startingDownload ||
+                    !game.hikari_field?.released,
+                  ))
               "
               @click="
                 remoteOnly
@@ -188,9 +195,13 @@ function moveTab(event: KeyboardEvent) {
                       : !game.hikari_field?.released
                         ? '暂未开放下载'
                         : '下载游戏'
-                  : desktop
-                    ? '启动游戏'
-                    : '启动故事 · 演示'
+                  : unavailable
+                    ? game.install_count
+                      ? '需要配置启动入口'
+                      : '尚未导入游戏版本'
+                    : desktop
+                      ? '启动游戏'
+                      : '启动故事 · 演示'
               }}</button
             ><PreviewTooltip
               :text="game.favorite ? '取消演示收藏' : '加入演示收藏'"
@@ -255,11 +266,10 @@ function moveTab(event: KeyboardEvent) {
           role="tabpanel"
           :aria-labelledby="`tab-${tab}`"
         >
-          <GameInformation
-            v-if="tab === 'information'"
-            :key="game.game_id"
-            :game-id="game.game_id"
-          />
+          <template v-if="tab === 'information'">
+            <GameInformation :key="game.game_id" :game-id="game.game_id" />
+            <GameLibraryActions :key="game.game_id" :game-id="game.game_id" />
+          </template>
           <LocalInstallation
             v-else-if="tab === 'launch'"
             :key="game.game_id"

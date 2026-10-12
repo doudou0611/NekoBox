@@ -65,7 +65,7 @@ pub const EVENTS: [(&str, &str); 6] = [
     ("download_progress", "download:progress"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 129] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 137] = [
     "hikarifield_account",
     "login_hikarifield",
     "logout_hikarifield",
@@ -99,6 +99,11 @@ pub const IMPLEMENTED_COMMANDS: [&str; 129] = [
     "upload_webdav_backup",
     "download_webdav_backup",
     "get_app_settings",
+    "list_fonts",
+    "import_font",
+    "delete_font",
+    "get_window_close_request",
+    "resolve_window_close",
     "save_app_settings",
     "cancel_metadata_search",
     "hikarinagi_account",
@@ -144,6 +149,8 @@ pub const IMPLEMENTED_COMMANDS: [&str; 129] = [
     "select_game_process",
     "remove_game",
     "get_installation",
+    "remove_local_installation",
+    "remove_installation",
     "configure_installation",
     "control_scan_task",
     "get_collection",
@@ -164,6 +171,7 @@ pub const IMPLEMENTED_COMMANDS: [&str; 129] = [
     "test_hikarinagi_connection",
     "save_translation_settings",
     "test_translation",
+    "translate_game_metadata",
     "unbind_metadata",
     "bangumi_account",
     "login_bangumi",

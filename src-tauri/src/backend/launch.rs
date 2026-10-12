@@ -2,6 +2,14 @@ use super::{types::*, *};
 use crate::domain::{models::LaunchSession, requests::LaunchGameRequest};
 use std::path::Path;
 
+#[cfg(any(windows, test))]
+#[path = "launch_paths.rs"]
+mod paths;
+#[cfg(windows)]
+use paths::game_executable_path;
+#[cfg(any(windows, test))]
+use paths::game_process_path;
+
 fn external_tool(value: &str) -> Result<PathBuf> {
     let path = Path::new(value);
     if !path.is_absolute()
@@ -330,8 +338,10 @@ impl Backend {
             // EXE files use the direct process API. Batch files are launched
             // through the Windows command interpreter because the OS cannot
             // create a process from a .bat path directly.
+            let exe = game_executable_path(&exe);
+            let work = game_process_path(&work);
             let mut command = if let Some(le) = le {
-                let mut command = std::process::Command::new(le);
+                let mut command = std::process::Command::new(game_process_path(&le));
                 command.arg(&exe);
                 command
             } else if exe
@@ -548,6 +558,25 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn game_runtime_receives_ordinary_drive_and_unc_paths() {
+        for (input, expected) in [
+            (
+                r"\\?\UNC\Mac\Home\Downloads\CHLCC\chlcc.exe",
+                r"\\Mac\Home\Downloads\CHLCC\chlcc.exe",
+            ),
+            (r"\\?\C:\Games\CHLCC\chlcc.exe", r"C:\Games\CHLCC\chlcc.exe"),
+            (
+                r"\\?\UNC\Mac\Home\Downloads\CHLCC",
+                r"\\Mac\Home\Downloads\CHLCC",
+            ),
+            (r"C:\Games\ゲーム\chlcc.exe", r"C:\Games\ゲーム\chlcc.exe"),
+            (r"\\Mac\Home\CHLCC", r"\\Mac\Home\CHLCC"),
+            (r"\\?\Volume{abc}\game.exe", r"\\?\Volume{abc}\game.exe"),
+        ] {
+            assert_eq!(game_process_path(Path::new(input)), PathBuf::from(expected));
+        }
+    }
     #[test]
     fn rejects_nul_and_invalid_environment_keys() {
         let mut r = ConfigureInstallationRequest {

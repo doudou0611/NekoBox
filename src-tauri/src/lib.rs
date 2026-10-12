@@ -3,12 +3,14 @@ pub mod commands;
 mod cover_protocol;
 pub mod database;
 pub mod domain;
+mod font_protocol;
 mod screenshot_protocol;
 mod updates;
+mod window_lifecycle;
 mod window_material;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
-    tray::TrayIconBuilder,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -17,6 +19,15 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let context = window_material::configure(context);
     tauri::Builder::default()
+        .register_uri_scheme_protocol("userfont", |context, request| {
+            let state = context.app_handle().try_state::<backend::BackendState>();
+            let backend = state.as_ref().and_then(|s| s.0.as_ref().ok());
+            #[cfg(target_os = "windows")]
+            let origin = "http://tauri.localhost";
+            #[cfg(not(target_os = "windows"))]
+            let origin = "tauri://localhost";
+            font_protocol::response(backend, request.uri().path(), origin)
+        })
         .register_uri_scheme_protocol("cover", |context, request| {
             let state = context.app_handle().try_state::<backend::BackendState>();
             let directory = state
@@ -46,6 +57,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateState::default())
+        .manage(window_lifecycle::CloseState::default())
+        .on_window_event(window_lifecycle::on_window_event)
         .setup(|app| {
             let show = MenuItemBuilder::with_id("show", "显示主窗口").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "退出 NekoBox").build(app)?;
@@ -58,13 +71,21 @@ pub fn run() {
                 .menu(&menu)
                 .icon(icon)
                 .tooltip("NekoBox")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.set_focus();
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
                         }
+                    ) {
+                        window_lifecycle::show_main(tray.app_handle());
                     }
+                })
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => window_lifecycle::show_main(app),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -107,6 +128,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_window_close_request,
+            commands::resolve_window_close,
             commands::hikarifield_account,
             commands::login_hikarifield,
             commands::logout_hikarifield,
@@ -123,6 +146,9 @@ pub fn run() {
             commands::install_app_update,
             commands::open_app_update_release,
             commands::get_app_settings,
+            commands::list_fonts,
+            commands::import_font,
+            commands::delete_font,
             commands::cache_remote_image,
             commands::open_bangumi_login,
             commands::start_metadata_refresh,
@@ -187,6 +213,8 @@ pub fn run() {
             commands::select_game_process,
             commands::remove_game,
             commands::get_installation,
+            commands::remove_local_installation,
+            commands::remove_installation,
             commands::configure_installation,
             commands::launch_game,
             commands::list_play_sessions,
@@ -230,6 +258,7 @@ pub fn run() {
             commands::get_translation_settings,
             commands::save_translation_settings,
             commands::test_translation,
+            commands::translate_game_metadata,
             commands::unbind_metadata,
             commands::bangumi_account,
             commands::login_bangumi,

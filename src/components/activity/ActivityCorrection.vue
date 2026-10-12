@@ -200,7 +200,7 @@ defineExpose({ open });
 }
 .correction-game {
   margin-top: 24px;
-  font-size: 17px;
+  font-size: calc(17px * var(--font-scale, 1));
 }
 .correction-fields {
   display: grid;
@@ -213,9 +213,9 @@ defineExpose({ open });
   display: grid;
   gap: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
-.activity-correction input:not([type='checkbox']) {
+.activity-correction input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border);
@@ -229,7 +229,7 @@ defineExpose({ open });
   align-items: center;
   gap: 8px;
   margin: 20px 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .correction-confirm input {
   accent-color: var(--accent-ink, var(--text));
@@ -240,18 +240,18 @@ defineExpose({ open });
 }
 .activity-correction .activity-kicker {
   color: var(--muted);
-  font-size: 9px;
+  font-size: calc(9px * var(--font-scale, 1));
   letter-spacing: 0.14em;
 }
 .activity-correction .activity-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .activity-correction .activity-error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
-:root[data-motion='reduced'] .activity-correction[open] {
+:root[data-motion="reduced"] .activity-correction[open] {
   animation: none;
 }
 </style>

@@ -153,7 +153,7 @@ async function submit() {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   min-height: 34px;
 }
 </style>

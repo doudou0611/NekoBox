@@ -21,6 +21,7 @@ import MetadataMatch from './MetadataMatch.vue';
 import ScreenshotScanPanel from './ScreenshotScanPanel.vue';
 import SourcesPanel from './SourcesPanel.vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
+import GameTranslation from './GameTranslation.vue';
 const props = defineProps<{ gameId: string }>();
 const shown = computed(() =>
   preview.games.find((g) => g.game_id === props.gameId),
@@ -40,6 +41,7 @@ const baseline = reactive(metadataValues(undefined));
 const locked = computed(() => !!game.value?.metadata_locked);
 const saving = ref(false),
   locking = ref(false),
+  translating = ref(false),
   error = ref('');
 const difference = computed(() => changedMetadata(draft, baseline));
 const dirty = computed(() => Object.keys(difference.value.changes).length > 0);
@@ -172,7 +174,7 @@ function reload() {
     </p>
     <fieldset
       class="workspace-editable"
-      :disabled="locked || saving || !desktop"
+      :disabled="locked || saving || translating || !desktop"
     >
       <section class="workspace-card" data-info-section="name">
         <header class="workspace-card-heading">
@@ -361,7 +363,7 @@ function reload() {
       </header>
       <SettingsSwitch
         :model-value="locked"
-        :disabled="!desktop || locking || saving"
+        :disabled="!desktop || locking || saving || translating"
         label="锁定元数据"
         :description="
           locked
@@ -385,6 +387,14 @@ function reload() {
       <ScreenshotScanPanel v-if="desktop" :game-id="gameId" compact />
       <p v-else class="workspace-empty">浏览器原型不扫描真实安装目录。</p>
     </section>
+    <GameTranslation
+      :key="gameId"
+      :game-id="gameId"
+      :locked="locked"
+      :blocked="saving || locking || dirty"
+      :dirty="dirty"
+      @busy="translating = $event"
+    />
     <div
       v-if="desktop"
       class="workspace-save-bar"
@@ -407,11 +417,15 @@ function reload() {
           }}
         </p>
       </div>
-      <button class="quiet-button" :disabled="!dirty || saving" @click="reload">
+      <button
+        class="quiet-button"
+        :disabled="!dirty || saving || translating"
+        @click="reload"
+      >
         重新载入</button
       ><button
         class="primary-button"
-        :disabled="locked || saving || !dirty"
+        :disabled="locked || saving || translating || !dirty"
         @click="save"
       >
         <PreviewIcon name="check" :size="16" />{{

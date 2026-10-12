@@ -1,4 +1,5 @@
 export interface ImportPreparation {
+  target_game_title?: string | null;
   preparation_id: string;
   title: string;
   subtitle: string | null;

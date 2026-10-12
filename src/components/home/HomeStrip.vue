@@ -73,7 +73,7 @@ const props = defineProps<{
 }
 .home-strip :deep(.card-title) {
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   line-height: 1.6;
   min-height: 44px;
 }

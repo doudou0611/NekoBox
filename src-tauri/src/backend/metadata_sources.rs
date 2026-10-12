@@ -187,7 +187,11 @@ fn apply(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<MatchResult> {
     }
 }
 /// Explicit binding establishes identity. Other sources need one exact title/alias match.
+/// A Steam import owns only its title and cover, so it always runs the ordered source flow.
 pub fn confirm(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<MatchResult> {
+    if q.provider == "steam" {
+        return confirm_erased(b, q, &mut apply, &mut search_one, !cfg!(test), true);
+    }
     let detail = b.database()?.get_game(&q.game_id)?;
     if q.provider == "hikarinagi"
         && (detail
@@ -213,7 +217,7 @@ pub fn confirm(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<MatchResu
             cover_message: None,
         });
     }
-    confirm_with(b, q, apply, search_one, !cfg!(test))
+    confirm_with(b, q, apply, search_one, !cfg!(test), false)
 }
 fn confirm_with(
     b: &Backend,
@@ -221,8 +225,9 @@ fn confirm_with(
     mut apply: impl FnMut(&Backend, &ConfirmMetadataMatchRequest) -> Result<MatchResult>,
     mut search_one: impl FnMut(&Backend, &SearchMetadataRequest) -> Result<Vec<MetadataCandidate>>,
     supplement: bool,
+    from_steam: bool,
 ) -> Result<MatchResult> {
-    confirm_erased(b, q, &mut apply, &mut search_one, supplement)
+    confirm_erased(b, q, &mut apply, &mut search_one, supplement, from_steam)
 }
 type ApplySource<'a> =
     dyn FnMut(&Backend, &ConfirmMetadataMatchRequest) -> Result<MatchResult> + 'a;
@@ -234,6 +239,7 @@ fn confirm_erased(
     apply: &mut ApplySource<'_>,
     search_one: &mut SearchSource<'_>,
     supplement: bool,
+    from_steam: bool,
 ) -> Result<MatchResult> {
     b.database()?.ensure_metadata_unlocked(&q.game_id)?;
     let mut config = get(b)?;
@@ -251,7 +257,8 @@ fn confirm_erased(
         config.sources.insert(0, selected);
     }
     let enabled = config.enabled();
-    if !enabled.contains(&q.provider) {
+    // A Steam import already owns the game's identity, so no source has to be enabled.
+    if !from_steam && !enabled.contains(&q.provider) {
         return Err(invalid("该资料源已关闭。"));
     }
     let mut staged_db = Database::in_memory()?;
@@ -267,9 +274,17 @@ fn confirm_erased(
     stage.db = Arc::new(Mutex::new(staged_db));
     stage.metadata_snapshot = Some(config);
     stage.app_settings_snapshot = Some(app_settings::get(b)?);
+    // A Steam import keeps its store name at the front of the saved order.
+    let priority = if from_steam {
+        let mut order = vec!["steam".to_owned()];
+        order.extend(enabled.iter().cloned());
+        order
+    } else {
+        enabled.clone()
+    };
     stage
         .database()?
-        .set_metadata_priority(&q.game_id, &enabled)?;
+        .set_metadata_priority(&q.game_id, &priority)?;
     let previous_detail = stage.database()?.get_game(&q.game_id)?;
     let fallback_title = previous_detail.summary.title;
     let previous = previous_detail.metadata;
@@ -414,7 +429,10 @@ fn confirm_erased(
                 let mut old_providers = previous
                     .iter()
                     .filter(|f| {
-                        !f.manually_edited && f.provider != provider && f.provider != "hikarifield"
+                        !f.manually_edited
+                            && f.provider != provider
+                            && f.provider != "hikarifield"
+                            && !(from_steam && f.provider == "steam")
                     })
                     .map(|f| f.provider.clone())
                     .collect::<Vec<_>>();
@@ -433,7 +451,20 @@ fn confirm_erased(
             result = Some(fetched);
         }
     }
-    let mut result = result.ok_or_else(|| failure.unwrap_or_else(missing))?;
+    let mut result = match result {
+        Some(result) => result,
+        // A Steam import keeps its Steam name and cover when no source matched.
+        None if from_steam => MatchResult {
+            game_id: q.game_id.clone(),
+            provider: "steam".into(),
+            remote_id: q.remote_id.clone(),
+            matched_at: now(),
+            translation_message: None,
+            supplementation_message: None,
+            cover_message: None,
+        },
+        None => return Err(failure.unwrap_or_else(missing)),
+    };
     let detail = stage.database()?.get_game(&q.game_id)?;
     result.cover_message = Some(
         if detail
@@ -461,7 +492,7 @@ fn confirm_erased(
         &q.game_id,
         &expected,
         &*stage.database()?,
-        &enabled,
+        &priority,
         Some(&cache_before),
     )?;
     Ok(result)

@@ -41,16 +41,16 @@ import { hikariField, changeHikariFolder } from '../../stores/hikariField';
 .hf-settings label {
   display: grid;
   gap: 12px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: calc(13px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .hf-settings output {
   padding: 14px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-hover);
-  font-weight: 400;
-  font-size: 13px;
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
+  font-size: calc(13px * var(--font-scale, 1));
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
@@ -63,7 +63,7 @@ import { hikariField, changeHikariFolder } from '../../stores/hikariField';
 .hf-settings-footer p {
   flex: 1;
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
   line-height: 1.8;
   color: var(--muted);
 }

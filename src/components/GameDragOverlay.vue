@@ -49,10 +49,10 @@ onUnmounted(cancelGameDrag);
 }
 .game-drag-overlay span {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   color: var(--muted);
 }
-.game-drag-overlay[data-allowed='true'] {
+.game-drag-overlay[data-allowed="true"] {
   border-color: var(--accent);
 }
 </style>

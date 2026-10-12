@@ -69,8 +69,11 @@ const libraryWrites = new Set<CommandName>([
   'set_metadata_lock',
   'replace_game_tags',
   'confirm_metadata_match',
+  'translate_game_metadata',
   'unbind_metadata',
   'remove_game',
+  'remove_installation',
+  'remove_local_installation',
   'save_collection',
 ]);
 export async function api<K extends CommandName>(
@@ -569,11 +572,22 @@ export async function launchGame(id: string) {
   const game = local.records[id];
   const installs = game?.installations.filter((i) => installationLaunchable(i));
   if (!installs?.length) {
-    notify('请在详情的版本与来源中选择并保存启动入口。');
+    notify(
+      game?.installations.length
+        ? '请在详情的启动页配置有效的启动入口。'
+        : '尚未导入游戏版本；导入同一作品后，游玩记录会继续保留。',
+    );
     return;
   }
   if (installs.length > 1) {
-    notify('此作品有多个安装版本，请在版本与来源中明确选择要启动的版本。');
+    const preferred = installs.find(
+      (item) => item.id === game?.preferred_installation_id,
+    );
+    if (preferred) {
+      await launchInstallation(preferred.id);
+      return;
+    }
+    notify('此作品有多个安装版本，请在启动页选择版本并保存为默认。');
     return;
   }
   await launchInstallation(installs[0]!.id);

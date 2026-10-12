@@ -1,0 +1,7 @@
+/* Font settings scale text while retaining the original layout dimensions. */
+body {
+  font-weight: var(--body-font-weight, 400);
+}
+:root[data-typography-active='true'] :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-display) !important;
+}

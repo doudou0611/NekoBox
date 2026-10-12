@@ -63,6 +63,7 @@ export interface ConfigureInstallationRequest {
   use_magpie?: boolean | null;
 }
 export interface InstallationDetails {
+  import_origin?: 'hikarifield' | null;
   id: string;
   game_id: string;
   absolute_path: string;

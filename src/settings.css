@@ -4,6 +4,11 @@
   margin-inline: auto;
   padding-top: 30px;
 }
+.close-settings-note {
+  color: var(--muted);
+  font-size: var(--type-label);
+  line-height: 1.8;
+}
 .settings-v1-heading {
   display: flex;
   align-items: end;
@@ -12,8 +17,8 @@
   margin-bottom: 24px;
 }
 .settings-v1-heading h1 {
-  font-size: clamp(30px, 3vw, 42px);
-  font-weight: 500;
+  font-size: calc(clamp(30px, 3vw, 42px) * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
   letter-spacing: -0.045em;
 }
 .settings-v1-heading p {
@@ -29,12 +34,15 @@
   display: flex;
   gap: 5px;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--background) 82%, transparent);
+  background: var(--dialog-surface);
+  background-clip: padding-box;
   backdrop-filter: blur(var(--panel-blur));
   -webkit-backdrop-filter: blur(var(--panel-blur));
-  box-shadow: var(--shadow-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--dialog-highlight),
+    var(--shadow-subtle);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -54,7 +62,7 @@
     color 220ms var(--ease-standard);
 }
 .settings-v1-nav button span {
-  font: 10px var(--font-mono);
+  font: calc(10px * var(--font-scale, 1)) var(--font-mono);
   opacity: 0.55;
 }
 .settings-v1-nav button:hover {
@@ -76,7 +84,7 @@
   }
 }
 :root[data-global-glass='off'] .settings-v1-nav {
-  background: var(--background);
+  background: var(--surface);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -93,7 +101,7 @@
   margin-bottom: 24px;
 }
 .settings-chapter-number {
-  font: 11px var(--font-mono);
+  font: calc(11px * var(--font-scale, 1)) var(--font-mono);
   color: var(--accent-ink, var(--accent));
   display: grid;
   place-items: center;
@@ -104,8 +112,8 @@
   background: var(--accent-wash);
 }
 .settings-chapter-heading h2 {
-  font-size: 23px;
-  font-weight: 500;
+  font-size: calc(23px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .settings-chapter-heading p {
   font-size: var(--type-small);
@@ -126,8 +134,8 @@
 }
 .settings-v1 .settings-intro h2,
 .settings-v1 .settings-intro h3 {
-  font-size: 16px;
-  font-weight: 500;
+  font-size: calc(16px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .settings-v1 .settings-intro p {
   margin-top: var(--space-8);
@@ -139,8 +147,8 @@
   min-width: 0;
 }
 .settings-v1 .settings-card > h3 {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
   margin-bottom: 18px;
 }
 .settings-v1 .settings-explanation {
@@ -165,7 +173,7 @@
 .preference-switch strong,
 .preference-option strong {
   font-size: var(--type-label);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .preference-switch small,
 .preference-option small {
@@ -234,7 +242,7 @@
 .preference-choice legend {
   padding: 0;
   font-size: var(--type-label);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   line-height: 20px;
   margin-bottom: var(--space-12);
 }
@@ -296,13 +304,13 @@
   gap: var(--space-8);
   align-content: start;
   font-size: var(--type-label);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
   line-height: 20px;
   min-width: 0;
 }
 .preference-field small {
   font-size: var(--type-caption);
-  font-weight: 400;
+  font-weight: clamp(100, calc(400 + var(--body-font-weight, 400) - 400), 900);
   color: var(--muted);
   line-height: 1.7;
 }
@@ -315,7 +323,8 @@
   height: 44px;
   min-height: 44px;
   padding: 0 var(--space-12);
-  font: 400 var(--type-label) / 20px var(--font-body);
+  font: 400 var(--type-label) / calc(20px * var(--font-scale, 1))
+    var(--font-body);
   background: var(--surface);
   color: var(--text);
   outline-offset: 3px;
@@ -353,7 +362,7 @@
 .settings-field-title {
   font-size: var(--type-label);
   line-height: 20px;
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .settings-v1 .settings-card > :first-child {
   margin-top: 0;
@@ -406,7 +415,7 @@
 }
 .preference-palette strong {
   font-size: var(--type-caption);
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .settings-update-preview {
   text-align: center;
@@ -423,8 +432,8 @@
   color: var(--accent-ink, var(--accent));
 }
 .settings-update-preview h3 {
-  font-size: 19px;
-  font-weight: 500;
+  font-size: calc(19px * var(--font-scale, 1));
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .settings-update-preview .mini-badge {
   margin-top: 10px;
@@ -477,7 +486,7 @@
   margin-bottom: 12px;
   font-size: var(--type-label);
   line-height: 20px;
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
 }
 .settings-check-option {
   position: relative;
@@ -520,7 +529,7 @@
   border: 1px solid var(--border);
   border-radius: 7px;
   flex-shrink: 0;
-  font-weight: 700;
+  font-weight: clamp(100, calc(700 + var(--body-font-weight, 400) - 400), 900);
   color: var(--surface);
 }
 .settings-check-option.selected .settings-check-mark {

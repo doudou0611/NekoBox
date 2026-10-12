@@ -100,11 +100,6 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                     let mut db = Database::in_memory()?;
                     db.restore_verified_snapshot(&*b.database()?)?;
                     stage.db = Arc::new(Mutex::new(db));
-                    let community = detail
-                        .metadata
-                        .iter()
-                        .find(|f| f.provider == "hikarinagi" && f.field == "community_binding")
-                        .and_then(|f| f.remote_id.as_deref());
                     super::steam::confirm(
                         &stage,
                         &ConfirmMetadataMatchRequest {
@@ -114,17 +109,17 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                             provider: "steam".into(),
                             remote_id: steam_id,
                         },
-                        community,
-                        community.is_some(),
                     )?;
                     if cancelled.load(Ordering::Relaxed) {
                         return Err(ServiceError(ErrorCode::Cancelled, "更新已取消。"));
                     }
+                    let mut order = vec!["steam".to_owned()];
+                    order.extend(config.enabled());
                     b.database()?.commit_metadata_refresh(
                         &game,
                         &expected,
                         &*stage.database()?,
-                        &["steam".into()],
+                        &order,
                     )?;
                     return Ok(true);
                 }

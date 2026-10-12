@@ -58,3 +58,4 @@ mod local;
 pub use local::*;
 
 pub use crate::updates::*;
+pub use crate::window_lifecycle::*;

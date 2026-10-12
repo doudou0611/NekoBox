@@ -13,6 +13,7 @@ import type {
   MetadataRefreshStatus,
 } from './backup';
 import type { AppSettings } from './settings';
+import type { UserFont, DeleteFontResult } from './fonts';
 import type {
   HikarinagiAccount,
   BeginHikarinagiLogin,
@@ -24,6 +25,8 @@ import type {
 import type {
   TranslationSettings,
   SaveTranslationSettings,
+  TranslateGameMetadata,
+  TranslateGameResult,
 } from './translation';
 import type {
   HikarinagiSettings,
@@ -188,6 +191,11 @@ export interface CommandPayloads {
   download_webdav_backup: { file_name: string; password: string | null };
 
   get_app_settings: Record<string, never>;
+  list_fonts: Record<string, never>;
+  import_font: { path: string };
+  delete_font: { id: string; confirmed: true };
+  get_window_close_request: Record<string, never>;
+  resolve_window_close: { action: 'cancel' | 'tray' | 'exit' };
   save_app_settings: AppSettings;
   cancel_metadata_search: { search_request_id: string };
   hikarinagi_account: Record<string, never>;
@@ -218,6 +226,7 @@ export interface CommandPayloads {
   test_hikarinagi_connection: Record<string, never>;
   save_translation_settings: SaveTranslationSettings;
   test_translation: Record<string, never>;
+  translate_game_metadata: TranslateGameMetadata;
   health_check: undefined;
   scan_roots: ScanRootsRequest;
   get_scan_task: { task_id: string };
@@ -272,8 +281,6 @@ export interface CommandPayloads {
     app_id: string;
     directory: string;
     batch_id: string;
-    match_hikarinagi: boolean;
-    hikarinagi_remote_id?: string;
   };
   import_steam_game: {
     app_id: string;
@@ -334,6 +341,8 @@ export interface CommandPayloads {
   open_external_source: { game_id: string; url: string };
   remove_game: { id: string; confirmed: true };
   get_installation: { install_id: string };
+  remove_local_installation: { install_id: string; confirmed: true };
+  remove_installation: { install_id: string; confirmed: true };
   configure_installation: ConfigureInstallationRequest;
   control_scan_task: { task_id: string; action: 'pause' | 'resume' | 'cancel' };
   get_collection: { collection_id: string };
@@ -405,6 +414,11 @@ export interface CommandResults {
   download_webdav_backup: ApplicationBackup;
 
   get_app_settings: AppSettings;
+  list_fonts: UserFont[];
+  import_font: UserFont[];
+  delete_font: DeleteFontResult;
+  get_window_close_request: boolean;
+  resolve_window_close: boolean;
   save_app_settings: AppSettings;
   cancel_metadata_search: boolean;
   hikarinagi_account: HikarinagiAccount;
@@ -438,6 +452,7 @@ export interface CommandResults {
   test_hikarinagi_connection: boolean;
   save_translation_settings: TranslationSettings;
   test_translation: { translated_text: string };
+  translate_game_metadata: TranslateGameResult;
   health_check: HealthStatus;
   scan_roots: ScanTask;
   get_scan_task: ScanReport;
@@ -499,6 +514,8 @@ export interface CommandResults {
   replace_game_tags: import('./domain').Tag[];
   remove_game: boolean;
   get_installation: InstallationDetails;
+  remove_local_installation: GameDetail;
+  remove_installation: GameDetail;
   configure_installation: InstallationDetails;
   control_scan_task: ScanReport;
   get_collection: CollectionDetail;
@@ -575,6 +592,7 @@ export const IMPLEMENTED_COMMANDS = [
   'test_hikarinagi_connection',
   'save_translation_settings',
   'test_translation',
+  'translate_game_metadata',
   'unbind_metadata',
   'get_home_summary',
   'get_recommendations',
@@ -603,6 +621,8 @@ export const IMPLEMENTED_COMMANDS = [
   'select_game_process',
   'remove_game',
   'get_installation',
+  'remove_local_installation',
+  'remove_installation',
   'configure_installation',
   'control_scan_task',
   'get_collection',
@@ -649,6 +669,11 @@ export const IMPLEMENTED_COMMANDS = [
   'test_vndb_connection',
   'sync_account_play_data',
   'get_app_settings',
+  'list_fonts',
+  'import_font',
+  'delete_font',
+  'get_window_close_request',
+  'resolve_window_close',
   'save_app_settings',
   'check_app_update',
   'get_app_update_status',

@@ -24,6 +24,7 @@ pub struct PrepareRequest {
 }
 #[derive(Serialize)]
 pub struct Preparation {
+    pub target_game_title: Option<String>,
     pub preparation_id: String,
     pub title: String,
     pub subtitle: Option<String>,
@@ -230,11 +231,7 @@ pub(crate) fn validate_cover(backend: &Backend, path: &str) -> Result<()> {
 
 pub fn prepare(backend: &Backend, request: PrepareRequest) -> Result<Preparation> {
     prepare_with(backend, request, |stage, request| {
-        if request.provider == "steam" {
-            super::steam::confirm(stage, request, None, true)
-        } else {
-            metadata_sources::confirm(stage, request).map(|result| result.translation_message)
-        }
+        metadata_sources::confirm(stage, request).map(|result| result.translation_message)
     })
 }
 pub(super) fn prepare_with(
@@ -347,7 +344,16 @@ pub(super) fn prepare_with(
         })
         .ok_or_else(|| invalid("完整资料尚未准备完成，请重试。"))?;
     let preparation_id = id();
+    let target_game_title = backend
+        .database()?
+        .prepared_import_target(
+            &snapshot.title,
+            &snapshot,
+            (request.provider == "steam").then_some(request.remote_id.as_str()),
+        )?
+        .map(|game| game.summary.title);
     let response = Preparation {
+        target_game_title,
         preparation_id: preparation_id.clone(),
         title: snapshot.title.clone(),
         subtitle: snapshot.title_ja.clone(),

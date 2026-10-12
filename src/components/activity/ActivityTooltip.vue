@@ -64,7 +64,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-floating);
   pointer-events: none;
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--font-scale, 1));
 }
 .activity-tooltip strong,
 .activity-tooltip span {
@@ -72,7 +72,7 @@ onBeforeUnmount(() => {
 }
 .activity-tooltip strong {
   margin-bottom: 4px;
-  font-weight: 600;
+  font-weight: clamp(100, calc(600 + var(--body-font-weight, 400) - 400), 900);
 }
 .activity-tooltip span {
   color: var(--muted);

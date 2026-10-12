@@ -58,6 +58,8 @@ import { startBackupPolling, stopBackupPolling } from './stores/backupTasks';
 import { pollMetadataRefresh } from './stores/metadataRefresh';
 import { checkStartupUpdate, updates } from './stores/updates';
 import StartupUpdateNotice from './components/StartupUpdateNotice.vue';
+import WindowCloseDialog from './components/WindowCloseDialog.vue';
+import { useTypography } from './composables/useTypography';
 const router = useRouter();
 let playtimeTimer: ReturnType<typeof setInterval> | undefined;
 let startupUpdateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -124,6 +126,7 @@ const {
   onResizeKey,
 } = useSidebarLayout();
 usePreviewAppearance();
+useTypography();
 useMotionPolicy();
 useDesktopMaterial();
 useSharedTransitionHost(router);
@@ -354,6 +357,7 @@ onUnmounted(() => {
       </main>
     </div>
     <SharedTransitionLayer /><PreviewFeedback /><GameDragOverlay />
+    <WindowCloseDialog />
     <StartupUpdateNotice
       :visible="updates.notice && route.name !== 'settings'"
     />

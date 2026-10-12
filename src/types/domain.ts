@@ -29,6 +29,7 @@ export const TASK_STATUSES = [
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Timestamp = string;
 export interface GameInstallation {
+  import_origin?: 'hikarifield' | null;
   id: string;
   game_id: string;
   absolute_path: string;
@@ -43,6 +44,7 @@ export interface Tag {
   color: string | null;
 }
 export interface GameSummary {
+  preferred_installation_id?: string | null;
   hikari_field?: { app_id: number; released: boolean } | null;
   id: string;
   title: string;

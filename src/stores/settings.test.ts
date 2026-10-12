@@ -20,6 +20,9 @@ it('loads legacy preferences with an empty sidebar order', async () => {
   expect(store.appSettings.value.sidebar_game_order).toEqual({});
   expect(store.appSettings.value.theme).toBe('dark');
   expect(store.appSettings.value.gallery_columns).toBe(5);
+  expect(store.appSettings.value.close_behavior).toBe('ask');
+  expect(store.appSettings.value.typography.text_scale).toBe(100);
+  expect(store.appSettings.value.typography.body_font_id).toBeNull();
 });
 it('queued order and theme writes retain each other and survive reloading settings', async () => {
   let saved = structuredClone(DEFAULT_SETTINGS);
@@ -39,8 +42,17 @@ it('queued order and theme writes retain each other and survive reloading settin
     store.saveAppSettings({ ...before, gallery_columns: 9 }, [
       'gallery_columns',
     ]),
+    store.saveAppSettings({ ...before, close_behavior: 'tray' }, [
+      'close_behavior',
+    ]),
+    store.saveAppSettings(
+      { ...before, typography: { ...before.typography, text_scale: 130 } },
+      ['typography'],
+    ),
   ]);
   expect(saved.theme).toBe('dark');
+  expect(saved.close_behavior).toBe('tray');
+  expect(saved.typography.text_scale).toBe(130);
   expect(saved.gallery_columns).toBe(9);
   expect(saved.sidebar_game_order.favorites).toEqual(['b', 'a']);
   store.appSettings.loaded = false;

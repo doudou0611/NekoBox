@@ -85,6 +85,7 @@ fn setting_category(key: &str) -> Option<&'static str> {
     }
     if [
         "app.preferences",
+        "fonts.library",
         "metadata.sources",
         "metadata.translation",
         "metadata.hikarinagi",

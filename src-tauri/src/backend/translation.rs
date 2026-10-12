@@ -1,7 +1,7 @@
 //! Optional, independently configured translation. Never serializes credentials.
 use super::*;
 use crate::domain::{
-    models::{MatchResult, SourcedField},
+    models::{GameDetail, MatchResult, SourcedField},
     requests::ConfirmMetadataMatchRequest,
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,17 @@ pub struct SaveRequest {
 #[derive(Debug, Serialize)]
 pub struct TestResult {
     pub translated_text: String,
+}
+#[derive(Deserialize)]
+pub struct TranslateGameRequest {
+    pub game_id: String,
+    pub fields: Vec<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct TranslateGameResult {
+    pub game: GameDetail,
+    pub translated_fields: Vec<String>,
+    pub message: String,
 }
 trait Vault {
     fn read(&self) -> Result<Option<String>>;
@@ -229,12 +240,20 @@ pub fn save_settings(backend: &Backend, request: SaveRequest) -> Result<Settings
     save_with(backend, &NativeVault::new(backend)?, request)
 }
 pub(crate) fn configuration(backend: &Backend) -> Result<(Settings, Option<String>)> {
+    configuration_for(backend, false)
+}
+fn configuration_for(backend: &Backend, manual: bool) -> Result<(Settings, Option<String>)> {
     if let Some(snapshot) = &backend.translation_snapshot {
         return Ok(snapshot.clone());
     }
     let _guard = backend.translation_lock.lock().map_err(|_| vault_error())?;
     let settings: Settings = backend.database()?.setting(SETTING)?.unwrap_or_default();
-    let key = if settings.enabled {
+    if manual && (settings.endpoint.trim().is_empty() || settings.model.trim().is_empty()) {
+        return Err(invalid(
+            "请先在设置中保存翻译 API 地址与模型，无需开启自动翻译。",
+        ));
+    }
+    let key = if settings.enabled || manual {
         let vault = NativeVault::new(backend)?;
         let key = vault.read()?;
         if key.is_some() {
@@ -328,9 +347,12 @@ fn translate(
                 || text.len() > 100_000
                 || (name.starts_with("description") && !metadata_text::is_chinese_description(text))
                 || ((name.starts_with("title") || name.starts_with("source_tags"))
-                    && (!text
+                    && ((!text
                         .chars()
                         .any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch))
+                        && fields
+                            .get(name)
+                            .is_none_or(|original| original.trim() != text.trim()))
                         || text.chars().any(|ch| {
                             ('\u{3040}'..='\u{30ff}').contains(&ch)
                                 || ('\u{ff66}'..='\u{ff9f}').contains(&ch)
@@ -342,10 +364,7 @@ fn translate(
     Ok(translated)
 }
 pub fn test_translation(backend: &Backend) -> Result<TestResult> {
-    let (settings, key) = configuration(backend)?;
-    if !settings.enabled {
-        return Err(invalid("请先开启并保存翻译设置，再测试翻译。"));
-    }
+    let (settings, key) = configuration_for(backend, true)?;
     let fields = BTreeMap::from([(
         "description".into(),
         "A story about friendship and a summer journey.".into(),
@@ -496,17 +515,123 @@ fn complete_with(
     request: &ConfirmMetadataMatchRequest,
     translate: impl FnOnce(&BTreeMap<String, String>) -> Result<BTreeMap<String, String>>,
 ) -> Result<String> {
+    let settings: Settings = backend.database()?.setting(SETTING)?.unwrap_or_default();
+    Ok(complete_selected_with(backend, &request.game_id, &settings, false, translate)?.message)
+}
+
+// Manual requests follow the fields currently displayed, so a lower-priority
+// Chinese source cannot suppress translation of the visible foreign text.
+fn manual_pending(detail: &GameDetail, order: &[String], settings: &Settings) -> Vec<Pending> {
+    let mut planned = Vec::new();
+    for selected in &settings.fields {
+        if selected == "source_tags" {
+            let active = detail
+                .metadata
+                .iter()
+                .filter(|field| {
+                    field.provider != "manual"
+                        && !field.manually_edited
+                        && field.remote_id.is_some()
+                        && order.contains(&field.provider)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let tags = Settings {
+                fields: vec!["source_tags".into()],
+                ..settings.clone()
+            };
+            planned.extend(pending_with(&active, &tags));
+            continue;
+        }
+        let (name, visible) = if selected == "title" {
+            ("title_zh", Some(detail.summary.title.as_str()))
+        } else {
+            ("description_zh", detail.description.as_deref())
+        };
+        let Some(visible) = visible.filter(|text| !text.trim().is_empty()) else {
+            continue;
+        };
+        let Some(field) = detail.metadata.iter().find(|field| {
+            family(&field.field) == Some(name)
+                && (field.provider == "manual" || order.contains(&field.provider))
+                && value(field).is_some_and(|text| text == visible)
+        }) else {
+            continue;
+        };
+        if field.manually_edited
+            || field.provider == "manual"
+            || field.remote_id.is_none()
+            || field.field.ends_with("_translation")
+            || !(selected_language(visible, settings) || field.field == "title_ja")
+        {
+            continue;
+        }
+        planned.push(Pending {
+            provider: field.provider.clone(),
+            field: field.field.clone(),
+            output: format!("{name}_translation"),
+            value: visible.into(),
+        });
+    }
+    planned
+}
+
+pub fn translate_game(
+    backend: &Backend,
+    request: TranslateGameRequest,
+) -> Result<TranslateGameResult> {
+    if request.fields.is_empty()
+        || request.fields.len() > 3
+        || request
+            .fields
+            .iter()
+            .any(|f| !["title", "description", "source_tags"].contains(&f.as_str()))
+        || request
+            .fields
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != request.fields.len()
+    {
+        return Err(invalid("请至少选择一个有效的翻译字段，不可重复选择。"));
+    }
+    backend
+        .database()?
+        .ensure_metadata_unlocked(&request.game_id)?;
+    let (mut settings, key) = configuration_for(backend, true)?;
+    settings.enabled = true;
+    settings.languages = vec!["all".into()];
+    settings.fields = request.fields;
+    validate(&settings)?;
+    complete_selected_with(backend, &request.game_id, &settings, true, |input| {
+        translate(&settings, key.as_deref(), input)
+    })
+}
+
+fn complete_selected_with(
+    backend: &Backend,
+    game_id: &str,
+    settings: &Settings,
+    manual: bool,
+    translate: impl FnOnce(&BTreeMap<String, String>) -> Result<BTreeMap<String, String>>,
+) -> Result<TranslateGameResult> {
     let (original, revision) = {
         let db = backend.database()?;
-        (
-            db.get_game(&request.game_id)?.metadata,
-            db.translation_revision(&request.game_id)?,
-        )
+        db.ensure_metadata_unlocked(game_id)?;
+        (db.get_game(game_id)?, db.translation_revision(game_id)?)
     };
-    let settings: Settings = backend.database()?.setting(SETTING)?.unwrap_or_default();
-    let pending = pending_with(&original, &settings);
+    let pending = if manual {
+        let order = backend.database()?.metadata_source_order(game_id)?;
+        manual_pending(&original, &order, settings)
+    } else {
+        pending_with(&original.metadata, settings)
+    };
     if pending.is_empty() {
-        return Ok("已有中文资料或手工内容，无需翻译。".into());
+        return Ok(TranslateGameResult {
+            game: original,
+            translated_fields: vec![],
+            message: "所选资料已是中文、没有可用原文或属于手工内容，无需翻译。".into(),
+        });
     }
     let input: BTreeMap<_, _> = pending
         .iter()
@@ -518,8 +643,13 @@ fn complete_with(
     }
     let translated = translate(&input)?;
     let mut db = backend.database()?;
-    if db.translation_revision(&request.game_id)? != revision
-        || snapshot(&db.get_game(&request.game_id)?.metadata) != snapshot(&original)
+    let live = db.get_game(game_id)?;
+    if db.translation_revision(game_id)? != revision
+        || snapshot(&live.metadata) != snapshot(&original.metadata)
+        || (manual
+            && (live.summary.title != original.summary.title
+                || live.description != original.description
+                || live.summary.source_tags != original.summary.source_tags))
     {
         return Err(ServiceError(
             ErrorCode::Conflict,
@@ -535,13 +665,14 @@ fn complete_with(
                 .ok_or_else(|| invalid("翻译字段不完整；原文已保留。"))?;
             let text = if item.output == "source_tags_translation" {
                 let original = original
+                    .metadata
                     .iter()
                     .find(|f| f.provider == item.provider && f.field == "source_tags")
                     .and_then(value)
                     .unwrap_or_default();
                 let kept = original
                     .lines()
-                    .filter(|t| !selected_language(t, &settings))
+                    .filter(|t| !selected_language(t, settings))
                     .collect::<Vec<_>>()
                     .join("\n");
                 [kept, text.clone()]
@@ -560,8 +691,23 @@ fn complete_with(
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    db.apply_translation_fields(&request.game_id, &outputs)?;
-    Ok("缺少中文的资料已翻译，原文与来源均已保留。".into())
+    db.apply_translation_fields(game_id, &outputs)?;
+    let translated_fields = ["title", "description", "source_tags"]
+        .into_iter()
+        .filter(|selected| {
+            pending.iter().any(|item| match *selected {
+                "title" => item.output == "title_zh_translation",
+                "description" => item.output == "description_zh_translation",
+                _ => item.output == "source_tags_translation",
+            })
+        })
+        .map(str::to_owned)
+        .collect();
+    Ok(TranslateGameResult {
+        game: db.get_game(game_id)?,
+        translated_fields,
+        message: "所选外文资料已翻译，原文与来源均已保留。".into(),
+    })
 }
 pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Result<MatchResult> {
     super::metadata_sources::confirm(backend, request)
@@ -984,7 +1130,7 @@ mod tests {
             .all(|item| !item.value.contains("notes") && !item.value.contains("中文")));
     }
     #[test]
-    fn legacy_translation_is_stored_but_not_projected_and_source_order_still_applies() {
+    fn saved_translation_is_visible_without_auto_translation_and_source_order_still_applies() {
         with_backend(|backend| {
             let request = import(
                 backend,
@@ -1019,8 +1165,8 @@ mod tests {
                 .unwrap()
                 .get_game(&request.game_id)
                 .unwrap();
-            assert_eq!(detail.summary.title, "夏の物語");
-            assert_eq!(detail.description.as_deref(), Some("友達との夏の冒険。"));
+            assert_eq!(detail.summary.title, "夏日物语");
+            assert_eq!(detail.description.as_deref(), Some("朋友们的夏日冒险。"));
             assert_eq!(detail.summary.developer.as_deref(), Some("Brand"));
             assert_eq!(detail.summary.publisher.as_deref(), Some("Publisher"));
             assert!(detail
@@ -1118,6 +1264,338 @@ mod tests {
                 test_translation(backend).unwrap_err().0,
                 ErrorCode::InvalidRequest
             );
+        });
+    }
+    #[test]
+    fn manual_translation_ignores_auto_switch_language_and_fields_without_changing_settings() {
+        with_backend(|backend| {
+            let request = import(
+                backend,
+                &[
+                    ("title_ja", "夏の物語"),
+                    ("description", "友達との夏の冒険。"),
+                    ("source_tags", "Adventure\n校园"),
+                ],
+            );
+            let (mut settings, server) = serve(
+                "200 OK",
+                response(json!({
+                    "description_zh_translation_0": "朋友们的夏日冒险。"
+                })),
+            );
+            settings.enabled = false;
+            settings.languages = vec!["en".into()];
+            settings.fields = vec!["title".into()];
+            backend
+                .database()
+                .unwrap()
+                .save_translation_config(&settings)
+                .unwrap();
+            let mut snapshot = backend.clone();
+            snapshot.translation_snapshot = Some((settings.clone(), Some("fixture-secret".into())));
+            let result = translate_game(
+                &snapshot,
+                TranslateGameRequest {
+                    game_id: request.game_id.clone(),
+                    fields: vec!["description".into()],
+                },
+            )
+            .unwrap();
+            assert_eq!(result.translated_fields, vec!["description"]);
+            assert_eq!(
+                result.game.description.as_deref(),
+                Some("朋友们的夏日冒险。")
+            );
+            assert_eq!(result.game.summary.title, "夏の物語");
+            assert_eq!(result.game.summary.source_tags, vec!["Adventure", "校园"]);
+            assert!(result
+                .game
+                .metadata
+                .iter()
+                .any(|f| f.field == "description"
+                    && value(f).as_deref() == Some("友達との夏の冒険。")));
+            let saved: Settings = backend
+                .database()
+                .unwrap()
+                .setting(SETTING)
+                .unwrap()
+                .unwrap();
+            assert!(!saved.enabled);
+            assert_eq!(saved.fields, vec!["title"]);
+            assert_eq!(saved.languages, vec!["en"]);
+            let posted = server.join().unwrap();
+            assert!(posted
+                .to_lowercase()
+                .contains("authorization: bearer fixture-secret"));
+            assert!(!posted.contains("Adventure"));
+            backend
+                .database()
+                .unwrap()
+                .save_translation_config(&Settings::default())
+                .unwrap();
+            assert_eq!(
+                backend
+                    .database()
+                    .unwrap()
+                    .get_game(&request.game_id)
+                    .unwrap()
+                    .description
+                    .as_deref(),
+                Some("朋友们的夏日冒险。")
+            );
+        });
+    }
+    #[test]
+    fn manual_translation_uses_visible_source_despite_lower_priority_chinese() {
+        with_backend(|backend| {
+            let request = import(backend, &[("description", "An English story.")]);
+            backend
+                .database()
+                .unwrap()
+                .apply_remote_fields(
+                    &request.game_id,
+                    "bangumi",
+                    "2",
+                    &[("description_zh".into(), "其他来源的中文简介。".into())],
+                    &[],
+                    &now(),
+                    false,
+                )
+                .unwrap();
+            backend
+                .database()
+                .unwrap()
+                .set_metadata_priority(&request.game_id, &["vndb".into(), "bangumi".into()])
+                .unwrap();
+            let settings = Settings {
+                fields: vec!["description".into()],
+                ..Settings::default()
+            };
+            let result =
+                complete_selected_with(backend, &request.game_id, &settings, true, |input| {
+                    assert_eq!(input.len(), 1);
+                    assert_eq!(input["description_zh_translation_0"], "An English story.");
+                    Ok(BTreeMap::from([(
+                        "description_zh_translation_0".into(),
+                        "一个英文故事的中文译文。".into(),
+                    )]))
+                })
+                .unwrap();
+            assert_eq!(
+                result.game.description.as_deref(),
+                Some("一个英文故事的中文译文。")
+            );
+            assert!(result
+                .game
+                .metadata
+                .iter()
+                .any(|f| f.provider == "vndb" && f.field == "description_zh_translation"));
+        });
+    }
+    #[test]
+    fn manual_translation_rejects_invalid_selection_and_preserves_manual_content() {
+        with_backend(|backend| {
+            let request = import(backend, &[("description", "English story.")]);
+            for fields in [
+                vec![],
+                vec!["developer".into()],
+                vec!["description".into(), "description".into()],
+            ] {
+                assert_eq!(
+                    translate_game(
+                        backend,
+                        TranslateGameRequest {
+                            game_id: request.game_id.clone(),
+                            fields
+                        }
+                    )
+                    .unwrap_err()
+                    .0,
+                    ErrorCode::InvalidRequest
+                );
+            }
+            backend
+                .database()
+                .unwrap()
+                .apply_remote_fields(
+                    &request.game_id,
+                    "manual",
+                    "manual",
+                    &[("description".into(), "My personal notes.".into())],
+                    &[],
+                    &now(),
+                    false,
+                )
+                .unwrap();
+            let result = complete_selected_with(
+                backend,
+                &request.game_id,
+                &Settings::default(),
+                true,
+                |_| panic!("Manual content must not be sent"),
+            )
+            .unwrap();
+            assert!(result.translated_fields.is_empty());
+            assert_eq!(
+                result.game.description.as_deref(),
+                Some("My personal notes.")
+            );
+        });
+    }
+    #[test]
+    fn unchanged_proper_noun_does_not_discard_translated_description() {
+        let (settings, server) = serve(
+            "200 OK",
+            response(json!({
+                "title_zh_translation_0": "ATRI", "description_zh_translation_1": "夏日旅程的故事。"
+            })),
+        );
+        let result = translate(
+            &settings,
+            None,
+            &BTreeMap::from([
+                ("title_zh_translation_0".into(), "ATRI".into()),
+                (
+                    "description_zh_translation_1".into(),
+                    "A summer story.".into(),
+                ),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(result["description_zh_translation_1"], "夏日旅程的故事。");
+        server.join().unwrap();
+    }
+    #[test]
+    fn manually_selected_title_description_and_tags_survive_auto_settings_changes() {
+        with_backend(|backend| {
+            let request = import(
+                backend,
+                &[
+                    ("title", "Summer story"),
+                    ("description", "A summer story."),
+                    ("source_tags", "Adventure\n校园"),
+                ],
+            );
+            let result = complete_selected_with(
+                backend,
+                &request.game_id,
+                &Settings::default(),
+                true,
+                |input| {
+                    Ok(input
+                        .keys()
+                        .map(|key| {
+                            (
+                                key.clone(),
+                                if key.starts_with("title") {
+                                    "夏日物语"
+                                } else if key.starts_with("description") {
+                                    "一个夏日故事。"
+                                } else {
+                                    "冒险"
+                                }
+                                .into(),
+                            )
+                        })
+                        .collect())
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                result.translated_fields,
+                vec!["title", "description", "source_tags"]
+            );
+            backend
+                .database()
+                .unwrap()
+                .save_translation_config(&Settings {
+                    enabled: false,
+                    fields: vec![],
+                    languages: vec!["en".into()],
+                    ..Settings::default()
+                })
+                .unwrap();
+            let detail = backend
+                .database()
+                .unwrap()
+                .get_game(&request.game_id)
+                .unwrap();
+            assert_eq!(detail.summary.title, "夏日物语");
+            assert_eq!(detail.description.as_deref(), Some("一个夏日故事。"));
+            assert_eq!(detail.summary.source_tags, vec!["校园", "冒险"]);
+        });
+    }
+    #[test]
+    fn manual_translation_rejects_locked_games_and_changed_source_order() {
+        with_backend(|backend| {
+            let request = import(backend, &[("description", "An English story.")]);
+            backend
+                .database()
+                .unwrap()
+                .put_setting(&format!("metadata.locked.{}", request.game_id), &true)
+                .unwrap();
+            assert_eq!(
+                translate_game(
+                    backend,
+                    TranslateGameRequest {
+                        game_id: request.game_id.clone(),
+                        fields: vec!["description".into()]
+                    }
+                )
+                .unwrap_err()
+                .0,
+                ErrorCode::Conflict
+            );
+            backend
+                .database()
+                .unwrap()
+                .put_setting(&format!("metadata.locked.{}", request.game_id), &false)
+                .unwrap();
+            backend
+                .database()
+                .unwrap()
+                .apply_remote_fields(
+                    &request.game_id,
+                    "bangumi",
+                    "2",
+                    &[("description".into(), "Another story.".into())],
+                    &[],
+                    &now(),
+                    false,
+                )
+                .unwrap();
+            backend
+                .database()
+                .unwrap()
+                .set_metadata_priority(&request.game_id, &["vndb".into(), "bangumi".into()])
+                .unwrap();
+            let error = complete_selected_with(
+                backend,
+                &request.game_id,
+                &Settings::default(),
+                true,
+                |input| {
+                    backend
+                        .database()
+                        .unwrap()
+                        .set_metadata_priority(&request.game_id, &["bangumi".into(), "vndb".into()])
+                        .unwrap();
+                    Ok(input
+                        .keys()
+                        .map(|key| (key.clone(), "旧来源的中文译文。".into()))
+                        .collect())
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.0, ErrorCode::Conflict);
+            assert!(!backend
+                .database()
+                .unwrap()
+                .get_game(&request.game_id)
+                .unwrap()
+                .metadata
+                .iter()
+                .any(|f| f.field.ends_with("_translation")));
         });
     }
     #[test]

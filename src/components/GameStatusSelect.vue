@@ -111,7 +111,7 @@ async function changeStatus(value: unknown) {
     border-color var(--micro-duration) var(--ease-standard),
     box-shadow var(--micro-duration) var(--ease-standard);
 }
-.game-status-trigger[data-state='open'] {
+.game-status-trigger[data-state="open"] {
   border-color: var(--accent-ink, var(--accent));
   background: var(--accent-wash);
 }
@@ -131,7 +131,7 @@ async function changeStatus(value: unknown) {
   color: var(--muted);
   transition: transform var(--feedback-duration) var(--ease-standard);
 }
-.game-status-trigger[data-state='open'] .game-status-chevron {
+.game-status-trigger[data-state="open"] .game-status-chevron {
   transform: rotate(180deg);
 }
 .game-status-dot {
@@ -142,17 +142,17 @@ async function changeStatus(value: unknown) {
   background: var(--subtle);
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 5%, transparent);
 }
-[data-status='completed'] .game-status-dot {
+[data-status="completed"] .game-status-dot {
   background: var(--success);
 }
-[data-status='playing'] .game-status-dot {
+[data-status="playing"] .game-status-dot {
   background: var(--accent-ink, var(--accent));
 }
-[data-status='paused'] .game-status-dot,
-[data-status='pending_confirmation'] .game-status-dot {
+[data-status="paused"] .game-status-dot,
+[data-status="pending_confirmation"] .game-status-dot {
   background: var(--warning);
 }
-[data-status='dropped'] .game-status-dot {
+[data-status="dropped"] .game-status-dot {
   background: var(--danger);
 }
 .game-status-menu {
@@ -172,7 +172,7 @@ async function changeStatus(value: unknown) {
 .game-status-heading {
   padding: 7px 12px 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11px * var(--font-scale, 1));
   letter-spacing: 0.12em;
 }
 .game-status-option {
@@ -190,21 +190,21 @@ async function changeStatus(value: unknown) {
     background var(--micro-duration) var(--ease-standard),
     color var(--micro-duration) var(--ease-standard);
 }
-.game-status-option[data-state='checked'] {
+.game-status-option[data-state="checked"] {
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
 }
 .game-status-option[data-highlighted] {
   background: var(--surface-hover);
 }
-.game-status-option[data-state='checked'][data-highlighted] {
+.game-status-option[data-state="checked"][data-highlighted] {
   background: color-mix(in srgb, var(--accent-wash) 75%, var(--surface-hover));
 }
 .game-status-copy {
   display: grid;
   flex: 1;
   gap: 3px;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-scale, 1));
 }
 .game-status-copy small {
   color: var(--muted);
@@ -213,10 +213,10 @@ async function changeStatus(value: unknown) {
 .game-status-check {
   display: flex;
 }
-.game-status-menu[data-state='open'] {
+.game-status-menu[data-state="open"] {
   animation: status-menu-in var(--feedback-duration) var(--ease-standard);
 }
-.game-status-menu[data-state='closed'] {
+.game-status-menu[data-state="closed"] {
   animation: status-menu-out var(--micro-duration) var(--ease-exit);
 }
 @keyframes status-menu-in {
@@ -235,12 +235,12 @@ async function changeStatus(value: unknown) {
     transform: translateY(-3px) scale(0.98);
   }
 }
-:root[data-motion='reduced'] .game-status-menu {
+:root[data-motion="reduced"] .game-status-menu {
   animation: none;
 }
-:root[data-motion='reduced'] .game-status-trigger,
-:root[data-motion='reduced'] .game-status-chevron,
-:root[data-motion='reduced'] .game-status-option {
+:root[data-motion="reduced"] .game-status-trigger,
+:root[data-motion="reduced"] .game-status-chevron,
+:root[data-motion="reduced"] .game-status-option {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {

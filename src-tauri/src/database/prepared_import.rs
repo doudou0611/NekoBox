@@ -30,6 +30,17 @@ pub(crate) struct MetadataSnapshot {
     pub aliases: Vec<(String, String, String)>,
 }
 impl Database {
+    pub(crate) fn prepared_import_target(
+        &self,
+        title: &str,
+        snapshot: &MetadataSnapshot,
+        steam_app_id: Option<&str>,
+    ) -> Result<Option<GameDetail>> {
+        super::import_identity::target(&self.connection, title, Some(snapshot), steam_app_id)?
+            .map(|id| self.get_game(&id))
+            .transpose()
+    }
+
     pub(crate) fn prepared_metadata(&self, game_id: &str) -> Result<MetadataSnapshot> {
         let game = self.get_game(game_id)?;
         let mut statement = self.connection.prepare("SELECT provider,remote_id,field_name,value_json,source_url,fetched_at FROM metadata_records WHERE game_id=? AND remote_id IS NOT NULL AND is_user_edited=0")?;
@@ -109,41 +120,38 @@ impl Database {
             return Err(backend::invalid("作品名称需要 1～200 个字符。"));
         }
         let tx = self.connection.transaction()?;
-        if tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM game_installations WHERE absolute_path=? COLLATE NOCASE)",
-            [directory],
-            |r| r.get::<_, bool>(0),
-        )? {
+        let existing = super::import_identity::installation_at_path(&tx, directory, false)?;
+        if existing
+            .as_ref()
+            .is_some_and(|(_, _, status)| status != "ignored")
+        {
             return Err(ServiceError(
                 ErrorCode::Conflict,
                 "该路径已在游戏库中，请刷新识别列表。",
             ));
         }
-        if let Some(app_id) = steam_app_id {
-            if tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM game_installations WHERE steam_app_id=?)",
-                [app_id],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Err(ServiceError(
-                    ErrorCode::Conflict,
-                    "该 Steam 游戏已在库中，请刷新列表。",
-                ));
-            }
+        let target = super::import_identity::target(&tx, title, snapshot, steam_app_id)?;
+        if existing
+            .as_ref()
+            .is_some_and(|(_, game, _)| target.as_ref().is_some_and(|id| id != game))
+        {
+            return Err(ServiceError(
+                ErrorCode::Conflict,
+                "此路径的历史记录属于另一作品，请检查资料匹配。",
+            ));
         }
-        if let Some(snapshot) = snapshot {
-            for field in snapshot
-                .fields
-                .iter()
-                .filter(|field| field.field != "community_binding")
-            {
-                if tx.query_row("SELECT EXISTS(SELECT 1 FROM metadata_records WHERE provider=?1 AND remote_id=?2)", params![field.provider,field.remote_id], |r| r.get::<_, bool>(0))? {
-                    return Err(ServiceError(ErrorCode::Conflict,"该作品资料已经绑定到库内游戏，请排除重复项。"));
-                }
-            }
-        }
-        let game_id = backend::id();
-        let install_id = backend::id();
+        let game_id = target
+            .or_else(|| existing.as_ref().map(|(_, game, _)| game.clone()))
+            .unwrap_or_else(backend::id);
+        let is_new = !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM games WHERE id=?)",
+            [&game_id],
+            |r| r.get::<_, bool>(0),
+        )?;
+        let install_id = existing
+            .as_ref()
+            .map(|(id, _, _)| id.clone())
+            .unwrap_or_else(backend::id);
         let folder = std::path::Path::new(directory)
             .file_name()
             .unwrap_or_default()
@@ -153,46 +161,74 @@ impl Database {
         } else {
             "pending_confirmation"
         };
-        tx.execute("INSERT INTO games(id,title,title_zh,title_ja,title_en,developer,release_date,description,cover_path,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![game_id,title,snapshot.and_then(|s|s.title_zh.as_deref()),snapshot.and_then(|s|s.title_ja.as_deref()),snapshot.and_then(|s|s.title_en.as_deref()),snapshot.and_then(|s|s.developer.as_deref()),snapshot.and_then(|s|s.release_date.as_deref()),snapshot.and_then(|s|s.description.as_deref()),snapshot.map(|s|s.cover_path.as_str()),status])?;
+        if is_new {
+            tx.execute("INSERT INTO games(id,title,title_zh,title_ja,title_en,developer,release_date,description,cover_path,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![game_id,title,snapshot.and_then(|s|s.title_zh.as_deref()),snapshot.and_then(|s|s.title_ja.as_deref()),snapshot.and_then(|s|s.title_en.as_deref()),snapshot.and_then(|s|s.developer.as_deref()),snapshot.and_then(|s|s.release_date.as_deref()),snapshot.and_then(|s|s.description.as_deref()),snapshot.map(|s|s.cover_path.as_str()),status])?;
+        } else {
+            tx.execute("UPDATE games SET status=CASE WHEN status='pending_confirmation' AND ?1<>'pending_confirmation' THEN ?1 ELSE status END WHERE id=?2", params![status,game_id])?;
+        }
         let working_directory = executable
             .and_then(|path| std::path::Path::new(path).parent())
             .and_then(|path| path.to_str());
         let evidence =
             serde_json::to_string(candidates).map_err(|_| backend::invalid("入口候选无效。"))?;
-        tx.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,source,executable_path,working_directory,scan_status,scanned_at,product_name,company_name) VALUES(?1,?2,?3,?4,'manual',?5,?6,'scanned',?7,?8,?9)", params![install_id,game_id,directory,folder,executable,working_directory,backend::now(),candidates.first().and_then(|c|c.product_name.as_ref()),candidates.first().and_then(|c|c.company_name.as_ref())])?;
+        tx.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,source,executable_path,working_directory,scan_status,scanned_at,product_name,company_name) VALUES(?1,?2,?3,?4,'manual',?5,?6,'scanned',?7,?8,?9) ON CONFLICT(id) DO UPDATE SET scan_status='scanned',scanned_at=excluded.scanned_at,executable_path=coalesce(excluded.executable_path,game_installations.executable_path)", params![install_id,game_id,directory,folder,executable,working_directory,backend::now(),candidates.first().and_then(|c|c.product_name.as_ref()),candidates.first().and_then(|c|c.company_name.as_ref())])?;
         if let Some(app_id) = steam_app_id {
             tx.execute("UPDATE game_installations SET source='steam',steam_app_id=?1,working_directory=?2,track_after_launcher_exit=1 WHERE id=?3", params![app_id, directory, install_id])?;
         }
         tx.execute(
-            "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3)",
+            "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
             params![
                 backend::id(),
                 format!("scan.candidates.{install_id}"),
                 evidence
             ],
         )?;
-        if steam_app_id.is_some() && snapshot.is_none() {
+        if is_new && steam_app_id.is_some() && snapshot.is_none() {
             tx.execute(
                 "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true')",
                 params![backend::id(), format!("metadata.generated_title.{game_id}")],
             )?;
         }
         if let Some(snapshot) = snapshot {
-            tx.execute(
-                "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true')",
-                params![backend::id(), format!("metadata.generated_title.{game_id}")],
+            if is_new {
+                tx.execute(
+                    "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true')",
+                    params![backend::id(), format!("metadata.generated_title.{game_id}")],
+                )?;
+                tx.execute(
+                    "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3)",
+                    params![
+                        backend::id(),
+                        format!("metadata.priority.{game_id}"),
+                        serde_json::to_string(&snapshot.priority)
+                            .map_err(|_| backend::invalid("来源顺序无效。"))?
+                    ],
+                )?;
+            }
+            if !is_new {
+                for (column, value) in [
+                    ("title_zh", snapshot.title_zh.as_deref()),
+                    ("title_ja", snapshot.title_ja.as_deref()),
+                    ("title_en", snapshot.title_en.as_deref()),
+                    ("developer", snapshot.developer.as_deref()),
+                    ("release_date", snapshot.release_date.as_deref()),
+                    ("description", snapshot.description.as_deref()),
+                    ("cover_path", Some(snapshot.cover_path.as_str())),
+                ] {
+                    if let Some(value) = value {
+                        tx.execute(&format!("UPDATE games SET {column}=?1 WHERE id=?2 AND ({column} IS NULL OR {column}='') AND NOT EXISTS(SELECT 1 FROM settings WHERE key='metadata.locked.'||games.id AND value_json='true') AND NOT EXISTS(SELECT 1 FROM metadata_records WHERE game_id=games.id AND field_name=?3 AND is_user_edited=1)"), params![value,game_id,column])?;
+                    }
+                }
+            }
+            let metadata_locked = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM settings WHERE key=? AND value_json='true')",
+                [format!("metadata.locked.{game_id}")],
+                |row| row.get::<_, bool>(0),
             )?;
-            tx.execute(
-                "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3)",
-                params![
-                    backend::id(),
-                    format!("metadata.priority.{game_id}"),
-                    serde_json::to_string(&snapshot.priority)
-                        .map_err(|_| backend::invalid("来源顺序无效。"))?
-                ],
-            )?;
-            for field in &snapshot.fields {
-                tx.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url,fetched_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", params![backend::id(),game_id,field.provider,field.remote_id,field.field,field.value_json,field.source_url,field.fetched_at])?;
+            if !metadata_locked {
+                for field in &snapshot.fields {
+                    tx.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url,fetched_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(game_id,provider,field_name) DO NOTHING", params![backend::id(),game_id,field.provider,field.remote_id,field.field,field.value_json,field.source_url,field.fetched_at])?;
+                }
             }
             for (alias, language, provider) in &snapshot.aliases {
                 tx.execute("INSERT INTO aliases(id,game_id,alias,language,provider) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(game_id,alias,language) DO NOTHING", params![backend::id(),game_id,alias,language,provider])?;

@@ -8,6 +8,7 @@ pub mod bangumi;
 pub mod bangumi_account;
 mod credential;
 pub mod detail_metadata;
+pub mod fonts;
 pub mod hikarifield;
 pub mod hikarinagi;
 pub mod hikarinagi_account;
@@ -265,6 +266,41 @@ impl Backend {
         })?;
         db.snapshot_to(&backups.join(format!("before-unbind-{}.sqlite3", id())))?;
         db.unbind_metadata(&request.game_id, &request.provider)
+    }
+    pub fn remove_local_installation(&self, id: &str) -> Result<crate::domain::models::GameDetail> {
+        let _launch = self
+            .launch_lock
+            .lock()
+            .map_err(|_| invalid("启动服务需要重新启动。"))?;
+        self.database()?.remove_local_installation(id)
+    }
+    pub fn remove_installation(&self, id: &str) -> Result<crate::domain::models::GameDetail> {
+        let _launch = self
+            .launch_lock
+            .lock()
+            .map_err(|_| invalid("启动服务需要重新启动。"))?;
+        let mut db = self.database()?;
+        let installation = db.installation(id)?;
+        if self
+            .hikarifield_downloads
+            .lock()
+            .map_err(|_| invalid("下载服务需要重启。"))?
+            .tasks
+            .iter()
+            .any(|task| {
+                task.game_id == installation.game_id
+                    && matches!(task.status.as_str(), "queued" | "running")
+            })
+        {
+            return Err(invalid("请先完成或取消此游戏的下载，再移除版本。"));
+        }
+        if db
+            .setting::<serde_json::Value>("saves.restore.pending")?
+            .is_some()
+        {
+            return Err(invalid("存档恢复未完成，请完成回滚后再移除版本。"));
+        }
+        db.remove_installation(id)
     }
     pub fn remove_record(&self, id: &str, collection: bool) -> Result<bool> {
         let _launch = self

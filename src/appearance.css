@@ -58,13 +58,14 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-/* Blur only application content behind the modal. Never promote a full-window
+/* Blur only application content behind local surfaces. Never promote a full-window
    backdrop filter or enable filters on its children in the transparent WebView. */
 :root:is(
     [data-window-material='macos-vibrancy'],
     [data-window-material='windows-acrylic']
   )[data-global-glass='on']:not([data-render-profile='virtual-machine'])
   :is(
+    .settings-v1-nav,
     .ui-dialog,
     .modal-scrim .preview-dialog,
     .bangumi-login-backdrop .bangumi-login-dialog

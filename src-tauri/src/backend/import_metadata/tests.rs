@@ -292,7 +292,7 @@ fn wrong_directory_bad_executable_and_discarded_token_reject_without_writes() {
 }
 
 #[test]
-fn repeated_path_and_remote_binding_do_not_overwrite_existing_game() {
+fn repeated_path_is_rejected_but_same_work_adds_an_installation() {
     let f = Fixture::new();
     let p = f.prepare();
     commit(&f.backend, f.commit_request(Some(p.preparation_id))).unwrap();
@@ -302,16 +302,17 @@ fn repeated_path_and_remote_binding_do_not_overwrite_existing_game() {
     let mut request = f.request();
     request.directory = path_text(&other).unwrap();
     let p = prepare_with(&f.backend, request, fill).unwrap();
-    assert!(commit(
+    let merged = commit(
         &f.backend,
         CommitRequest {
             directory: path_text(&other).unwrap(),
             title: "另一个名字".into(),
             executable_path: None,
-            preparation_id: Some(p.preparation_id)
-        }
+            preparation_id: Some(p.preparation_id),
+        },
     )
-    .is_err());
+    .unwrap();
+    assert_eq!(merged.summary.installations.len(), 2);
     assert_eq!(f.count(), 1);
 }
 

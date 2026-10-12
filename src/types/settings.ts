@@ -1,9 +1,12 @@
 import type { PaletteId } from '../preview/palettes';
+import { DEFAULT_TYPOGRAPHY, type Typography } from './fonts';
 export interface AppSettings {
   theme: 'light' | 'dark';
   palette: PaletteId;
   glass_enabled: boolean;
   startup_page: 'home' | 'games';
+  close_behavior: 'ask' | 'tray' | 'exit';
+  typography: Typography;
   gallery_columns: number;
   bangumi_cover_source: 'original' | 'hikarinagi';
   vndb_cover_source: 'original' | 'hikarinagi';
@@ -24,6 +27,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   palette: 'wisteria',
   glass_enabled: true,
   startup_page: 'home',
+  close_behavior: 'ask',
+  typography: { ...DEFAULT_TYPOGRAPHY },
   gallery_columns: 5,
   bangumi_cover_source: 'hikarinagi',
   vndb_cover_source: 'hikarinagi',

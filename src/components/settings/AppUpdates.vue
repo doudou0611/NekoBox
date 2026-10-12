@@ -155,7 +155,7 @@ function confirmInstall() {
 }
 .app-updates h4 {
   margin-top: 20px;
-  font-weight: 500;
+  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
 }
 .update-actions {
   display: flex;

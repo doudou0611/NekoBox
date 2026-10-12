@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { api, desktop } from './library';
 import { DEFAULT_SETTINGS, type AppSettings } from '../types/settings';
+import { DEFAULT_TYPOGRAPHY } from '../types/fonts';
 
 export const appSettings = reactive({
   value: { ...DEFAULT_SETTINGS },
@@ -11,7 +12,11 @@ export function loadAppSettings(): Promise<void> {
   if (!desktop || appSettings.loaded) return Promise.resolve();
   return (loading ??= api('get_app_settings', {})
     .then((value) => {
-      appSettings.value = { ...DEFAULT_SETTINGS, ...value };
+      appSettings.value = {
+        ...DEFAULT_SETTINGS,
+        ...value,
+        typography: { ...DEFAULT_TYPOGRAPHY, ...value.typography },
+      };
       appSettings.loaded = true;
     })
     .finally(() => {

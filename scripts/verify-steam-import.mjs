@@ -25,9 +25,46 @@ try {
       : route.abort(),
   );
   await page.addInitScript(() => {
+    const owned = {
+      id: 'hikarifield-atri',
+      title: 'ATRI -My Dear Moments-',
+      title_zh: null,
+      title_ja: null,
+      title_en: null,
+      cover_url: 'covers/fixture.png',
+      developer: 'Fixture',
+      publisher: null,
+      release_date: null,
+      source_rating: null,
+      source_tags: [],
+      status: 'not_started',
+      favorite: true,
+      hidden: false,
+      user_rating: 9,
+      total_playtime_seconds: 3600,
+      last_played_at: null,
+      added_at: '2026-10-08T00:00:00Z',
+      metadata_status: 'synced',
+      installations: [
+        {
+          id: 'hf-install',
+          game_id: 'hikarifield-atri',
+          absolute_path: 'C:/HikariFieldGames/ATRI',
+          executable_path: 'C:/HikariFieldGames/ATRI/game.exe',
+          source: 'local',
+          import_origin: 'hikarifield',
+          steam_app_id: null,
+          path_valid: true,
+        },
+      ],
+      tags: [],
+      has_save_backup: false,
+      description: '已有作品',
+      metadata: [],
+    };
     const f = {
       calls: [],
-      games: [],
+      games: [owned],
       fail: true,
       delay: false,
       release: null,
@@ -153,6 +190,7 @@ try {
               };
             }
             data = {
+              target_game_title: p.app_id === '1230140' ? owned.title : null,
               preparation_id: `prepared-${++f.serial}`,
               title:
                 p.app_id === '124' ? 'Other Genre' : 'ATRI -My Dear Moments-',
@@ -225,8 +263,19 @@ try {
               description: 'Steam 简介',
               metadata: [],
             };
-            f.games.push(game);
-            data = { game };
+            if (p.app_id === '1230140') {
+              const existing = f.games.find((item) => item.id === owned.id);
+              existing.installations.push(
+                ...game.installations.map((installation) => ({
+                  ...installation,
+                  game_id: existing.id,
+                })),
+              );
+              data = { game: existing };
+            } else {
+              f.games.push(game);
+              data = { game };
+            }
             break;
           }
           default:
@@ -279,7 +328,8 @@ try {
   );
   await dialog.getByRole('button', { name: '准备资料', exact: true }).click();
   await dialog
-    .getByText('Steam 封面下载失败，请重试', { exact: true })
+    .locator('.steam-row-feedback')
+    .getByText('等待准备资料', { exact: true })
     .waitFor();
   assert(
     await dialog
@@ -288,13 +338,16 @@ try {
   );
   assert.equal(
     await page.evaluate(() => window.__STEAM_TEST__.games.length),
-    0,
+    1,
     'preparation cannot write library',
   );
   await dialog.getByRole('button', { name: '重试准备' }).click();
   await page.waitForFunction(
     () => !document.querySelector('.steam-footer .primary-button')?.disabled,
   );
+  await dialog
+    .getByText('将添加 Steam 版本到《ATRI -My Dear Moments-》', { exact: true })
+    .waitFor();
   assert.equal(
     await dialog.getByRole('button', { name: '选择安利墙关联' }).count(),
     0,
@@ -315,17 +368,15 @@ try {
     0,
     'preparation note is not shown after fetching Steam data',
   );
-  assert.equal(
-    await page.evaluate(
-      () =>
-        window.__STEAM_TEST__.calls.filter(
-          (c) =>
-            c.command === 'prepare_steam_import' &&
-            c.payload?.match_hikarinagi !== true,
-        ).length,
-    ),
-    0,
-    'auto wall binding is always enabled',
+  const keys = await page.evaluate(() =>
+    window.__STEAM_TEST__.calls
+      .filter((c) => c.command === 'prepare_steam_import')
+      .map((c) => Object.keys(c.payload ?? {}).sort()),
+  );
+  assert(keys.length > 0, 'preparation was requested');
+  assert(
+    keys.every((k) => k.join() === 'app_id,batch_id,directory'),
+    'Steam preparation sends no source-selection flags',
   );
   for (const [theme, width, height] of [
     ['light', 1440, 1000],
@@ -367,6 +418,21 @@ try {
     await page.evaluate(() => window.__STEAM_TEST__.games.length),
     2,
   );
+  assert.deepEqual(
+    await page.evaluate(() => {
+      const existing = window.__STEAM_TEST__.games.find(
+        (game) => game.id === 'hikarifield-atri',
+      );
+      return {
+        versions: existing.installations.map(
+          (installation) => installation.source,
+        ),
+        favorite: existing.favorite,
+        playtime: existing.total_playtime_seconds,
+      };
+    }),
+    { versions: ['local', 'steam'], favorite: true, playtime: 3600 },
+  );
   assert.equal(
     await page.evaluate(
       () =>
@@ -402,7 +468,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    `Steam chooser, staging, retry, wall-only binding, confirm, cancellation and responsive views verified. Screenshots: ${output}`,
+    `Steam chooser, staging, retry, ordered scraping, confirm, cancellation and responsive views verified. Screenshots: ${output}`,
   );
 } finally {
   await browser.close();
