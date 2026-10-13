@@ -239,6 +239,7 @@ fn official_metadata_is_the_baseline_and_ordered_scrapers_only_fill_missing_fiel
                 enabled: false,
             },
         ],
+        ..Default::default()
     };
     db.put_setting(crate::backend::metadata_sources::SETTING, &config)
         .unwrap();

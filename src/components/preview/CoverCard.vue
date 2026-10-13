@@ -7,7 +7,7 @@ import { openPreviewGame } from '../../composables/useSharedTransition';
 import PreviewCover from './PreviewCover.vue';
 import PreviewIcon from './PreviewIcon.vue';
 import PreviewTooltip from './PreviewTooltip.vue';
-import { armGameDrag } from '../../services/gameDrag';
+import { gameDrag, armGameDrag } from '../../services/gameDrag';
 import { gameDownload, startHikariDownload } from '../../stores/hikariField';
 const props = withDefaults(
   defineProps<{
@@ -18,6 +18,7 @@ const props = withDefaults(
     selected?: boolean;
     selectionDisabled?: boolean;
     draggableGame?: boolean;
+    sortScope?: string;
   }>(),
   {
     context: 'gallery',
@@ -26,9 +27,13 @@ const props = withDefaults(
     selected: false,
     selectionDisabled: false,
     draggableGame: false,
+    sortScope: '',
   },
 );
-const emit = defineEmits<{ select: [gameId: string] }>();
+const emit = defineEmits<{
+  select: [gameId: string];
+  reorder: [target: string, placement: 'before' | 'after'];
+}>();
 const tilt = ref({ x: 0, y: 0 });
 const download = computed(() => gameDownload(props.game.game_id));
 function updateTilt(event: PointerEvent) {
@@ -43,7 +48,10 @@ function updateTilt(event: PointerEvent) {
 <template>
   <article
     class="cover-card"
-    :class="{ 'is-selected': props.selectable && props.selected }"
+    :class="{
+      'is-selected': props.selectable && props.selected,
+      'is-dragging': gameDrag?.game_id === game.game_id && !!sortScope,
+    }"
     :data-game-id="game.game_id"
     :data-preview-card="game.game_id"
     :data-preview-card-key="`${context}:${game.game_id}`"
@@ -53,7 +61,19 @@ function updateTilt(event: PointerEvent) {
       '--tilt-y': `${tilt.y}deg`,
     }"
     @pointerdown.capture="
-      draggableGame && armGameDrag($event, game.game_id, selectionDisabled)
+      draggableGame &&
+      armGameDrag(
+        $event,
+        game.game_id,
+        selectionDisabled || selectable,
+        sortScope
+          ? {
+              scope: sortScope,
+              reorder: (target, placement) =>
+                emit('reorder', target, placement),
+            }
+          : undefined,
+      )
     "
     @dragstart="draggableGame && $event.preventDefault()"
     @pointermove="updateTilt"
@@ -137,6 +157,15 @@ function updateTilt(event: PointerEvent) {
   </article>
 </template>
 <style scoped>
+.cover-card {
+  transition: opacity 180ms var(--ease-standard);
+}
+.cover-card.is-dragging {
+  opacity: 0.3;
+}
+:global(:root[data-motion='reduced']) .cover-card {
+  transition: none;
+}
 .cover-card.is-selected {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

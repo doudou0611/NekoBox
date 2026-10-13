@@ -1,5 +1,6 @@
 // Browser visual regression only: demo data, no credentials or native file writes.
 import assert from 'node:assert/strict';
+import { checkCardMaterial } from './card-material-check.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
@@ -59,6 +60,15 @@ try {
       ]) {
         await go(route, selector);
         await appearance(theme);
+        for (const glass of ['on', 'off']) {
+          await page.evaluate((glass) => {
+            document.documentElement.dataset.globalGlass = glass;
+          }, glass);
+          await checkCardMaterial(page, `${name}/${theme}/${width}/${glass}`);
+        }
+        await page.evaluate(() => {
+          document.documentElement.dataset.globalGlass = 'on';
+        });
         const layout = await page.evaluate(() => {
           const main = document.querySelector('.exhibition-main');
           const root = document.documentElement;
@@ -130,7 +140,11 @@ try {
             `${key}: viewport bounds`,
           );
           assert.equal(box.radius, '24px', key);
-          assert.equal(box.padding, '28px', key);
+          assert.equal(
+            box.padding,
+            key.includes('window-close-dialog') ? '30px' : '28px',
+            key,
+          );
           assert.notEqual(box.shadow, 'none', key);
           assert.equal(box.animation, 'none', key);
           assert(box.scroll <= box.client + 1, `${key}: dialog overflow`);

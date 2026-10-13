@@ -1,0 +1,78 @@
+/* Content surfaces share the save overview's material. Keep layout, artwork,
+   controls, focus rings and semantic state borders owned by each component.
+   New content panels can opt in with .content-card. The existing selectors
+   cover page panels and compact content tiles throughout the application. */
+:root[data-global-glass='off'] {
+  --content-card-base: var(--surface);
+}
+
+:root
+  body
+  :is(
+    .content-card,
+    .save-card,
+    .cloud-save-panel,
+    .settings-card,
+    .settings-backup-item,
+    .settings-task-progress,
+    .workspace-card,
+    .workspace-source,
+    .detail-side-note,
+    .library-management,
+    .home-panel,
+    .activity-metrics,
+    .activity-section,
+    .playtime-summary > div,
+    .playtime-editor,
+    .hikarinagi-wall,
+    .source-list > li,
+    .screenshot-scan-sources > li,
+    .extra-people > li,
+    .account-sync-card,
+    .instance-card,
+    .review-card,
+    .review-progress-panel,
+    .manual-match-panel,
+    .owned-progress-panel,
+    .local-task,
+    .single-candidate,
+    .manual-results > li,
+    .steam-row,
+    .steam-pending,
+    .steam-local-option,
+    .hf-destination,
+    .font-preview,
+    .font-role,
+    .font-library-list > li,
+    .removal-retained,
+    .view-list .cover-card
+  ) {
+  background: var(--content-card-surface);
+  border-radius: var(--radius-xl);
+}
+
+:root
+  body
+  :is(
+    .content-card,
+    .save-card:not(.save-restore-preview),
+    .cloud-save-panel,
+    .settings-card,
+    .workspace-card,
+    .detail-side-note,
+    .library-management,
+    .home-panel,
+    .activity-metrics,
+    .activity-section,
+    .hikarinagi-wall,
+    .account-sync-card,
+    .playtime-summary > div,
+    .playtime-editor
+  ) {
+  box-shadow: none;
+}
+
+/* Keep progress decoration from tinting an otherwise identical card. */
+:root body .activity-metrics::before {
+  display: none;
+}

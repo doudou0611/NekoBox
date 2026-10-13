@@ -38,8 +38,22 @@ try {
       await dialog.getByRole('checkbox', { name: title, exact: true }).check();
     await dialog.getByRole('button', { name: '保存分组' }).click();
     await dialog.waitFor({ state: 'hidden' });
+    const expand = group(name.trim()).getByRole('button', {
+      name: `展开${name.trim()}分组`,
+      exact: true,
+    });
+    await expand.waitFor();
+    await expand.click();
   };
   await group('收藏').waitFor();
+  for (const name of ['收藏', '未分组']) {
+    const expand = group(name).getByRole('button', {
+      name: `展开${name}分组`,
+      exact: true,
+    });
+    assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+    await expand.click();
+  }
   assert.equal(await group('收藏').getByRole('link').count(), 3);
   assert.equal(await group('未分组').getByRole('link').count(), 3);
   assert.equal(await rail.locator('.rail-toggle').count(), 0);
@@ -119,7 +133,9 @@ try {
   await assertGallery('计划补完', 2);
   assert.equal(await page.evaluate(() => window.scrollY), 0);
   assert.equal(
-    (await page.locator('.gallery-tabs button span').innerText()).trim(),
+    (
+      await page.locator('.gallery-tabs button span').first().innerText()
+    ).trim(),
     '6',
   );
   await page.getByRole('searchbox', { name: '搜索作品' }).fill('查无此项');
@@ -361,6 +377,10 @@ try {
   );
   await page.reload();
   await group('收藏').waitFor();
+  for (const name of ['收藏', '未分组'])
+    await group(name)
+      .getByRole('button', { name: `展开${name}分组`, exact: true })
+      .click();
   assert.equal(await rail.locator('.game-group').count(), 2);
   assert.equal(await group('未分组').getByRole('link').count(), 3);
   assert.deepEqual(errors, []);

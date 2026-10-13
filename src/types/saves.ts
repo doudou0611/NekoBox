@@ -30,3 +30,34 @@ export interface RestorePreview {
   changes: { path: string; change: 'added' | 'modified' | 'deleted' }[];
   truncated: boolean;
 }
+
+export interface CloudSaveBinding {
+  mode?: 'link' | 'mirror';
+  source: string;
+  target: string;
+  root: string;
+}
+export interface CloudSaveStatus {
+  root: string | null;
+  binding: CloudSaveBinding | null;
+  available: boolean;
+  recovery_pending?: boolean;
+}
+export interface CloudSavePreview {
+  preview_id: string;
+  confirmation_token: string;
+  profile_id: string;
+  action: 'connect' | 'disconnect';
+  source: string;
+  target: string;
+  conflict: boolean;
+  local_files: number;
+  cloud_files: number;
+}
+
+export interface CloudRecoveryFile {
+  recovery_id: string;
+  source_path: string;
+  file_count: number;
+  size_bytes: number;
+}

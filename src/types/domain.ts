@@ -110,6 +110,7 @@ export interface GameDetail extends GameSummary {
   metadata_locked?: boolean;
   description: string | null;
   metadata: SourcedField[];
+  extra_metadata?: Record<string, SourcedField>;
 }
 export interface GameFilters {
   developer?: string | null;

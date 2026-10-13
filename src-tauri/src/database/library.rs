@@ -424,21 +424,44 @@ impl Database {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let order = super::metadata::source_order(&self.connection, id)?;
+        let orders = self.metadata_field_orders(id)?;
+        let order_for =
+            |f: &SourcedField| orders.get(backend::metadata_sources::field_group(&f.field));
         metadata.sort_by_key(|field| {
             (
                 !field.manually_edited,
-                order
-                    .iter()
-                    .position(|p| p == &field.provider)
+                order_for(field)
+                    .and_then(|order| order.iter().position(|p| p == &field.provider))
                     .unwrap_or(99),
             )
         });
-        let active_metadata = metadata
+        let mut active_metadata = metadata
             .iter()
-            .filter(|f| f.manually_edited || f.provider == "manual" || order.contains(&f.provider))
+            .filter(|f| {
+                f.manually_edited
+                    || f.provider == "manual"
+                    || order_for(f).is_some_and(|o| o.contains(&f.provider))
+            })
             .cloned()
             .collect::<Vec<_>>();
+        // Mixed takes the first populated tags source, rather than joining unrelated taxonomies.
+        if self
+            .setting::<serde_json::Value>(&format!("metadata.field_orders.{id}"))?
+            .is_some()
+        {
+            let tag_provider = active_metadata
+                .iter()
+                .find(|f| {
+                    (f.field == "source_tags" || f.field == "source_tags_translation")
+                        && serde_json::from_str::<String>(&f.value)
+                            .is_ok_and(|v| !v.trim().is_empty())
+                })
+                .map(|f| f.provider.clone());
+            active_metadata.retain(|f| {
+                !(f.field == "source_tags" || f.field == "source_tags_translation")
+                    || tag_provider.as_ref() == Some(&f.provider)
+            });
+        }
         let publisher = metadata_publisher(&active_metadata);
         let source_rating = metadata_rating(&active_metadata);
         let source_tags = metadata_tags(&active_metadata);
@@ -452,7 +475,21 @@ impl Database {
         } else {
             MetadataStatus::LocalOnly
         };
+        let extra_metadata = ["engine", "expected_play_time", "characters", "staff"]
+            .into_iter()
+            .filter_map(|name| {
+                active_metadata
+                    .iter()
+                    .find(|f| {
+                        f.field == name
+                            && serde_json::from_str::<String>(&f.value)
+                                .is_ok_and(|v| !v.trim().is_empty())
+                    })
+                    .map(|f| (name.to_owned(), f.clone()))
+            })
+            .collect();
         Ok(GameDetail {
+            extra_metadata,
             metadata_locked: self.metadata_locked(id)?,
             summary: GameSummary {
                 hikari_field: self.hf_entry(id)?,

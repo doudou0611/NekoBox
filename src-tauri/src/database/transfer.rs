@@ -31,6 +31,7 @@ impl Database {
         for key in [
             "database.import.pending",
             "saves.restore.pending",
+            "saves.cloud.pending",
             "backup.restore.pending",
             "backup.restore.journal",
         ] {
@@ -146,7 +147,7 @@ impl Database {
     pub fn sanitize_import(&mut self) -> ServiceResult<()> {
         // A foreign recovery log must never trigger writes to any user's save directory.
         self.connection.execute(
-            "DELETE FROM settings WHERE key IN ('saves.restore.pending','database.import.pending','database.import.error','bangumi.profile','backup.restore.pending','backup.restore.journal')",
+            "DELETE FROM settings WHERE key IN ('saves.restore.pending','saves.cloud.pending','database.import.pending','database.import.error','bangumi.profile','backup.restore.pending','backup.restore.journal') OR key LIKE 'saves.cloud.cleanup.%'",
             [],
         )?;
         self.connection.execute("DELETE FROM settings WHERE key LIKE 'backup.uploaded.%' OR key IN ('backup.history','backup.last_auto','backup.last_attempt')",[])?;

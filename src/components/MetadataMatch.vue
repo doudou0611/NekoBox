@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import MetadataFieldPlan from './MetadataFieldPlan.vue';
+import {
+  metadataFields,
+  effectiveOrder,
+  providerLabels,
+  type MetadataField,
+} from '../services/metadataPolicy';
+import { loadMetadataSources, metadataConfig } from '../stores/metadataSources';
 import { api, desktop, errorText, loadDetail, notify } from '../stores/library';
 import type { MetadataCandidate } from '../types/domain';
-import {
-  metadataProviders,
-  type MetadataProvider,
-} from '../services/metadataScraper';
+import { type MetadataProvider } from '../services/metadataScraper';
 import PreviewCover from './preview/PreviewCover.vue';
 const props = defineProps<{
   gameId: string;
@@ -16,7 +21,51 @@ const props = defineProps<{
 }>();
 const query = ref(props.title);
 const dialog = ref<HTMLDialogElement>();
-const provider = ref<MetadataProvider | ''>('');
+const localOrders = ref<Partial<Record<MetadataField, MetadataProvider[]>>>({});
+const preset = ref('mixed');
+// Remount the field plan on every open so expansion and grouping state from a
+// previous scrape never leaks into the next dialog.
+const planKey = ref(0);
+const selectedOrders = computed(() =>
+  Object.fromEntries(
+    Object.entries(localOrders.value).filter(([, order]) => order.length),
+  ),
+);
+const selectedCount = computed(() => Object.keys(selectedOrders.value).length);
+function changeOrder(field: MetadataField, order: MetadataProvider[]) {
+  invalidateSearch();
+  candidates.value = [];
+  searched.value = false;
+  localOrders.value[field] = order;
+  preset.value = 'custom';
+}
+function toggleField(field: MetadataField, selected: boolean) {
+  const config = metadataConfig();
+  changeOrder(
+    field,
+    selected
+      ? effectiveOrder(config, field).length
+        ? effectiveOrder(config, field)
+        : ['hikarinagi']
+      : [],
+  );
+}
+function applyPreset(value: string) {
+  invalidateSearch();
+  candidates.value = [];
+  searched.value = false;
+  preset.value = value;
+  const config = metadataConfig();
+  localOrders.value = Object.fromEntries(
+    metadataFields.map((f) => [
+      f.key,
+      value === 'mixed'
+        ? effectiveOrder(config, f.key)
+        : [value as MetadataProvider],
+    ]),
+  );
+}
+
 const candidates = ref<MetadataCandidate[]>([]);
 const busy = ref(false);
 const error = ref('');
@@ -51,23 +100,39 @@ async function openSearch() {
     document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-  provider.value = '';
+  try {
+    await loadMetadataSources();
+  } catch (cause) {
+    error.value = errorText(cause);
+    return;
+  }
+  if (disposed || version !== searchVersion) return;
+  applyPreset('mixed');
+  planKey.value += 1;
   candidates.value = [];
   error.value = '';
   searched.value = false;
+  const openedVersion = searchVersion;
   await nextTick();
-  if (disposed || version !== searchVersion) return;
+  if (disposed || openedVersion !== searchVersion) return;
   dialog.value?.showModal();
   dialog.value
-    ?.querySelector<HTMLButtonElement>('[data-source-choice]')
+    ?.querySelector<HTMLSelectElement>('[data-mixed-preset]')
     ?.focus();
 }
-async function search(source: MetadataProvider) {
-  if (props.locked || confirming.value) return;
+async function search() {
+  if (
+    !desktop ||
+    !selectedCount.value ||
+    !query.value.trim() ||
+    props.locked ||
+    confirming.value
+  )
+    return;
   invalidateSearch();
   const controller = new AbortController();
   searchController = controller;
-  provider.value = source;
+
   busy.value = true;
   error.value = '';
   searched.value = false;
@@ -76,11 +141,10 @@ async function search(source: MetadataProvider) {
   const gameId = props.gameId;
   try {
     const found = await api(
-      'search_metadata',
+      'search_metadata_selection',
       {
         query: query.value.trim(),
-        providers: [source],
-        manual: true,
+        field_orders: selectedOrders.value,
       },
       { signal: controller.signal },
     );
@@ -107,12 +171,12 @@ async function confirm(candidate: MetadataCandidate) {
   error.value = '';
   const gameId = props.gameId;
   try {
-    const match = await api('confirm_metadata_match', {
+    const match = await api('confirm_metadata_selection', {
       game_id: gameId,
       title_hint: candidate.title,
       provider: candidate.provider,
       remote_id: candidate.remote_id,
-      manual: true,
+      field_orders: selectedOrders.value,
     });
     if (disposed || gameId !== props.gameId) return;
     await loadDetail(gameId);
@@ -120,7 +184,7 @@ async function confirm(candidate: MetadataCandidate) {
     message.value = [match.cover_message, match.supplementation_message]
       .filter(Boolean)
       .join('；');
-    notify(`已绑定 ${match.provider} 资料：${candidate.title}。`);
+    notify(`已通过 Mixed 更新资料：${candidate.title}。`);
     close();
   } catch (cause) {
     if (!disposed && gameId === props.gameId) error.value = errorText(cause);
@@ -158,7 +222,6 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section
-    v-if="desktop"
     class="metadata-match"
     :class="{ compact }"
     aria-labelledby="metadata-match-title"
@@ -185,11 +248,15 @@ onBeforeUnmount(() => {
         :disabled="props.locked || !!confirming || !query.trim()"
         @click="openSearch"
       >
-        {{ compact ? '重新刮削（手动）' : '搜索资料与封面' }}
+        {{ compact ? '重新刮削 · Mixed' : 'Mixed · 选择资料与封面' }}
       </button>
     </div>
     <p class="metadata-disclosure">
-      手动选择搜索源；本次先获取所选来源的资料与封面，再按设置中其他启用来源的顺序补充。仅发送作品名，不上传本地路径。
+      Mixed
+      按资料项获取内容。本次可单独调整来源顺序，或统一使用一个来源；仅发送作品名。
+    </p>
+    <p v-if="error && !dialog?.open" role="alert" class="metadata-error">
+      {{ error }}
     </p>
     <p v-if="message" role="status" class="metadata-disclosure">
       {{ message }}
@@ -198,12 +265,15 @@ onBeforeUnmount(() => {
       ><dialog
         ref="dialog"
         class="ui-dialog metadata-picker"
-        aria-label="选择资料来源与作品"
+        aria-label="Mixed 混合刮削"
         @close="closed"
         @cancel.prevent="!confirming && close()"
       >
         <header>
-          <h2>选择资料来源与作品</h2>
+          <div>
+            <p class="eyebrow">MIXED SCRAPER</p>
+            <h2>本次刮削，自由搭配</h2>
+          </div>
           <button
             class="quiet-button"
             aria-label="关闭资料搜索"
@@ -213,47 +283,63 @@ onBeforeUnmount(() => {
             关闭
           </button>
         </header>
-        <form
-          class="metadata-search"
-          @submit.prevent="provider && search(provider)"
-        >
+        <p class="metadata-disclosure">
+          初始顺序来自设置。这里的修改仅用于本次刮削，不影响全局；取消勾选的资料项保持现有内容。
+        </p>
+        <div class="mixed-task-toolbar">
+          <label
+            >快速配置<select
+              data-mixed-preset
+              :value="preset"
+              :disabled="!!confirming"
+              @change="applyPreset(($event.target as HTMLSelectElement).value)"
+            >
+              <option value="mixed">沿用设置的顺序</option>
+              <option value="custom" disabled>本次自定义顺序</option>
+              <option
+                v-for="(label, source) in providerLabels"
+                :key="source"
+                :value="source"
+              >
+                全部使用 {{ label }}
+              </option>
+            </select></label
+          ><span class="mixed-selected">{{ selectedCount }} 项资料</span>
+        </div>
+        <MetadataFieldPlan
+          :key="planKey"
+          :orders="localOrders"
+          :fallback="[]"
+          :disabled="!!confirming"
+          selective
+          @change="changeOrder"
+          @toggle="toggleField"
+        />
+        <form class="metadata-search" @submit.prevent="search()">
           <input
             v-model="query"
             aria-label="弹窗资料搜索关键词"
             maxlength="200"
-            :disabled="props.locked || !!confirming"
+            :disabled="!!confirming"
           /><button
             class="secondary-button"
-            :disabled="props.locked || !provider || !!confirming"
+            :disabled="
+              !desktop || !selectedCount || !query.trim() || !!confirming
+            "
           >
-            搜索
+            {{ busy ? '重新搜索' : '搜索候选作品' }}
           </button>
         </form>
-        <div class="metadata-provider" aria-label="选择搜索源">
-          <button
-            v-for="source in metadataProviders"
-            :key="source"
-            data-source-choice
-            class="quiet-button"
-            :class="{ active: provider === source }"
-            :aria-pressed="provider === source"
-            :disabled="props.locked || !!confirming"
-            @click="search(source)"
-          >
-            {{
-              source === 'hikarinagi'
-                ? 'Hikarinagi'
-                : source === 'bangumi'
-                  ? 'Bangumi'
-                  : 'VNDB'
-            }}
-          </button>
-        </div>
-        <p v-if="!provider">选择一个来源查看候选作品。</p>
-        <p v-if="busy" role="status">正在搜索 {{ provider }}…</p>
+        <p v-if="!desktop" class="metadata-disclosure">
+          浏览器中可预览本次方案；获取真实资料请使用桌面软件。
+        </p>
+        <p v-if="!searched && !busy" class="metadata-disclosure">
+          确认顺序后搜索，选择同一作品开始刮削。
+        </p>
+        <p v-if="busy" role="status">正在按本次 Mixed 方案搜索…</p>
         <p v-if="error" class="metadata-error" role="alert">{{ error }}</p>
         <p v-if="searched && !candidates.length">
-          当前来源没有找到候选作品，可以更换来源或关键词。
+          本次来源没有找到候选作品，可以调整顺序或关键词。
         </p>
         <ul class="metadata-candidates">
           <li
@@ -269,7 +355,11 @@ onBeforeUnmount(() => {
               <strong>{{ candidate.title }}</strong
               ><small v-if="candidate.subtitle">{{ candidate.subtitle }}</small
               ><small
-                >{{ candidate.provider }} · {{ candidate.remote_id }} · 匹配度
+                >{{
+                  providerLabels[candidate.provider as MetadataProvider] ||
+                  candidate.provider
+                }}
+                · {{ candidate.remote_id }} · 匹配度
                 {{ Math.round(candidate.confidence * 100) }}%</small
               >
             </div>
@@ -281,7 +371,7 @@ onBeforeUnmount(() => {
               {{
                 confirming === `${candidate.provider}:${candidate.remote_id}`
                   ? '获取资料中…'
-                  : '确认绑定'
+                  : '开始 Mixed 刮削'
               }}
             </button>
           </li>
@@ -407,7 +497,7 @@ small {
     transition: none;
   }
 }
-:root[data-motion="reduced"] .metadata-provider .quiet-button {
+:root[data-motion='reduced'] .metadata-provider .quiet-button {
   transition: none;
 }
 @media (max-width: 640px) {
@@ -423,6 +513,51 @@ small {
   }
   .metadata-match-heading {
     align-items: flex-start;
+  }
+}
+</style>
+
+<style scoped>
+.mixed-task-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  margin: 16px 0;
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border-radius: var(--radius-sm);
+}
+.mixed-task-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.mixed-task-toolbar select {
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+.mixed-selected {
+  color: var(--accent-ink, var(--accent));
+  font-size: var(--type-small);
+  white-space: nowrap;
+}
+.metadata-picker {
+  max-height: calc(100dvh - 48px);
+}
+@media (max-width: 640px) {
+  .mixed-task-toolbar {
+    align-items: flex-start;
+  }
+  .mixed-task-toolbar label {
+    display: grid;
   }
 }
 </style>

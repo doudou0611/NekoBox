@@ -18,6 +18,7 @@ it('fresh defaults enable only Hikarinagi and retain all sources for later opt-i
     { provider: 'hikarinagi', enabled: true },
     { provider: 'bangumi', enabled: false },
     { provider: 'vndb', enabled: false },
+    { provider: 'ymgal', enabled: false },
   ]);
 });
 it('loading preserves existing enabled choices and order without saving over them', async () => {
@@ -28,7 +29,10 @@ it('loading preserves existing enabled choices and order without saving over the
   ];
   mock.api.mockResolvedValue({ sources });
   await store.loadMetadataSources();
-  expect(store.metadataSources.sources).toEqual(sources);
+  expect(store.metadataSources.sources).toEqual([
+    ...sources,
+    { provider: 'ymgal', enabled: false },
+  ]);
   expect(mock.api).toHaveBeenCalledExactlyOnceWith('get_metadata_sources', {});
 });
 it('other sources can still be enabled while refusing to turn off every source', async () => {
@@ -39,6 +43,9 @@ it('other sources can still be enabled while refusing to turn off every source',
   await store.saveMetadataSources(sources);
   expect(mock.api).toHaveBeenCalledExactlyOnceWith('save_metadata_sources', {
     sources,
+    scraper: 'mixed',
+    field_orders: {},
+    source_timeouts: {},
   });
   await expect(
     store.saveMetadataSources(
@@ -46,4 +53,47 @@ it('other sources can still be enabled while refusing to turn off every source',
     ),
   ).rejects.toThrow('至少启用一个刮削源');
   expect(store.metadataSources.sources).toEqual(sources);
+});
+it('migrates legacy preview orders and preserves individual field and timeout settings', () => {
+  const legacy = store.normalizeMetadataConfig({
+    sources: [
+      { provider: 'vndb', enabled: true },
+      { provider: 'hikarinagi', enabled: false },
+      { provider: 'bangumi', enabled: true },
+    ],
+    field_orders: { description: ['bangumi', 'vndb'] },
+    source_timeouts: { vndb: 7 },
+  });
+  expect(legacy.sources.map((s) => s.provider)).toEqual([
+    'vndb',
+    'hikarinagi',
+    'bangumi',
+    'ymgal',
+  ]);
+  expect(legacy.scraper).toBe('mixed');
+  expect(legacy.field_orders.description).toEqual(['bangumi', 'vndb']);
+  expect(legacy.source_timeouts.vndb).toBe(7);
+});
+it('an unsuccessful policy save leaves the entire stored plan intact', async () => {
+  mock.api.mockRejectedValue(new Error('保存失败'));
+  const before = store.metadataConfig();
+  await expect(
+    store.saveMetadataConfig({
+      ...before,
+      field_orders: { title: ['vndb'] },
+      source_timeouts: { vndb: 3 },
+    }),
+  ).rejects.toThrow('保存失败');
+  expect(store.metadataConfig()).toEqual(before);
+});
+it('a local plan can be rearranged without changing the persisted policy arrays', () => {
+  store.metadataSources.field_orders = { description: ['bangumi', 'vndb'] };
+  const local = store.metadataConfig();
+  local.field_orders.description!.reverse();
+  local.source_timeouts.vndb = 1;
+  expect(store.metadataSources.field_orders.description).toEqual([
+    'bangumi',
+    'vndb',
+  ]);
+  expect(store.metadataSources.source_timeouts.vndb).toBeUndefined();
 });

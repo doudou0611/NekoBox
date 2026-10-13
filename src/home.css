@@ -788,48 +788,47 @@
 .home-gallery-leave-active {
   position: absolute;
 }
-:root[data-motion="full"] .home-v1.first-visit .home-reveal {
+:root[data-motion='full'] .home-v1.first-visit .home-reveal {
   animation: home-page-reveal var(--hero-duration) var(--ease-standard) both;
 }
-:root[data-motion="full"] .home-v1.first-visit .home-hero {
+:root[data-motion='full'] .home-v1.first-visit .home-hero {
   animation-delay: 50ms;
 }
-:root[data-motion="full"] .home-v1.first-visit .home-section {
+:root[data-motion='full'] .home-v1.first-visit .home-section {
   animation-delay: 100ms;
 }
-.home-v1[data-running="true"] .hero-halo,
-.home-v1[data-hero-visible="false"] .hero-halo {
+.home-v1[data-running='true'] .hero-halo,
+.home-v1[data-hero-visible='false'] .hero-halo {
   animation-play-state: paused;
 }
-.home-v1[data-hero-visible="false"] .home-hero-skeleton .home-skeleton,
-.home-v1[data-stats-visible="false"] .home-playtime .home-skeleton,
-:root[data-decorations="paused"] .home-v1 .home-skeleton {
+.home-v1[data-hero-visible='false'] .home-hero-skeleton .home-skeleton,
+.home-v1[data-stats-visible='false'] .home-playtime .home-skeleton,
+:root[data-decorations='paused'] .home-v1 .home-skeleton {
   animation-play-state: paused;
 }
-:root[data-motion="light"] .home-v1 .home-skeleton,
-:root[data-motion="reduced"] .home-v1 .home-skeleton {
+:root[data-motion='light'] .home-v1 .home-skeleton,
+:root[data-motion='reduced'] .home-v1 .home-skeleton {
   animation: none;
 }
-:root[data-motion="reduced"] .home-v1 .home-hero-cover {
+:root[data-motion='reduced'] .home-v1 .home-hero-cover {
   transform: none;
   transition: none;
 }
-:root[data-motion="reduced"] .home-dialog .home-random-result {
+:root[data-motion='reduced'] .home-dialog .home-random-result {
   animation: none;
 }
-:root[data-motion="reduced"]
+:root[data-motion='reduced']
   :is(.home-gallery-enter-from, .home-gallery-leave-to) {
   transform: none;
   opacity: 1;
 }
-:root[data-global-glass="off"] .home-v1 .home-panel {
-  background: var(--surface);
+:root[data-global-glass='off'] .home-v1 .home-panel {
   backdrop-filter: none;
 }
 :root:is(
-    [data-window-material="macos-vibrancy"],
-    [data-window-material="windows-acrylic"]
-  )[data-global-glass="on"]
+    [data-window-material='macos-vibrancy'],
+    [data-window-material='windows-acrylic']
+  )[data-global-glass='on']
   .home-v1
   .home-panel {
   backdrop-filter: none;

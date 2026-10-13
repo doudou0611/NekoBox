@@ -1,3 +1,4 @@
+pub mod cloud;
 pub(crate) mod files;
 pub mod types;
 use self::{files::*, types::*};
@@ -39,8 +40,11 @@ fn unjournaled(b: &Backend) -> Result<()> {
     }
     Ok(())
 }
-fn checked_source(b: &Backend, p: &SaveProfile) -> Result<PathBuf> {
-    let root = directory(&p.source_path)?;
+pub(crate) fn checked_source(b: &Backend, p: &SaveProfile) -> Result<PathBuf> {
+    let root = match cloud::resolved(b, p)? {
+        Some(target) => directory(&path_text(&target)?)?,
+        None => directory(&p.source_path)?,
+    };
     let installation = b.database()?.installation(&p.install_id)?;
     let install = super::absolute_directory(&installation.absolute_path)?;
     if install.starts_with(&root)
@@ -83,6 +87,16 @@ fn snapshot_locked(
     note: Option<String>,
 ) -> Result<SaveSnapshot> {
     let source = checked_source(b, p)?;
+    snapshot_directory(b, p, &source, reason, label, note)
+}
+fn snapshot_directory(
+    b: &Backend,
+    p: &SaveProfile,
+    source: &Path,
+    reason: &str,
+    label: Option<String>,
+    note: Option<String>,
+) -> Result<SaveSnapshot> {
     let current = manifest(&source)?;
     let mut snapshot = SaveSnapshot {
         id: id(),
@@ -137,6 +151,13 @@ impl Backend {
             .lock()
             .map_err(|_| conflict("存档服务需要重新启动。"))?;
         unjournaled(self)?;
+        if self
+            .database()?
+            .setting::<serde_json::Value>(cloud::JOURNAL)?
+            .is_some()
+        {
+            return Err(conflict("存在未完成的同步盘迁移，请重启完成恢复。"));
+        }
         operation(&mut saves)
     }
     pub fn detect_save_paths(&self, install_id: &str) -> Result<Vec<String>> {
@@ -163,7 +184,7 @@ impl Backend {
         Ok(profiles)
     }
     pub fn configure_save_profile(&self, q: ConfigureProfile) -> Result<SaveProfile> {
-        self.save_operation(|manager| {
+        let profile = self.save_operation(|manager| {
             let installation = self.database()?.installation(&q.install_id)?;
             idle(self, &installation.game_id)?;
             if !(1..=1000).contains(&q.retention_count) {
@@ -173,6 +194,15 @@ impl Backend {
                 q.id.as_ref()
                     .map(|id| self.database()?.save_profile(id))
                     .transpose()?;
+            if let Some(profile) = &existing {
+                let records = self.database()?.cloud_cleanup_records()?;
+                if records
+                    .iter()
+                    .any(|j| j["profile_id"].as_str() == Some(&profile.id))
+                {
+                    return Err(conflict("请先完成同步恢复副本的整理，再修改存档配置。"));
+                }
+            }
             if existing
                 .as_ref()
                 .is_some_and(|p| p.install_id != q.install_id)
@@ -190,7 +220,10 @@ impl Backend {
                 source_available: true,
                 last_error: None,
             };
-            profile.source_path = path_text(&checked_source(self, &profile)?)?;
+            let root = checked_source(self, &profile)?;
+            if cloud::resolved(self, &profile)?.is_none() {
+                profile.source_path = path_text(&root)?;
+            }
             if self
                 .database()?
                 .save_profiles(&profile.game_id)?
@@ -218,7 +251,10 @@ impl Backend {
             record_error(self, &profile.id, None)?;
             manager.previews.retain(|_, v| v.profile.id != profile.id);
             Ok(profile)
-        })
+        })?;
+        let adopted = self.adopt_existing_cloud_save(&profile.id);
+        record_error(self, &profile.id, adopted.as_ref().err())?;
+        Ok(profile)
     }
     pub fn create_save_snapshot(
         &self,
@@ -249,6 +285,17 @@ impl Backend {
         self.save_operation(|manager| {
             let profile = self.database()?.save_profile(&q.profile_id)?;
             idle(self, &profile.game_id)?;
+            if self
+                .database()?
+                .cloud_cleanup_records()?
+                .iter()
+                .any(|j| j["profile_id"].as_str() == Some(&profile.id))
+            {
+                return Err(conflict("请先完成同步恢复副本的整理，再删除存档配置。"));
+            }
+            if cloud::resolved(self, &profile)?.is_some() {
+                return Err(conflict("请先解除同步盘连接，再删除存档配置。"));
+            }
             self.database()?.forget_save_profile(&profile.id)?;
             manager.previews.retain(|_, v| v.profile.id != profile.id);
             Ok(true)
@@ -463,6 +510,16 @@ impl Backend {
         let install = self.database()?.installation(install_id)?;
         let profiles = self.database()?.save_profiles(&install.game_id)?;
         let mut first_error = None;
+        for profile in profiles.iter().filter(|p| p.install_id == install_id) {
+            let result = cloud::sync_mirror_locked(self, profile);
+            record_error(self, &profile.id, result.as_ref().err())?;
+            if let Err(error) = result {
+                first_error.get_or_insert(error);
+            }
+        }
+        if first_error.is_some() {
+            return first_error.map_or(Ok(()), Err);
+        }
         for profile in profiles.into_iter().filter(|p| {
             p.install_id == install_id
                 && if before {
@@ -498,7 +555,9 @@ impl Backend {
             return Ok(());
         };
         let profile = self.database()?.save_profile(&journal.profile_id)?;
-        let source = Path::new(&profile.source_path);
+        let resolved =
+            cloud::resolved(self, &profile)?.unwrap_or_else(|| PathBuf::from(&profile.source_path));
+        let source = resolved.as_path();
         ancestors(
             source
                 .parent()

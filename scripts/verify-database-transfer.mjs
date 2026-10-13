@@ -100,8 +100,6 @@ try {
     }),
   );
   await page.goto(`${base}/__database_component_test`);
-  await page.getByRole('button', { name: '导出数据库', exact: true }).click();
-  await page.getByText('已保存：/fixture/export/backup.sqlite3').waitFor();
   await page.evaluate(() => {
     window.testDialogCancelled = true;
   });

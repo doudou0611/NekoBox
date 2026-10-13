@@ -71,7 +71,9 @@ fn allowed(table: &str, categories: &[String]) -> bool {
             .any(|c| selected(categories, c))
 }
 fn setting_category(key: &str) -> Option<&'static str> {
-    if key.starts_with("metadata.priority.")
+    if key.starts_with("metadata.override_groups.")
+        || key.starts_with("metadata.field_orders.")
+        || key.starts_with("metadata.priority.")
         || key.starts_with("metadata.generated_title.")
         || key.starts_with("metadata.locked.")
     {
@@ -390,6 +392,64 @@ impl Database {
     pub(crate) fn metadata_cache_snapshot(&self) -> Result<Vec<Row>> {
         rows(&self.connection, "metadata_cache")
     }
+    pub(crate) fn merge_metadata_provider(
+        &mut self,
+        game: &str,
+        provider: &str,
+        fetched: &Database,
+    ) -> Result<()> {
+        self.ensure_metadata_unlocked(game)?;
+        let tx = self.connection.transaction()?;
+        let before = super::metadata::current(&tx, game)?;
+        let old = super::metadata::sourced(
+            &tx,
+            game,
+            before.get("cover_path").and_then(|p| p.as_deref()),
+        )?;
+        let automatic = super::metadata::is_automatic_description(&tx, game, &before)?;
+        tx.execute(
+            "DELETE FROM metadata_records WHERE game_id=?1 AND provider=?2 AND is_user_edited=0",
+            rusqlite::params![game, provider],
+        )?;
+        tx.execute(
+            "DELETE FROM aliases WHERE game_id=?1 AND provider=?2",
+            rusqlite::params![game, provider],
+        )?;
+        for table in ["metadata_records", "aliases", "metadata_cache"] {
+            for row in rows(&fetched.connection, table)?.into_iter().filter(|row| {
+                row.get("provider").and_then(Value::as_str) == Some(provider)
+                    && (table == "metadata_cache"
+                        || row.get("game_id").and_then(Value::as_str) == Some(game))
+                    && row.get("is_user_edited").and_then(Value::as_i64) != Some(1)
+            }) {
+                let keys = row.keys().cloned().collect::<Vec<_>>();
+                let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
+                let conflict = if table == "metadata_cache" {
+                    let assignments = keys
+                        .iter()
+                        .filter(|key| !["id", "provider", "query"].contains(&key.as_str()))
+                        .map(|key| format!("{key}=excluded.{key}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    format!(" ON CONFLICT(provider,query) DO UPDATE SET {assignments} WHERE julianday(excluded.fetched_at)>=julianday(metadata_cache.fetched_at)")
+                } else {
+                    " ON CONFLICT DO NOTHING".into()
+                };
+                tx.execute(
+                    &format!(
+                        "INSERT INTO {table}({}) VALUES({}){conflict}",
+                        keys.join(","),
+                        vec!["?"; keys.len()].join(",")
+                    ),
+                    params_from_iter(values.iter()),
+                )?;
+            }
+        }
+        let new = super::metadata::sourced(&tx, game, None)?;
+        super::metadata::merge(&tx, game, &before, &old, &new, automatic)?;
+        tx.commit()?;
+        Ok(())
+    }
     pub(crate) fn commit_metadata_refresh(
         &mut self,
         game: &str,
@@ -449,6 +509,17 @@ impl Database {
             }
         }
         tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),format!("metadata.priority.{game}"),serde_json::to_string(order).map_err(|_|backend::invalid("排序无效。"))?])?;
+        if let Some(orders) =
+            staged.setting::<serde_json::Value>(&format!("metadata.field_orders.{game}"))?
+        {
+            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),format!("metadata.field_orders.{game}"),serde_json::to_string(&orders).map_err(|_|backend::invalid("字段顺序无效。"))?])?;
+        }
+        let key = format!("metadata.override_groups.{game}");
+        if let Some(groups) = staged.setting::<Vec<String>>(&key)? {
+            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),key,serde_json::to_string(&groups).map_err(|_|backend::invalid("字段覆盖无效。"))?])?;
+        } else {
+            tx.execute("DELETE FROM settings WHERE key=?", [key])?;
+        }
         let new = super::metadata::sourced(&tx, game, None)?;
         super::metadata::merge(&tx, game, &before, &old, &new, automatic)?;
         if let Some(before) = cache_before {

@@ -138,13 +138,22 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                 let mut stage = b.clone();
                 let mut db = Database::in_memory()?;
                 db.restore_verified_snapshot(&*b.database()?)?;
+                let mut original = Database::in_memory()?;
+                original.restore_verified_snapshot(&db)?;
                 db.clear_refresh_cache(&game)?;
                 db.save_translation_config(&translation.0)?;
                 stage.db = Arc::new(Mutex::new(db));
                 stage
                     .database()?
                     .set_metadata_priority(&game, &config.enabled())?;
+                stage
+                    .database()?
+                    .set_metadata_field_orders(&game, &config.orders())?;
+                stage.metadata_search_cancelled = Some(cancelled.clone());
+                let mut fetched_sources = metadata_parallel::bound(&stage, &game, &bindings)?;
                 let mut last = None;
+                let mut accepted = vec![];
+                let mut failed = vec![];
                 for provider in config.enabled() {
                     if cancelled.load(Ordering::Relaxed) {
                         return Err(ServiceError(ErrorCode::Cancelled, "更新已取消。"));
@@ -159,12 +168,75 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                         provider: provider.clone(),
                         remote_id: remote.clone(),
                     };
-                    let matched = match provider.as_str() {
-                        "bangumi" => bangumi::confirm_metadata(&stage, &q),
-                        "vndb" => vndb::confirm(&stage, &q),
-                        _ => hikarinagi::confirm(&stage, &q),
-                    }?;
-                    last = Some((q, matched));
+                    let mut task_orders = config.orders();
+                    for order in task_orders.values_mut() {
+                        order.retain(|p| !failed.contains(p));
+                    }
+                    stage
+                        .database()?
+                        .set_metadata_field_orders(&game, &task_orders)?;
+                    let fetched = metadata_parallel::merge(
+                        &stage,
+                        &game,
+                        &provider,
+                        fetched_sources.remove(&provider).ok_or_else(missing)?,
+                    );
+                    match fetched {
+                        Ok(matched) => {
+                            accepted.push(provider.clone());
+                            last = Some((q, matched));
+                        }
+                        Err(e) => {
+                            failed.push(provider.clone());
+                            if let Ok(mut manager) = b.metadata_refresh.lock() {
+                                if manager.state.messages.len() < 100 {
+                                    manager.state.messages.push(format!(
+                                        "{} · {provider}：{}",
+                                        detail.summary.title, e.1
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                if last.is_none() {
+                    return Err(ServiceError(
+                        ErrorCode::NetworkUnavailable,
+                        "所有绑定来源均未返回资料，已保留原值。",
+                    ));
+                }
+                let refreshed = stage.database()?.get_game(&game)?;
+                let mut orders = config.orders();
+                for (field, order) in &mut orders {
+                    let available = order
+                        .iter()
+                        .filter(|p| accepted.contains(p))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    if refreshed.metadata.iter().any(|f| {
+                        metadata_sources::field_group(&f.field) == field
+                            && available.contains(&f.provider)
+                            && serde_json::from_str::<String>(&f.value)
+                                .is_ok_and(|v| !v.trim().is_empty())
+                    }) {
+                        *order = available;
+                    }
+                }
+                stage
+                    .database()?
+                    .delete_setting(&format!("metadata.override_groups.{game}"))?;
+                stage
+                    .database()?
+                    .set_metadata_field_orders(&game, &orders)?;
+                if config.orders().values().any(Vec::is_empty) {
+                    let selected = config
+                        .orders()
+                        .into_iter()
+                        .filter_map(|(field, order)| (!order.is_empty()).then_some(field))
+                        .collect::<Vec<_>>();
+                    stage
+                        .database()?
+                        .retain_metadata_groups(&game, &original, &selected)?;
                 }
                 let cap = app_settings::get(&stage)?.tag_limit;
                 stage.database()?.limit_source_tags(&game, cap)?;

@@ -35,12 +35,17 @@ impl Fixture {
     fn export(&self) -> ExportResult {
         let directory = self.root.join("备份 目录");
         fs::create_dir_all(&directory).unwrap();
-        self.b()
-            .export_database(ExportRequest {
-                directory: path_text(&directory).unwrap(),
-            })
-            .unwrap()
+        // A legacy SQLite fixture, independent of today's portable export command.
+        let path = directory.join(format!("legacy-{}.sqlite3", id()));
+        self.b().database().unwrap().snapshot_to(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        ExportResult {
+            path: path_text(&path).unwrap(),
+            sha256: hash(&bytes),
+            size_bytes: bytes.len() as u64,
+        }
     }
+
     fn preview(&self, path: &str) -> ImportPreview {
         self.b()
             .preview_database_import(PreviewRequest { path: path.into() })
@@ -64,6 +69,26 @@ impl Drop for Fixture {
         drop(self.backend.take());
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+#[test]
+fn legacy_export_command_uses_fixed_portable_package() {
+    let f = Fixture::new();
+    f.add("portable game");
+    let result = f
+        .b()
+        .export_database(ExportRequest {
+            directory: path_text(&f.root).unwrap(),
+        })
+        .unwrap();
+    assert!(result.path.ends_with(".gmbak"));
+    let bytes = fs::read(&result.path).unwrap();
+    assert_eq!(result.sha256, hash(&bytes));
+    let pack = application_backup::decode(&bytes, None).unwrap();
+    assert_eq!(
+        pack.manifest.categories,
+        application_backup::EXPORT_CATEGORIES
+    );
+    assert_eq!(pack.data.tables["games"].len(), 1);
 }
 #[test]
 fn export_is_consistent_and_import_waits_for_restart_with_safety_backup() {

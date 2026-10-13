@@ -18,6 +18,7 @@ pub(crate) struct PreparedField {
 #[derive(Clone)]
 pub(crate) struct MetadataSnapshot {
     pub priority: Vec<String>,
+    pub field_orders: std::collections::BTreeMap<String, Vec<String>>,
     pub title: String,
     pub title_zh: Option<String>,
     pub title_ja: Option<String>,
@@ -70,6 +71,7 @@ impl Database {
             .ok_or_else(|| backend::invalid("封面尚未保存到本地，不计入刮削成功。"))?;
         let priority = super::metadata::source_order(&self.connection, game_id)?;
         Ok(MetadataSnapshot {
+            field_orders: self.metadata_field_orders(game_id)?,
             priority,
             title: game.summary.title,
             title_zh: game.summary.title_zh,
@@ -202,6 +204,17 @@ impl Database {
                         format!("metadata.priority.{game_id}"),
                         serde_json::to_string(&snapshot.priority)
                             .map_err(|_| backend::invalid("来源顺序无效。"))?
+                    ],
+                )?;
+            }
+            if is_new {
+                tx.execute(
+                    "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3)",
+                    params![
+                        backend::id(),
+                        format!("metadata.field_orders.{game_id}"),
+                        serde_json::to_string(&snapshot.field_orders)
+                            .map_err(|_| backend::invalid("字段顺序无效。"))?
                     ],
                 )?;
             }

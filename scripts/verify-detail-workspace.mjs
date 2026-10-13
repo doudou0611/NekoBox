@@ -1,5 +1,6 @@
 // Real Vue/App interactions, with IPC fixtures exclusively in browser memory.
 import assert from 'node:assert/strict';
+import { checkCardMaterial } from './card-material-check.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
@@ -139,7 +140,10 @@ try {
           request_id: args.request.request_id,
           data: null,
         });
-        if (command === 'get_game') data = detail();
+        if (command === 'get_game') {
+          if (f.failReload) return failure('隔离测试：重新载入失败。');
+          data = detail();
+        } else if (command === 'get_window_close_request') data = false;
         else if (command === 'list_games')
           data = {
             items: f.removed ? [] : [f.summary],
@@ -254,6 +258,7 @@ try {
       throw error;
     });
   const tabs = await page.getByRole('tab').allTextContents();
+  await checkCardMaterial(page, 'information workspace');
   assert.equal(tabs[tabs.indexOf('资料') + 1], '启动');
   assert.deepEqual(
     await page
@@ -279,6 +284,7 @@ try {
     (await page.locator('.workspace-source').innerText()).includes('7788'),
   );
   await description.fill('我的未保存简介');
+  await page.getByText('有未保存的修改', { exact: true }).waitFor();
   await page.evaluate(async () => {
     window.fixture.summary.developer = '新刮削开发商';
     window.fixture.description = '新的自动简介';
@@ -308,11 +314,42 @@ try {
     await page.locator('[data-detail-heading]').innerText(),
     '我设定的作品名称',
   );
+  await description.fill('重新载入前的草稿');
+  await page.evaluate(() => {
+    window.fixture.description = '数据库中的最新简介';
+    window.fixture.failReload = true;
+  });
+  await page.getByRole('button', { name: '重新载入', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: '重新载入失败' }).waitFor();
+  assert.equal(await description.inputValue(), '重新载入前的草稿');
+  await page.evaluate(() => (window.fixture.failReload = false));
+  await page.getByRole('button', { name: '重新载入', exact: true }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-info-section="metadata"] textarea')
+        ?.value === '数据库中的最新简介',
+  );
+  await description.fill('重新载入后的手动简介');
+  await page.getByRole('button', { name: '保存资料', exact: true }).click();
+  await page.waitForFunction(
+    () => window.fixture.description === '重新载入后的手动简介',
+  );
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.fixture.commands
+          .filter((c) => c.command === 'update_game_metadata')
+          .at(-1).payload.expected.description,
+    ),
+    '数据库中的最新简介',
+  );
   await page.getByRole('checkbox', { name: '锁定元数据' }).check();
   await page.waitForFunction(() => window.fixture.metadata_locked);
   assert(await title.isDisabled());
   assert(
-    await page.getByRole('button', { name: '重新刮削（手动）' }).isDisabled(),
+    await page
+      .getByRole('button', { name: '重新刮削 · Mixed', exact: true })
+      .isDisabled(),
   );
   assert(
     await page
@@ -332,17 +369,20 @@ try {
     ),
     1,
   );
-  await page.getByRole('button', { name: '重新刮削（手动）' }).click();
-  const manualDialog = page.getByRole('dialog', { name: '选择资料来源与作品' });
-  await manualDialog.waitFor();
-  const manualBounds = await manualDialog.boundingBox();
-  assert(Math.abs(manualBounds.x + manualBounds.width / 2 - 640) < 2);
+  await page
+    .getByRole('button', { name: '重新刮削 · Mixed', exact: true })
+    .click();
+  const mixedDialog = page.getByRole('dialog', { name: 'Mixed 混合刮削' });
+  await mixedDialog.waitFor();
+  const mixedBounds = await mixedDialog.boundingBox();
+  assert(Math.abs(mixedBounds.x + mixedBounds.width / 2 - 640) < 2);
   await page.keyboard.press('Escape');
-  await manualDialog.waitFor({ state: 'hidden' });
+  await mixedDialog.waitFor({ state: 'hidden' });
   await page.locator('[data-info-section="metadata"]').scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(evidence, 'information-light.png') });
   await page.getByRole('tab', { name: '启动', exact: true }).click();
   await page.locator('.launch-workspace').waitFor();
+  await checkCardMaterial(page, 'launch workspace');
   await page.waitForFunction(
     () => !document.querySelector('.launch-workspace fieldset').disabled,
   );
@@ -695,6 +735,7 @@ try {
       .getByRole('button', { name: '尚未导入游戏版本', exact: true })
       .isDisabled(),
   );
+  await page.getByRole('tab', { name: '资料', exact: true }).click();
   assert(
     await page
       .getByRole('button', { name: '移除游戏版本', exact: true })

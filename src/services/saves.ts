@@ -13,6 +13,8 @@ export function snapshotReason(value: string): string {
     before_launch: '启动前备份',
     after_exit: '退出后备份',
     safety_before_restore: '恢复前安全备份',
+    safety_before_cloud_sync: '同步盘迁移前备份',
+    safety_cloud_recovery: '同步恢复副本',
   };
   return reasons[value] ?? '历史备份';
 }

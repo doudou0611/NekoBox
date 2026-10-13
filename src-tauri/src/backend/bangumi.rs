@@ -54,13 +54,6 @@ pub(super) fn request_json(response: reqwest::blocking::Response) -> Result<Valu
         .map_err(|_| ServiceError(ErrorCode::InvalidResponse, "Bangumi 返回了无法解析的资料。"))
 }
 
-pub(super) fn request_json_with_retry<F>(build: F) -> Result<Value>
-where
-    F: FnMut() -> reqwest::blocking::RequestBuilder,
-{
-    request_json(super::http_retry::send(build)?)
-}
-
 fn string_field(value: &Value, key: &str) -> Option<String> {
     value
         .get(key)
@@ -167,6 +160,7 @@ fn subject_details(value: &Value) -> Vec<(String, String)> {
         ("release_date", string_field(value, "date")),
         ("source_rating", rating),
         ("source_tags", tags),
+        ("engine", infobox_value(value, &["游戏引擎", "引擎"])),
     ]
     .into_iter()
     .filter_map(|(field, value)| value.map(|value| (field.to_owned(), value)))
@@ -299,6 +293,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
         "hikarifield" => super::hikarifield::trusted_image(url),
         "hikarinagi" => super::hikarinagi::trusted_image(url),
         "steam" => super::steam::trusted_steam_image(url),
+        "ymgal" => super::ymgal::trusted_image(url),
         _ => false,
     };
     if !trusted {
@@ -315,12 +310,16 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
     } else {
         url.to_owned()
     };
-    let response = client()?.get(&resolved).send().map_err(|_| {
-        ServiceError(
-            ErrorCode::NetworkUnavailable,
-            "封面下载失败，请检查网络后重试。",
-        )
-    })?;
+    let response = client()?
+        .get(&resolved)
+        .timeout(super::metadata_sources::remaining(backend))
+        .send()
+        .map_err(|_| {
+            ServiceError(
+                ErrorCode::NetworkUnavailable,
+                "封面下载失败，请检查网络后重试。",
+            )
+        })?;
     if !response.status().is_success() {
         return Err(ServiceError(
             ErrorCode::NetworkUnavailable,
@@ -337,6 +336,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
             "hikarifield" => super::hikarifield::trusted_image(&final_url),
             "hikarinagi" => super::hikarinagi::trusted_image(&final_url),
             "steam" => super::steam::trusted_steam_image(&final_url),
+            "ymgal" => super::ymgal::trusted_image(&final_url),
             _ => false,
         }
     };
@@ -454,6 +454,7 @@ pub fn search_metadata(
                 let mut request = http
                     .clone()
                     .post(SEARCH_API)
+                    .timeout(super::metadata_sources::remaining(backend))
                     .json(&json!({"keyword": query, "filter": {"type": [4]}, "sort": "match"}));
                 if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
                     request = request.bearer_auth(token);
@@ -543,6 +544,37 @@ fn search_metadata_with(
         })
         .collect())
 }
+fn related_fields(b: &Backend, remote: &str) -> Vec<(String, String)> {
+    let mut fields = vec![];
+    if cfg!(test) {
+        return fields;
+    }
+    for (field, endpoint) in [("characters", "characters"), ("staff", "persons")] {
+        if !super::metadata_sources::get(b)
+            .is_ok_and(|c| c.order(field).contains(&"bangumi".into()))
+        {
+            continue;
+        }
+        let data = client().and_then(|http| {
+            request_json(super::http_retry::send_checked(
+                || {
+                    http.get(format!(
+                        "https://api.bgm.tv/v0/subjects/{remote}/{endpoint}"
+                    ))
+                    .timeout(super::metadata_sources::remaining(b))
+                },
+                || b.ensure_search_active(),
+            )?)
+        });
+        if let Ok(Value::Array(items)) = data {
+            let items = items.iter().filter_map(|v| Some(json!({"id":v.get("id"), "name": string_field(v,"name")?, "role": string_field(v,"relation")}))).collect::<Vec<_>>();
+            if !items.is_empty() {
+                fields.push((field.into(), serde_json::to_string(&items).unwrap()));
+            }
+        }
+    }
+    fields
+}
 pub fn confirm_metadata(
     backend: &Backend,
     request: &crate::domain::requests::ConfirmMetadataMatchRequest,
@@ -562,20 +594,27 @@ pub fn confirm_metadata(
         ));
     }
     let http = client()?;
-    let value = request_json_with_retry(|| {
-        let mut request = http.clone().get(format!(
-            "https://api.bgm.tv/v0/subjects/{}",
-            request.remote_id
-        ));
-        if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
-            request = request.bearer_auth(token);
-        }
-        request
-    })?;
+    let value = request_json(super::http_retry::send_checked(
+        || {
+            let mut request = http
+                .clone()
+                .get(format!(
+                    "https://api.bgm.tv/v0/subjects/{}",
+                    request.remote_id
+                ))
+                .timeout(super::metadata_sources::remaining(backend));
+            if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
+                request = request.bearer_auth(token);
+            }
+            request
+        },
+        || backend.ensure_search_active(),
+    )?)?;
     let subject = parse_subject(&value).ok_or_else(missing)?;
     let fetched_at = now();
     let mut fields = subject_titles(&subject);
     fields.extend(subject_details(&value));
+    fields.extend(related_fields(backend, &request.remote_id));
     if let Some(url) = &subject.cover_url {
         fields.push(("cover_url".into(), url.clone()));
     }

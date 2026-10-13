@@ -15,6 +15,7 @@ import { galleryWindow, galleryLayouts } from '../../services/virtualGallery';
 import CoverCard from './CoverCard.vue';
 import LibraryContextMenu from '../LibraryContextMenu.vue';
 import type { GameMenuAction } from '../../services/libraryContextActions';
+import { gameDrag } from '../../services/gameDrag';
 import { appSettings } from '../../stores/settings';
 const props = defineProps<{
   games: PreviewGame[];
@@ -22,9 +23,11 @@ const props = defineProps<{
   selected: string[];
   busy: boolean;
   selectable?: boolean;
+  sortScope?: string;
 }>();
 const emit = defineEmits<{
   select: [id: string];
+  reorder: [id: string, target: string, placement: 'before' | 'after'];
   action: [id: string, action: GameMenuAction, opener: HTMLElement | null];
 }>();
 const stage = ref<HTMLElement>();
@@ -186,6 +189,22 @@ onUnmounted(() => {
         v-for="game in visible"
         :key="game.game_id"
         card
+        :data-gallery-sort-id="game.game_id"
+        :data-gallery-sort-scope="sortScope"
+        :class="{
+          'insert-before':
+            gameDrag?.action === 'gallery' &&
+            gameDrag.allowed &&
+            gameDrag.group_id === sortScope &&
+            gameDrag.target_id === game.game_id &&
+            gameDrag.placement === 'before',
+          'insert-after':
+            gameDrag?.action === 'gallery' &&
+            gameDrag.allowed &&
+            gameDrag.group_id === sortScope &&
+            gameDrag.target_id === game.game_id &&
+            gameDrag.placement === 'after',
+        }"
         :label="`${game.title}作品操作`"
         :disabled="busy"
         @action="
@@ -196,9 +215,14 @@ onUnmounted(() => {
           :game="game"
           context="gallery"
           draggable-game
+          :sort-scope="sortScope"
           :selectable="selectable"
           :selected="selected.includes(game.game_id)"
           :selection-disabled="busy"
+          @reorder="
+            (target, placement) =>
+              emit('reorder', game.game_id, target, placement)
+          "
           @select="emit('select', $event)"
         />
       </LibraryContextMenu>
@@ -213,6 +237,44 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.insert-before,
+.insert-after {
+  position: relative;
+}
+.insert-before::before,
+.insert-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent);
+  z-index: 3;
+  pointer-events: none;
+  animation: insertion-in 0.18s ease-out;
+}
+.insert-before::before {
+  left: -14px;
+}
+.insert-after::after {
+  right: -14px;
+}
+@keyframes insertion-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+:global(:root[data-motion='reduced']) .insert-before::before,
+:global(:root[data-motion='reduced']) .insert-after::after {
+  animation: none;
+}
 .gallery-spacer {
   grid-column: 1 / -1;
   pointer-events: none;

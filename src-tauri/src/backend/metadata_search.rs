@@ -83,6 +83,15 @@ pub fn cancel(b: &Backend, q: CancelRequest) -> Result<bool> {
 impl Backend {
     pub(crate) fn ensure_search_active(&self) -> Result<()> {
         if self
+            .metadata_deadline
+            .is_some_and(|d| std::time::Instant::now() >= d)
+        {
+            return Err(ServiceError(
+                ErrorCode::NetworkUnavailable,
+                "来源等待超时，已跳过。",
+            ));
+        }
+        if self
             .metadata_search_cancelled
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))

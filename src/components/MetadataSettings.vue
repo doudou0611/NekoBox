@@ -1,75 +1,85 @@
 <script setup lang="ts">
 import SettingsSection from './settings/SettingsSection.vue';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import MetadataFieldPlan from './MetadataFieldPlan.vue';
+import {
+  providerLabels,
+  metadataFields,
+  fieldProviders,
+  type MetadataField,
+  type MetadataConfig,
+} from '../services/metadataPolicy';
+import type { MetadataProvider } from '../services/metadataScraper';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { api, desktop, errorText, notify } from '../stores/library';
 import {
   metadataSources,
   loadMetadataSources,
-  saveMetadataSources,
-  type MetadataSource,
+  saveMetadataConfig,
+  metadataConfig,
 } from '../stores/metadataSources';
-const dragging = ref<number | null>(null);
-const dragTarget = ref<number | null>(null);
 const sourceBusy = ref(false);
-function startSourceDrag(event: PointerEvent, index: number) {
-  if (sourceBusy.value || event.button !== 0) return;
-  event.preventDefault();
-  dragging.value = index;
-  dragTarget.value = index;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+const saveState = ref('');
+function editableConfig(): MetadataConfig {
+  const config = metadataConfig();
+  const fallback = config.sources
+    .filter((s) => s.enabled)
+    .map((s) => s.provider);
+  for (const field of metadataFields)
+    config.field_orders[field.key] ??= fallback.filter((p) =>
+      fieldProviders[field.key].includes(p),
+    );
+  // Explicit field lists replace the legacy global enable switches.
+  config.sources.forEach((source) => {
+    source.enabled = true;
+  });
+  return config;
 }
-function moveSourceDrag(event: PointerEvent) {
-  if (dragging.value === null) return;
-  const row = document
-    .elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('.metadata-source-order li');
-  if (row) dragTarget.value = Number(row.dataset.sourceIndex);
-}
-function resetSourceDrag() {
-  dragging.value = null;
-  dragTarget.value = null;
-}
-function finishSourceDrag(event: PointerEvent) {
-  const from = dragging.value;
-  const to = dragTarget.value;
-  const handle = event.currentTarget as HTMLElement;
-  if (handle.hasPointerCapture(event.pointerId))
-    handle.releasePointerCapture(event.pointerId);
-  resetSourceDrag();
-  if (from !== null && to !== null) reorder(from, to);
-}
-async function changeSources(sources: MetadataSource[]) {
+const orders = computed(() => editableConfig().field_orders);
+const waitSeconds = computed(() =>
+  Object.values(metadataSources.source_timeouts).length
+    ? Math.max(...Object.values(metadataSources.source_timeouts))
+    : 15,
+);
+const waitOptions = computed(() =>
+  [...new Set([5, 10, 15, 30, 60, 120, waitSeconds.value])].sort(
+    (a, b) => a - b,
+  ),
+);
+async function changeConfig(config: MetadataConfig) {
   if (sourceBusy.value) return;
   sourceBusy.value = true;
   error.value = '';
+  saveState.value = '正在保存…';
   try {
-    await saveMetadataSources(sources);
+    await saveMetadataConfig(config);
+    saveState.value = '已保存';
   } catch (cause) {
     error.value = errorText(cause);
+    saveState.value = '保存失败';
   } finally {
     sourceBusy.value = false;
   }
 }
-function toggleSource(index: number) {
-  const sources = metadataSources.sources.map((s, i) => ({
-    ...s,
-    enabled: i === index ? !s.enabled : s.enabled,
-  }));
-  void changeSources(sources);
+function changeScraper(event: Event) {
+  const config = editableConfig();
+  config.scraper = (event.target as HTMLSelectElement)
+    .value as MetadataConfig['scraper'];
+  void changeConfig(config);
 }
-function reorder(from: number, to: number) {
-  if (from === to) return;
-  const sources = [...metadataSources.sources];
-  const item = sources.splice(from, 1)[0];
-  if (!item) return;
-  sources.splice(to, 0, item);
-  void changeSources(sources);
+function changeOrder(field: MetadataField, order: MetadataProvider[]) {
+  const config = editableConfig();
+  config.field_orders[field] = order;
+  void changeConfig(config);
 }
-function dropSource(to: number) {
-  if (dragging.value !== null) reorder(dragging.value, to);
-  dragging.value = null;
+function changeTimeout(event: Event) {
+  const config = editableConfig();
+  const seconds = Number((event.target as HTMLSelectElement).value);
+  config.source_timeouts = Object.fromEntries(
+    config.sources.map((s) => [s.provider, seconds]),
+  );
+  void changeConfig(config);
 }
 const token = ref('');
 const has_token = ref(false);
@@ -150,15 +160,79 @@ onMounted(() => {
 <template>
   <SettingsSection
     id="metadata-settings"
-    title="来源顺序与授权"
-    description="按优先顺序获取资料，管理刮削源开关与个人 API 授权。"
+    title="刮削器与混合策略"
+    description="为每一项资料挑选最合适的来源，让作品信息按你的偏好呈现。"
   >
     <form class="settings-card" @submit.prevent="save()">
-      <div class="source-summary">
-        <h4 class="settings-field-title">来源顺序与启用状态</h4>
-        <p class="settings-note">
-          按下列顺序优先获取资料，后续来源补充缺失字段；关闭的来源不会参与刮削。设置立即保存，仅影响下一次任务。
-        </p>
+      <div class="scraper-intro">
+        <div>
+          <p class="eyebrow">METADATA STUDIO</p>
+          <h4>让每一份资料各取所长</h4>
+          <p class="settings-note">
+            Mixed
+            为不同字段使用独立的来源顺序，缺少资料或连接超时会自动尝试下一来源。
+          </p>
+        </div>
+        <span class="policy-saved" role="status">{{
+          saveState || '设置立即保存'
+        }}</span>
+      </div>
+      <label class="scraper-choice"
+        >默认刮削器<select
+          :value="metadataSources.scraper"
+          :disabled="sourceBusy || !metadataSources.loaded"
+          @change="changeScraper"
+        >
+          <option value="mixed">Mixed · 混合刮削</option>
+          <option
+            v-for="source in metadataSources.sources"
+            :key="source.provider"
+            :value="source.provider"
+          >
+            {{ providerLabels[source.provider] }} · 单源刮削
+          </option>
+        </select></label
+      >
+      <label class="scraper-wait"
+        >每个来源最长等待
+        <select
+          aria-label="每个来源最长等待"
+          :value="waitSeconds"
+          :disabled="sourceBusy || !metadataSources.loaded"
+          @change="changeTimeout"
+        >
+          <option
+            v-for="seconds in waitOptions"
+            :key="seconds"
+            :value="seconds"
+          >
+            {{ seconds }} 秒
+          </option>
+        </select>
+        <span>超时自动尝试下一来源</span>
+      </label>
+      <div v-if="metadataSources.scraper === 'mixed'" class="mixed-policy">
+        <div class="mixed-policy-heading">
+          <div>
+            <h4>Mixed · 字段来源顺序</h4>
+            <p class="settings-note">
+              展开资料项调整顺序，添加即参与刮削，移除即不再使用。
+            </p>
+          </div>
+          <span class="mixed-badge">MIXED</span>
+        </div>
+        <MetadataFieldPlan
+          :orders="orders"
+          :fallback="[]"
+          :disabled="sourceBusy || !metadataSources.loaded"
+          @change="changeOrder"
+        />
+      </div>
+      <p v-else class="settings-explanation">
+        新任务统一使用所选来源；Mixed 的字段顺序会保留，切换回来即可继续使用。
+      </p>
+      <div class="authorization-heading">
+        <h4>连接与授权</h4>
         <button
           class="quiet-button"
           type="button"
@@ -168,69 +242,6 @@ onMounted(() => {
           测试 Hikarinagi 连接
         </button>
       </div>
-
-      <ol class="metadata-source-order" aria-label="刮削源顺序">
-        <li
-          v-for="(source, index) in metadataSources.sources"
-          :key="source.provider"
-          :data-source-index="index"
-          :class="{ 'drag-target': dragTarget === index && dragging !== index }"
-          :draggable="!sourceBusy"
-          @dragstart="dragging = index"
-          @dragend="dragging = null"
-          @dragover.prevent
-          @drop.prevent="dropSource(index)"
-        >
-          <span
-            class="drag-handle"
-            aria-label="拖动排序"
-            @pointerdown="startSourceDrag($event, index)"
-            @pointermove="moveSourceDrag"
-            @pointerup="finishSourceDrag"
-            @pointercancel="resetSourceDrag"
-            @lostpointercapture="resetSourceDrag"
-            >⠿</span
-          ><span
-            >{{ index + 1 }} ·
-            {{
-              source.provider === 'hikarinagi'
-                ? 'Hikarinagi'
-                : source.provider === 'bangumi'
-                  ? 'Bangumi'
-                  : 'VNDB'
-            }}</span
-          >
-          <button
-            type="button"
-            class="quiet-button"
-            :disabled="sourceBusy || index === 0"
-            :aria-label="`${source.provider} 上移`"
-            @click="reorder(index, index - 1)"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            class="quiet-button"
-            :disabled="sourceBusy || index === 2"
-            :aria-label="`${source.provider} 下移`"
-            @click="reorder(index, index + 1)"
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            class="source-switch"
-            role="switch"
-            :aria-checked="source.enabled"
-            :aria-label="`启用 ${source.provider}`"
-            :disabled="sourceBusy"
-            @click="toggleSource(index)"
-          >
-            {{ source.enabled ? '已启用' : '已关闭' }}
-          </button>
-        </li>
-      </ol>
       <label class="preference-field"
         >VNDB API Token<input
           v-model="token"
@@ -304,48 +315,125 @@ onMounted(() => {
 .metadata-error {
   color: var(--danger);
 }
-</style>
-
-<style scoped>
-.metadata-source-order {
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 10px;
-  margin: 22px 0;
-}
-.metadata-source-order li {
+.scraper-intro,
+.mixed-policy-heading,
+.provider-card-top,
+.authorization-heading {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  justify-content: space-between;
+  gap: 16px;
 }
-.metadata-source-order li > span:nth-child(2) {
-  flex: 1;
+.preference-field {
+  display: grid;
+  gap: 9px;
+  margin: 16px 0;
+  font-size: var(--type-small);
+}
+.preference-field input {
   min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-hover);
+  color: var(--text);
+  font: inherit;
 }
-.drag-handle {
-  cursor: grab;
-  font-size: calc(22px * var(--font-scale, 1));
+.preference-field small {
   color: var(--muted);
-  touch-action: none;
-  user-select: none;
+  line-height: 1.7;
 }
-.metadata-source-order li.drag-target {
-  border-color: var(--accent-ink, var(--accent));
+.preference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
 }
-.source-switch {
-  padding: 8px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 20px;
+.scraper-intro {
+  align-items: flex-start;
+  margin-bottom: 22px;
+}
+.scraper-intro h4 {
+  font-size: calc(21px * var(--font-scale, 1));
+  margin: 6px 0 8px;
+}
+.policy-saved,
+.mixed-badge {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
   background: var(--surface-hover);
   color: var(--muted);
+  padding: 7px 11px;
+  border-radius: 20px;
+  font-size: var(--type-small);
 }
-.source-switch[aria-checked="true"] {
-  background: var(--accent);
-  color: var(--accent-text);
+.scraper-choice {
+  display: grid;
+  gap: 9px;
+  font-weight: 600;
+  max-width: 360px;
+}
+.scraper-choice select {
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+}
+.scraper-wait {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 24px;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.scraper-wait select {
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  transition:
+    border-color 220ms var(--ease-standard),
+    box-shadow 220ms var(--ease-standard);
+}
+.scraper-wait select:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.mixed-policy-heading {
+  margin-bottom: 16px;
+}
+.mixed-policy h4,
+.authorization-heading h4 {
+  margin: 0 0 8px;
+}
+.mixed-badge {
+  color: var(--accent-ink, var(--accent));
+  letter-spacing: 0.1em;
+}
+.authorization-heading {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 640px) {
+  .scraper-intro {
+    flex-direction: column;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scraper-wait select {
+    transition: none;
+  }
+}
+:root[data-motion='reduced'] .scraper-wait select {
+  transition: none;
 }
 </style>

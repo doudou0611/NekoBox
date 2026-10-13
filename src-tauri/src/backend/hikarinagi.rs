@@ -43,6 +43,7 @@ fn application_token(backend: &Backend, http: &Client) -> Result<String> {
     let response = super::http_retry::send_checked(
         || {
             http.post(TOKEN_URL)
+                .timeout(super::metadata_sources::remaining(backend))
                 .basic_auth(&client_id, Some(&secret))
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header(header::ACCEPT, "application/json")
@@ -79,6 +80,7 @@ fn get_json(backend: &Backend, http: &Client, token: &str, url: &str) -> Result<
     let response = super::http_retry::send_checked(
         || {
             http.get(url)
+                .timeout(super::metadata_sources::remaining(backend))
                 .bearer_auth(token)
                 .header(header::ACCEPT, "application/json")
         },

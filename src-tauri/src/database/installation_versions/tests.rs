@@ -13,6 +13,7 @@ use crate::{
 
 fn snapshot(title: &str, remote: &str) -> MetadataSnapshot {
     MetadataSnapshot {
+        field_orders: Default::default(),
         priority: vec!["hikarinagi".into()],
         title: title.into(),
         title_zh: Some("星光咖啡馆".into()),

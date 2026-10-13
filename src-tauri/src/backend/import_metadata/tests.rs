@@ -417,7 +417,7 @@ fn batch_settings_are_snapshotted_even_after_global_reordering() {
         batch_config(&f.backend, &started.batch_id)
             .unwrap()
             .enabled(),
-        vec!["hikarinagi", "bangumi", "vndb"]
+        vec!["hikarinagi", "bangumi", "vndb", "ymgal"]
     );
     assert_eq!(
         metadata_sources::get(&f.backend).unwrap().enabled(),

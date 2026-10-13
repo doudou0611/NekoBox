@@ -60,6 +60,29 @@ pub fn run() {
         .manage(window_lifecycle::CloseState::default())
         .on_window_event(window_lifecycle::on_window_event)
         .setup(|app| {
+            let material = app
+                .get_webview_window("main")
+                .map(|window| window_material::apply(&window))
+                .unwrap_or(window_material::WindowMaterial::Solid);
+            app.manage(material);
+            let backend = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|p| p.join("data")))
+                .ok_or(backend::ServiceError(
+                    domain::ErrorCode::PathInvalid,
+                    "无法确定 exe 旁的数据目录。",
+                ))
+                .and_then(backend::Backend::open);
+            if let Ok(service) = &backend {
+                backend::application_backup::scheduler(service);
+                let covers = service.data_directory.join("covers");
+                std::fs::create_dir_all(&covers)?;
+                app.asset_protocol_scope().allow_directory(&covers, false)?;
+            }
+            app.manage(backend::BackendState(backend));
+            if window_lifecycle::duplicate_instance(app.handle()) {
+                return Ok(());
+            }
             let show = MenuItemBuilder::with_id("show", "显示主窗口").build(app)?;
             let quit = MenuItemBuilder::with_id("quit", "退出 NekoBox").build(app)?;
             let menu = MenuBuilder::new(app).items(&[&show, &quit]).build()?;
@@ -90,26 +113,7 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
-            let material = app
-                .get_webview_window("main")
-                .map(|window| window_material::apply(&window))
-                .unwrap_or(window_material::WindowMaterial::Solid);
-            app.manage(material);
-            let backend = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|p| p.join("data")))
-                .ok_or(backend::ServiceError(
-                    domain::ErrorCode::PathInvalid,
-                    "无法确定 exe 旁的数据目录。",
-                ))
-                .and_then(backend::Backend::open);
-            if let Ok(service) = &backend {
-                backend::application_backup::scheduler(service);
-                let covers = service.data_directory.join("covers");
-                std::fs::create_dir_all(&covers)?;
-                app.asset_protocol_scope().allow_directory(&covers, false)?;
-            }
-            app.manage(backend::BackendState(backend));
+
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -194,6 +198,8 @@ pub fn run() {
             commands::logout_hikarinagi,
             commands::get_metadata_sources,
             commands::save_metadata_sources,
+            commands::confirm_metadata_selection,
+            commands::search_metadata_selection,
             commands::get_vndb_settings,
             commands::save_vndb_settings,
             commands::test_vndb_connection,
@@ -222,6 +228,13 @@ pub fn run() {
             commands::get_playtime_stats,
             commands::get_activity_snapshot,
             commands::detect_save_paths,
+            commands::get_cloud_save_root,
+            commands::set_cloud_save_root,
+            commands::get_cloud_save_status,
+            commands::preview_cloud_save,
+            commands::confirm_cloud_save,
+            commands::list_cloud_recovery_files,
+            commands::archive_cloud_recovery_files,
             commands::list_save_profiles,
             commands::configure_save_profile,
             commands::delete_save_profile,

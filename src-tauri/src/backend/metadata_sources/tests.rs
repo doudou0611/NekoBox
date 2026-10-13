@@ -92,7 +92,7 @@ fn candidate(provider: &str, remote: &str) -> MetadataCandidate {
 fn all_sources() -> Config {
     let mut config = Config::default();
     for source in &mut config.sources {
-        source.enabled = true;
+        source.enabled = source.provider != "ymgal";
     }
     config
 }
@@ -108,7 +108,7 @@ fn default_only_enables_hikarinagi_and_saved_preferences_survive_reopen() {
             .iter()
             .map(|s| s.provider.as_str())
             .collect::<Vec<_>>(),
-        vec!["hikarinagi", "bangumi", "vndb"]
+        vec!["hikarinagi", "bangumi", "vndb", "ymgal"]
     );
     assert!(b
         .database()
@@ -118,7 +118,12 @@ fn default_only_enables_hikarinagi_and_saved_preferences_survive_reopen() {
         .is_none());
     let mut saved = all_sources();
     saved.sources.reverse();
-    saved.sources[2].enabled = false;
+    saved
+        .sources
+        .iter_mut()
+        .find(|s| s.provider == "hikarinagi")
+        .unwrap()
+        .enabled = false;
     save(&b, saved.clone()).unwrap();
     drop(b);
     let reopened = Backend::open(root.join("data")).unwrap();
@@ -608,4 +613,255 @@ fn steam_import_keeps_its_name_and_cover_when_every_source_misses() {
             .unwrap(),
         Some(serde_json::json!(["steam", "hikarinagi"]))
     );
+}
+
+#[test]
+fn legacy_configuration_gains_opt_in_ymgal_and_independent_orders() {
+    let f = Fixture::new();
+    let legacy = serde_json::json!({"sources":[{"provider":"vndb","enabled":true},{"provider":"bangumi","enabled":true},{"provider":"hikarinagi","enabled":false}]});
+    f.b.database()
+        .unwrap()
+        .put_setting(SETTING, &legacy)
+        .unwrap();
+    let mut config = get(&f.b).unwrap();
+    assert_eq!(config.sources.last().unwrap().provider, "ymgal");
+    assert!(!config.sources.last().unwrap().enabled);
+    assert_eq!(config.order("description"), vec!["vndb", "bangumi"]);
+    config
+        .field_orders
+        .insert("description".into(), vec!["bangumi".into(), "vndb".into()]);
+    assert_eq!(
+        config.order("description_zh_translation"),
+        vec!["bangumi", "vndb"]
+    );
+    assert_eq!(config.order("title"), vec!["vndb", "bangumi"]);
+    config.source_timeouts.insert("ymgal".into(), 0);
+    assert!(config.validate().is_err());
+    config.source_timeouts.insert("ymgal".into(), 3);
+    assert!(config.validate().is_ok());
+    config
+        .field_orders
+        .insert("title".into(), vec!["vndb".into(), "vndb".into()]);
+    assert!(config.validate().is_err());
+}
+#[test]
+fn mixed_projection_uses_separate_title_intro_tags_and_extra_sources_and_commits_them() {
+    let f = Fixture::new();
+    let mut config = all_sources();
+    config
+        .sources
+        .iter_mut()
+        .find(|s| s.provider == "ymgal")
+        .unwrap()
+        .enabled = true;
+    config.field_orders.insert(
+        "title".into(),
+        vec![
+            "vndb".into(),
+            "bangumi".into(),
+            "ymgal".into(),
+            "hikarinagi".into(),
+        ],
+    );
+    config
+        .field_orders
+        .insert("description".into(), vec!["ymgal".into(), "bangumi".into()]);
+    config
+        .field_orders
+        .insert("tags".into(), vec!["bangumi".into(), "vndb".into()]);
+    config
+        .field_orders
+        .insert("staff".into(), vec!["ymgal".into(), "bangumi".into()]);
+    save(&f.b, config).unwrap();
+    let request = f.request();
+    confirm_with(
+        &f.b,
+        &request,
+        |b, q| {
+            b.database()?.apply_remote_fields(
+                &q.game_id,
+                &q.provider,
+                &q.remote_id,
+                &[
+                    ("title".into(), "Shared Title".into()),
+                    ("description".into(), format!("{} summary", q.provider)),
+                    ("source_tags".into(), format!("{} tag", q.provider)),
+                    (
+                        "staff".into(),
+                        format!(r#"[{{"name":"{} author"}}]"#, q.provider),
+                    ),
+                ],
+                &[],
+                &now(),
+                true,
+            )
+        },
+        |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
+        true,
+        false,
+    )
+    .unwrap();
+    let game = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(game.description.as_deref(), Some("ymgal summary"));
+    assert_eq!(game.summary.source_tags, vec!["bangumi tag"]);
+    assert_eq!(game.extra_metadata["staff"].provider, "ymgal");
+    let orders =
+        f.b.database()
+            .unwrap()
+            .metadata_field_orders(&f.game)
+            .unwrap();
+    assert_eq!(orders["title"][0], "vndb");
+    assert_eq!(orders["description"][0], "ymgal");
+}
+#[test]
+fn timed_out_first_provider_is_skipped_with_later_provider_success() {
+    let f = Fixture::new();
+    save(&f.b, all_sources()).unwrap();
+    apply_fields(&f.b, &f.request(), true).unwrap();
+    let mut request = f.request();
+    request.title_hint = Some("Shared Title".into());
+    let result = confirm_with(
+        &f.b,
+        &request,
+        |b, q| {
+            if q.provider == "hikarinagi" {
+                let mut expired = b.clone();
+                expired.metadata_deadline =
+                    Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+                expired.ensure_search_active()?;
+            }
+            apply_fields(b, q, false)
+        },
+        |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
+        true,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.provider, "bangumi");
+    assert_eq!(
+        f.b.database()
+            .unwrap()
+            .get_game(&f.game)
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("This is an English source summary.")
+    );
+    assert!(result.supplementation_message.unwrap().contains("等待超时"));
+}
+
+#[test]
+fn real_http_timeout_is_bounded_and_does_not_expire_the_next_source() {
+    use std::{
+        io::Read,
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let f = Fixture::new();
+    let mut config = all_sources();
+    config.source_timeouts.insert("hikarinagi".into(), 1);
+    save(&f.b, config).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/stall", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request);
+        std::thread::sleep(Duration::from_millis(1250));
+    });
+    let scope = source_scope(&f.b, "hikarinagi").unwrap();
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap();
+    let started = Instant::now();
+    let result = super::super::http_retry::send_checked(
+        || client.get(&url).timeout(remaining(&scope)),
+        || scope.ensure_search_active(),
+    );
+    assert!(result.unwrap_err().1.contains("等待超时"));
+    assert!(started.elapsed() < Duration::from_millis(1800));
+    source_scope(&f.b, "bangumi")
+        .unwrap()
+        .ensure_search_active()
+        .unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn explicit_field_lists_control_sources_and_allow_retaining_existing_fields() {
+    let mut config = all_sources();
+    config.field_orders = FIELDS
+        .into_iter()
+        .map(|field| (field.into(), vec![]))
+        .collect();
+    config
+        .field_orders
+        .insert("description".into(), vec!["ymgal".into()]);
+    config
+        .sources
+        .iter_mut()
+        .for_each(|source| source.enabled = true);
+    config.validate().unwrap();
+    assert_eq!(config.enabled(), vec!["ymgal"]);
+    assert!(config.order("title").is_empty());
+    assert_eq!(config.order("description"), vec!["ymgal"]);
+    config.field_orders.insert("description".into(), vec![]);
+    config.validate().unwrap();
+    assert!(config.enabled().is_empty());
+}
+
+#[test]
+fn empty_field_order_preserves_prior_data_when_provider_returns_other_fields() {
+    let f = Fixture::new();
+    let q = f.request();
+    f.b.database()
+        .unwrap()
+        .apply_remote_fields(
+            &f.game,
+            "hikarinagi",
+            "1",
+            &[
+                ("title".into(), "Original Title".into()),
+                ("description".into(), "Old Summary".into()),
+            ],
+            &[],
+            "2020-01-01T00:00:00Z",
+            true,
+        )
+        .unwrap();
+    let mut config = Config::default();
+    config.field_orders = FIELDS
+        .into_iter()
+        .map(|field| (field.into(), vec![]))
+        .collect();
+    config
+        .field_orders
+        .insert("description".into(), vec!["hikarinagi".into()]);
+    save(&f.b, config).unwrap();
+    confirm_with(
+        &f.b,
+        &q,
+        |b, q| {
+            b.database()?.apply_remote_fields(
+                &q.game_id,
+                &q.provider,
+                &q.remote_id,
+                &[
+                    ("title".into(), "Unexpected Title".into()),
+                    ("description".into(), "New Summary".into()),
+                ],
+                &[],
+                &now(),
+                true,
+            )
+        },
+        |_, _| Ok(vec![]),
+        false,
+        false,
+    )
+    .unwrap();
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(detail.summary.title, "Original Title");
+    assert_eq!(detail.description.as_deref(), Some("New Summary"));
 }

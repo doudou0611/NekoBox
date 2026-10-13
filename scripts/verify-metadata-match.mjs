@@ -1,8 +1,12 @@
-// Browser interaction with isolated IPC; never reads the user's database.
+// Detail-page Mixed scraping picker with isolated IPC; never reads the user's database.
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
+const folder = resolve('.tools/metadata-match-evidence');
+mkdirSync(folder, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
   executablePath:
@@ -17,150 +21,181 @@ try {
     const source = await (
       await page.request.get(`${base}/src/components/MetadataMatch.vue`)
     ).text();
-    const vue = source.match(/from "([^"]*\/vue\.js[^"]*)"/)?.[1];
+    const vue = source.match(
+      /from ["'](\/node_modules\/\.vite\/deps\/vue\.js[^"']*)["']/,
+    )?.[1];
     assert(vue);
     await page.addInitScript(() => {
       window.isTauri = true;
-      window.requests = [];
-      window.pendingBangumi = null;
+      window.calls = [];
+      window.savedConfig = {
+        sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal'].map((provider) => ({
+          provider,
+          enabled: true,
+        })),
+        scraper: 'mixed',
+        field_orders: {
+          description: ['ymgal', 'bangumi', 'vndb', 'hikarinagi'],
+          title: ['bangumi', 'vndb', 'ymgal', 'hikarinagi'],
+        },
+        source_timeouts: { hikarinagi: 8, bangumi: 10, vndb: 15, ymgal: 12 },
+      };
       window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        unregisterCallback: () => {},
         convertFileSrc: (path) => path,
-        invoke: async (command, { request }) => {
-          window.requests.push({ command, payload: request.payload });
-          const success = (data) => ({
+        invoke: async (command, args = {}) => {
+          const request = args.request;
+          if (!request) return null;
+          window.calls.push({
+            command,
+            payload: JSON.parse(JSON.stringify(request.payload)),
+          });
+          const ok = (data) => ({
             success: true,
             error_code: null,
-            message: '隔离测试',
-            request_id: request.request_id,
+            message: '',
             data,
+            request_id: request.request_id,
           });
-          if (command === 'search_metadata') {
-            const provider = request.payload.providers[0];
-            const candidates = [
+          if (command === 'get_metadata_sources') return ok(window.savedConfig);
+          if (command === 'save_metadata_sources') {
+            window.savedConfig = request.payload;
+            return ok(window.savedConfig);
+          }
+          if (command === 'get_vndb_settings')
+            return ok({ has_api_token: false });
+          if (command === 'search_metadata_selection') {
+            const provider =
+              request.payload.field_orders.title?.[0] ?? 'hikarinagi';
+            return ok([
               {
                 provider,
-                remote_id: '123',
+                remote_id: '31147',
                 title: `${provider} 作品`,
-                subtitle: '原名',
-                cover_url: 'https://fixture.invalid/cover.png',
-                has_chinese_description: false,
+                subtitle: 'Mixed fixture',
+                cover_url: null,
                 confidence: 1,
                 matched_fields: ['title'],
                 explanation: '',
                 fetched_at: '',
                 cached: false,
               },
-            ];
-            if (provider === 'bangumi')
-              return new Promise((resolve) => {
-                window.pendingBangumi = () => resolve(success(candidates));
-              });
-            return success(candidates);
+            ]);
           }
-          if (command === 'confirm_metadata_match')
-            return success({
-              ...request.payload,
+          if (command === 'confirm_metadata_selection')
+            return ok({
+              game_id: 'fixture-game',
+              provider: request.payload.provider,
+              remote_id: request.payload.remote_id,
               matched_at: '',
-              translation_message: null,
-              supplementation_message: null,
               cover_message: '封面已缓存。',
+              supplementation_message: null,
             });
-          if (command === 'get_game')
-            return success({ id: 'fixture-game', title: '已更新作品' });
-          throw Error(`Unexpected command ${command}`);
+          if (command === 'get_game_detail')
+            return ok({
+              id: 'fixture-game',
+              title: '测试作品',
+              metadata: [],
+              installations: [],
+              tags: [],
+              source_tags: [],
+              total_playtime_seconds: 0,
+              metadata_status: 'synced',
+            });
+          if (command === 'cancel_metadata_search') return ok(true);
+          throw Error(`Unexpected IPC: ${command}`);
         },
       };
     });
-    await page.route('https://fixture.invalid/cover.png', (route) =>
-      route.fulfill({
-        contentType: 'image/png',
-        body: Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO9sAAAAASUVORK5CYII=',
-          'base64',
-        ),
-      }),
-    );
     await page.route('**/__metadata_match_test', (route) =>
       route.fulfill({
         contentType: 'text/html',
-        body: `<html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module">
-        import {createApp,h} from '${vue}';
+        body: `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module">
+        import { createApp, h } from '${vue}';
         import MetadataMatch from '/src/components/MetadataMatch.vue';
-        import {metadataSources} from '/src/stores/metadataSources.ts';
-        import '/src/style.css'; import '/src/appearance.css';
-        metadataSources.sources.forEach(s=>s.enabled=s.provider==='vndb');
-        window.testSources=metadataSources;
-        createApp({render:()=>h(MetadataMatch,{gameId:'fixture-game',title:'作品',metadataStatus:'synced'})}).mount('#root');
+        import '/src/style.css'; import '/src/appearance.css'; import '/src/ui-foundation.css';
+        createApp({ render: () => h('main', { style: 'max-width:1000px;margin:32px auto;padding:24px' }, [
+          h(MetadataMatch, { gameId: 'fixture-game', title: '测试作品', metadataStatus: 'synced', compact: true }),
+        ]) }).mount('#root');
       </script></body></html>`,
       }),
     );
     await page.goto(`${base}/__metadata_match_test`);
-    await page.getByRole('button', { name: '搜索资料与封面' }).click();
-    const dialog = page.getByRole('dialog', { name: '选择资料来源与作品' });
-    await dialog.waitFor();
-    assert.equal(await page.evaluate(() => window.requests.length), 0);
-    assert.equal(await page.getByRole('button', { name: /解绑/ }).count(), 0);
-    assert.equal(
-      await dialog
-        .getByRole('button', { name: 'Hikarinagi', exact: true })
-        .isEnabled(),
-      true,
+    const globalBefore = await page.evaluate(() =>
+      JSON.stringify(window.savedConfig),
     );
-    await dialog.getByRole('button', { name: 'Bangumi', exact: true }).click();
-    await page.waitForFunction(() => !!window.pendingBangumi);
-    await dialog
-      .getByRole('button', { name: 'Hikarinagi', exact: true })
+    await page
+      .getByRole('button', { name: '重新刮削 · Mixed', exact: true })
       .click();
-    await dialog.getByText('hikarinagi 作品', { exact: true }).waitFor();
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    assert.equal(await page.evaluate(() => window.calls.length), 1);
+    assert.equal(await dialog.getByRole('combobox').inputValue(), 'mixed');
+    // Single source preset fills every field with one source, still task-local.
+    await dialog.getByRole('combobox').selectOption('vndb');
     await dialog
-      .getByRole('img', { name: 'hikarinagi 作品 · 作品封面' })
+      .getByRole('button', { name: '搜索候选作品', exact: true })
+      .click();
+    await dialog
+      .getByRole('button', { name: '开始 Mixed 刮削', exact: true })
       .waitFor();
-    await page.evaluate(() => window.pendingBangumi());
     assert.equal(
-      await dialog.getByText('bangumi 作品', { exact: true }).count(),
-      0,
-    );
-    assert.equal(
-      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth),
+      await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
       true,
     );
-    await dialog.getByRole('button', { name: '确认绑定' }).click();
-    await page.waitForFunction(() => !document.querySelector('dialog').open);
-    const requests = await page.evaluate(() => window.requests);
-    assert.deepEqual(
-      requests
-        .filter((r) => r.command === 'search_metadata')
-        .map((r) => r.payload.providers),
-      [['bangumi'], ['hikarinagi']],
+    let search = await page.evaluate(() =>
+      window.calls.findLast((c) => c.command === 'search_metadata_selection'),
     );
     assert(
-      requests
-        .filter((r) => r.command === 'search_metadata')
-        .every((r) => r.payload.manual === true),
-    );
-    assert.deepEqual(
-      requests.find((r) => r.command === 'confirm_metadata_match').payload,
-      {
-        game_id: 'fixture-game',
-        title_hint: 'hikarinagi 作品',
-        provider: 'hikarinagi',
-        remote_id: '123',
-        manual: true,
-      },
-    );
-    assert.deepEqual(
-      await page.evaluate(() =>
-        window.testSources.sources
-          .filter((s) => s.enabled)
-          .map((s) => s.provider),
+      Object.values(search.payload.field_orders).every(
+        (order) => order.length === 1 && order[0] === 'vndb',
       ),
-      ['vndb'],
+    );
+    assert.equal(
+      await page.evaluate(() => JSON.stringify(window.savedConfig)),
+      globalBefore,
+    );
+    await dialog
+      .getByRole('button', { name: '开始 Mixed 刮削', exact: true })
+      .click();
+    await dialog.waitFor({ state: 'hidden' });
+    const confirm = await page.evaluate(() =>
+      window.calls.findLast((c) => c.command === 'confirm_metadata_selection'),
+    );
+    assert.equal(confirm.payload.provider, 'vndb');
+    assert.equal(confirm.payload.game_id, 'fixture-game');
+    assert.equal(
+      await page.evaluate(() => JSON.stringify(window.savedConfig)),
+      globalBefore,
     );
     assert.deepEqual(errors, []);
+    await page.screenshot({
+      path: `${folder}/metadata-match-${width}.png`,
+      fullPage: false,
+    });
     await page.close();
   }
+  writeFileSync(
+    `${folder}/result.json`,
+    JSON.stringify(
+      {
+        passed: [
+          'one Mixed entry point',
+          'settings order seeded into the dialog',
+          'single-source preset',
+          'task-local order isolation',
+          'confirmation payload',
+          'wide and narrow layouts',
+        ],
+        errors: [],
+      },
+      null,
+      2,
+    ),
+  );
   console.log(
-    '资料搜索弹窗回归：2 种窗口宽度通过；来源独立选择、迟到响应、封面及手动绑定有效（隔离 IPC，非原生真机验收）。',
+    `资料搜索弹窗回归：2 种窗口宽度通过；Mixed 单入口、单源预设与任务内隔离有效（隔离 IPC，非原生真机验收）。证据：${folder}`,
   );
 } finally {
   await browser.close();

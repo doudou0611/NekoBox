@@ -151,7 +151,13 @@ async function processItem(item: OwnedMetadataItem) {
   if (ownedMetadata.stopping) return;
   const failures: string[] = [];
   let ambiguous = false;
-  for (const source of config.sources.filter((s) => s.enabled)) {
+  for (const source of config.sources.filter(
+    (s) =>
+      s.enabled &&
+      (!config.scraper ||
+        config.scraper === 'mixed' ||
+        config.scraper === s.provider),
+  )) {
     item.provider = source.provider;
     item.message = `正在搜索 ${source.provider}`;
     progress(`${item.title} · ${item.message}`);

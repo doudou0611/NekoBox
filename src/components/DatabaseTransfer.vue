@@ -2,35 +2,17 @@
 import SettingsSection from './settings/SettingsSection.vue';
 import { onMounted, ref } from 'vue';
 import { api, errorText, notify } from '../stores/library';
-import {
-  chooseDatabaseExportDirectory,
-  chooseDatabaseSnapshot,
-} from '../services/databaseTransfer';
+import { chooseDatabaseSnapshot } from '../services/databaseTransfer';
 import type { DatabaseImportPreview } from '../types/transfer';
+const props = defineProps<{ disabled?: boolean }>();
+const emit = defineEmits<{ pending: [value: boolean] }>();
 const busy = ref(false);
 const error = ref('');
 const pending = ref(false);
 const preview = ref<DatabaseImportPreview | null>(null);
 const dialog = ref<HTMLDialogElement | null>(null);
-const savedPath = ref('');
-async function exportLibrary() {
-  if (busy.value) return;
-  busy.value = true;
-  error.value = '';
-  try {
-    const directory = await chooseDatabaseExportDirectory();
-    if (!directory) return;
-    const result = await api('export_database', { directory });
-    savedPath.value = result.path;
-    notify('游戏库数据库已导出。');
-  } catch (e) {
-    error.value = errorText(e);
-  } finally {
-    busy.value = false;
-  }
-}
 async function selectImport() {
-  if (busy.value || pending.value) return;
+  if (props.disabled || busy.value || pending.value) return;
   busy.value = true;
   error.value = '';
   try {
@@ -45,7 +27,7 @@ async function selectImport() {
   }
 }
 async function confirmImport() {
-  if (busy.value || !preview.value) return;
+  if (props.disabled || busy.value || !preview.value) return;
   busy.value = true;
   error.value = '';
   try {
@@ -55,6 +37,7 @@ async function confirmImport() {
         confirmed: true,
       })
     ).pending_restart;
+    emit('pending', pending.value);
     dialog.value?.close();
     notify('数据库导入已安排，请退出并重新打开软件。');
   } catch (e) {
@@ -64,11 +47,12 @@ async function confirmImport() {
   }
 }
 async function cancelImport() {
-  if (busy.value) return;
+  if (props.disabled || busy.value) return;
   busy.value = true;
   error.value = '';
   try {
     pending.value = (await api('cancel_database_import', {})).pending_restart;
+    emit('pending', pending.value);
     dialog.value?.close();
     preview.value = null;
     notify('已取消数据库导入。');
@@ -82,6 +66,7 @@ onMounted(async () => {
   try {
     const status = await api('database_transfer_status', {});
     pending.value = status.pending_restart;
+    emit('pending', pending.value);
     error.value = status.last_import_error ?? '';
   } catch (e) {
     error.value = errorText(e);
@@ -90,35 +75,23 @@ onMounted(async () => {
 </script>
 <template>
   <SettingsSection
-    title="数据库迁移"
-    description="导出或导入游戏库数据库快照，迁移作品资料与游玩记录。"
+    title="旧版数据库导入"
+    description="兼容之前保存的 SQLite 数据库快照。"
   >
     <div class="settings-card">
-      <p>
-        导出作品资料、分组、笔记、截图索引与游玩记录。文件包含本地安装路径，请妥善保存。
-      </p>
       <p class="settings-explanation">
-        数据库快照不包含游戏、图片、存档备份或登录凭证；完整迁移还需保留原 data
-        目录和游戏文件。
+        旧版快照仅包含资料与附件索引；迁移图片和设置请使用上方的游戏库导出。
       </p>
       <p v-if="error && !dialog?.open" class="transfer-error" role="alert">
         {{ error }}
       </p>
-      <p v-if="savedPath" class="saved-path">已保存：{{ savedPath }}</p>
       <p v-if="pending" role="status">
         导入将在下次启动时替换当前库。重启前新增的记录不会合并到导入库，可先导出保存，或取消导入。
       </p>
       <div class="preference-actions">
         <button
           class="secondary-button"
-          :disabled="busy"
-          @click="exportLibrary"
-        >
-          导出数据库
-        </button>
-        <button
-          class="secondary-button"
-          :disabled="busy || pending"
+          :disabled="disabled || busy || pending"
           @click="selectImport"
         >
           导入数据库
@@ -126,7 +99,7 @@ onMounted(async () => {
         <button
           v-if="pending"
           class="quiet-button"
-          :disabled="busy"
+          :disabled="disabled || busy"
           @click="cancelImport"
         >
           取消待导入任务
@@ -153,19 +126,23 @@ onMounted(async () => {
     </p>
     <p v-if="error" class="transfer-error" role="alert">{{ error }}</p>
     <div class="preference-actions">
-      <button class="secondary-button" :disabled="busy" @click="cancelImport">
+      <button
+        class="secondary-button"
+        :disabled="disabled || busy"
+        @click="cancelImport"
+      >
         取消</button
-      ><button class="primary-button" :disabled="busy" @click="confirmImport">
+      ><button
+        class="primary-button"
+        :disabled="disabled || busy"
+        @click="confirmImport"
+      >
         确认导入，重启后生效
       </button>
     </div>
   </dialog>
 </template>
 <style scoped>
-.saved-path {
-  overflow-wrap: anywhere;
-  color: var(--muted);
-}
 .transfer-error {
   color: var(--danger);
 }

@@ -28,6 +28,7 @@ import {
   selectReviewMatch,
 } from '../services/importReview';
 import type { ImportPreparation } from '../types/importPreparation';
+import { providerLabels } from '../services/metadataPolicy';
 import { refreshHikarinagi } from '../stores/hikarinagi';
 import {
   metadataSources,
@@ -88,7 +89,7 @@ const cancelling = ref(false);
 let scrape_generation = 0;
 let taskProviders: MetadataProvider[] = [];
 const manual_item = ref<ReviewItem | null>(null);
-const manual_provider = ref<'vndb' | 'bangumi' | 'hikarinagi'>('bangumi');
+const manual_provider = ref<MetadataProvider>('bangumi');
 const manual_query = ref('');
 const manual_candidates = ref<MetadataCandidate[]>([]);
 const manual_loading = ref(false);
@@ -1301,13 +1302,7 @@ onUnmounted(() => {
                 :key="source.provider"
                 :value="source.provider"
               >
-                {{
-                  source.provider === 'hikarinagi'
-                    ? 'Hikarinagi'
-                    : source.provider === 'bangumi'
-                      ? 'Bangumi'
-                      : 'VNDB'
-                }}
+                {{ providerLabels[source.provider] }}
               </option>
             </select>
             <button
@@ -1432,12 +1427,7 @@ onUnmounted(() => {
               :key="source.provider"
               :value="source.provider"
             >
-              {{
-                source.provider === 'hikarinagi'
-                  ? 'Hikarinagi'
-                  : source.provider === 'bangumi'
-                    ? 'Bangumi'
-                    : 'VNDB'
+              {{ providerLabels[source.provider]
               }}{{ source.enabled ? '' : '（已关闭）' }}
             </option>
           </select>
@@ -1530,10 +1520,10 @@ onUnmounted(() => {
   }
 }
 
-:global([data-motion="reduced"])
+:global([data-motion='reduced'])
   .local-import.import-choice-dialog
   .import-choice:hover:not(:disabled),
-:global([data-motion="reduced"])
+:global([data-motion='reduced'])
   .local-import.import-choice-dialog
   .import-choice {
   transition: none;
@@ -1570,7 +1560,7 @@ onUnmounted(() => {
   color: var(--text);
   text-align: left;
 }
-.single-candidate[aria-pressed="true"] {
+.single-candidate[aria-pressed='true'] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-wash);
 }
@@ -1882,10 +1872,10 @@ onUnmounted(() => {
     animation: none;
   }
 }
-:global([data-motion="reduced"]) .review-progress-track > span {
+:global([data-motion='reduced']) .review-progress-track > span {
   transition: none;
 }
-:global([data-motion="reduced"]) .review-live-dot.running {
+:global([data-motion='reduced']) .review-live-dot.running {
   animation: none;
 }
 .review-list {
@@ -1909,15 +1899,15 @@ onUnmounted(() => {
     background-color var(--feedback-duration) var(--ease-standard),
     box-shadow var(--feedback-duration) var(--ease-standard);
 }
-.review-card[data-scraped="true"],
-.review-card[data-imported="true"] {
+.review-card[data-scraped='true'],
+.review-card[data-imported='true'] {
   border-color: var(--success);
   background: color-mix(in srgb, var(--success) 7%, var(--surface-hover));
   box-shadow: inset 0 0 0 1px
     color-mix(in srgb, var(--success) 15%, transparent);
 }
-.review-card[data-scraped="true"]::after {
-  content: "";
+.review-card[data-scraped='true']::after {
+  content: '';
   position: absolute;
   inset: -1px;
   border: 1px solid var(--success);
@@ -2006,11 +1996,11 @@ onUnmounted(() => {
     transition: none;
   }
 }
-:global([data-motion="reduced"]) .review-select input,
-:global([data-motion="reduced"]) .review-check-mark {
+:global([data-motion='reduced']) .review-select input,
+:global([data-motion='reduced']) .review-check-mark {
   transition: none;
 }
-.review-card[data-selected="false"] {
+.review-card[data-selected='false'] {
   opacity: 0.62;
 }
 .review-card-heading h3 {
@@ -2053,9 +2043,9 @@ onUnmounted(() => {
   font-size: calc(11px * var(--font-scale, 1));
   white-space: nowrap;
 }
-.review-status[data-status="scraped"],
-.review-status[data-status="manual"],
-.review-status[data-status="imported"] {
+.review-status[data-status='scraped'],
+.review-status[data-status='manual'],
+.review-status[data-status='imported'] {
   border-color: color-mix(in srgb, var(--success) 50%, var(--border));
   background: color-mix(in srgb, var(--success) 10%, transparent);
   color: var(--success);
@@ -2291,19 +2281,19 @@ onUnmounted(() => {
   color: var(--muted);
   font-size: var(--type-small);
 }
-:global(:root[data-motion="light"] .review-card[data-scraped="true"]::after) {
+:global(:root[data-motion='light'] .review-card[data-scraped='true']::after) {
   animation-duration: 280ms;
 }
-:global(:root[data-motion="light"] .review-success-mark path) {
+:global(:root[data-motion='light'] .review-success-mark path) {
   animation-duration: 220ms;
 }
-:global(:root[data-motion="reduced"] .local-import),
-:global(:root[data-motion="reduced"] .review-card[data-scraped="true"]::after),
-:global(:root[data-motion="reduced"] .review-success-mark path) {
+:global(:root[data-motion='reduced'] .local-import),
+:global(:root[data-motion='reduced'] .review-card[data-scraped='true']::after),
+:global(:root[data-motion='reduced'] .review-success-mark path) {
   animation: none;
 }
-:global(:root[data-motion="reduced"] .review-success-enter-from),
-:global(:root[data-motion="reduced"] .review-success-leave-to) {
+:global(:root[data-motion='reduced'] .review-success-enter-from),
+:global(:root[data-motion='reduced'] .review-success-leave-to) {
   transform: none;
 }
 @media (max-width: 620px) {
@@ -2314,10 +2304,10 @@ onUnmounted(() => {
 </style>
 
 <style scoped>
-.review-card[data-failed="true"] {
+.review-card[data-failed='true'] {
   border: 1px solid var(--danger);
 }
-.review-status[data-status="failed"] {
+.review-status[data-status='failed'] {
   border: 1px solid var(--danger);
   color: var(--danger);
 }

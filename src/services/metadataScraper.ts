@@ -1,6 +1,11 @@
 import type { MetadataCandidate } from '../types/domain';
 
-export const metadataProviders = ['bangumi', 'hikarinagi', 'vndb'] as const;
+export const metadataProviders = [
+  'bangumi',
+  'hikarinagi',
+  'vndb',
+  'ymgal',
+] as const;
 export type MetadataProvider = (typeof metadataProviders)[number];
 
 export function automaticCandidate(candidates: MetadataCandidate[]) {

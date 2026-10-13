@@ -1,6 +1,6 @@
 [package]
 name = "galgame-manager"
-version = "0.3.5"
+version = "0.4.0"
 license = "MIT"
 edition = "2021"
 rust-version = "1.98.1"
@@ -33,7 +33,7 @@ semver = "1"
 ttf-parser = "=0.25.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 # Already used transitively by Tauri; direct use lets us handle effect failures.

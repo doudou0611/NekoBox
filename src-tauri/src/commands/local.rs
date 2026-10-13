@@ -971,3 +971,61 @@ command!(
     backend::import_metadata::Preparation,
     |b, q, _| backend::steam::prepare(&b, q)
 );
+
+command!(get_cloud_save_root, EmptyRequest, String, |b, _, _| b
+    .cloud_save_root()
+    .map(|v| v.unwrap_or_default()));
+command!(
+    set_cloud_save_root,
+    backend::saves::cloud::SetRoot,
+    String,
+    |b, q, _| b.set_cloud_save_root(q).map(|v| v.unwrap_or_default())
+);
+command!(
+    get_cloud_save_status,
+    backend::saves::types::ProfileRequest,
+    backend::saves::cloud::Status,
+    |b, q, _| b.cloud_save_status(&q.profile_id)
+);
+command!(
+    preview_cloud_save,
+    backend::saves::cloud::PreviewRequest,
+    backend::saves::cloud::Preview,
+    |b, q, _| b.preview_cloud_save(q)
+);
+command!(
+    confirm_cloud_save,
+    backend::saves::cloud::Confirm,
+    backend::saves::cloud::Status,
+    |b, q, _| b.confirm_cloud_save(q)
+);
+
+command!(
+    confirm_metadata_selection,
+    backend::mixed::Request,
+    crate::domain::models::MatchResult,
+    |b, q, _| backend::mixed::confirm(&b, q)
+);
+
+command!(
+    search_metadata_selection,
+    backend::mixed::SearchRequest,
+    Vec<MetadataCandidate>,
+    |b, q, request_id| {
+        let scope = backend::metadata_search::begin(&b, request_id)?;
+        backend::mixed::search(&scope.backend, q)
+    }
+);
+
+command!(
+    list_cloud_recovery_files,
+    backend::saves::types::ProfileRequest,
+    Vec<backend::saves::cloud::recovery::LegacyCopy>,
+    |b, q, _| b.list_cloud_recovery_files(&q.profile_id)
+);
+command!(
+    archive_cloud_recovery_files,
+    backend::saves::cloud::recovery::ArchiveLegacy,
+    Vec<crate::domain::models::SaveSnapshot>,
+    |b, q, _| b.archive_cloud_recovery_files(q)
+);

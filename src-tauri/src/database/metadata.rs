@@ -19,6 +19,7 @@ pub(super) const DISPLAY_TITLE_SQL: &str = r#"CASE WHEN EXISTS(
 ) THEN g.title ELSE coalesce((
     SELECT trim(json_extract(m.value_json,'$')) FROM metadata_records m
     LEFT JOIN json_each(coalesce(
+        (SELECT json_extract(value_json,'$.title') FROM settings WHERE key='metadata.field_orders.'||g.id),
         (SELECT nullif(value_json,'[]') FROM settings WHERE key='metadata.priority.'||g.id),
         (SELECT (SELECT json_group_array(json_extract(j.value,'$.provider'))
             FROM json_each(s.value_json,'$.sources') j WHERE json_extract(j.value,'$.enabled')=1)
@@ -27,8 +28,8 @@ pub(super) const DISPLAY_TITLE_SQL: &str = r#"CASE WHEN EXISTS(
     )) o ON o.value=m.provider
     WHERE m.game_id=g.id AND m.field_name IN ('title','title_zh','title_en','title_ja','title_alt','title_zh_translation')
     AND json_type(m.value_json)='text' AND trim(json_extract(m.value_json,'$'))!=''
-    AND (m.is_user_edited=1 OR m.provider IN ('manual','hikarifield','steam') OR o.value IS NOT NULL)
-    ORDER BY m.is_user_edited DESC, CASE WHEN m.provider='manual' THEN -2 WHEN m.provider IN ('hikarifield','steam') THEN -1 ELSE o.key END,
+    AND (m.is_user_edited=1 OR m.provider='manual' OR (m.provider IN ('hikarifield','steam') AND NOT EXISTS(SELECT 1 FROM settings so, json_each(so.value_json) jo WHERE so.key='metadata.override_groups.'||g.id AND jo.value='title')) OR o.value IS NOT NULL)
+    ORDER BY m.is_user_edited DESC, CASE WHEN m.provider='manual' THEN -2 WHEN m.provider IN ('hikarifield','steam') AND NOT EXISTS(SELECT 1 FROM settings so, json_each(so.value_json) jo WHERE so.key='metadata.override_groups.'||g.id AND jo.value='title') THEN -1 ELSE o.key END,
         CASE WHEN m.field_name='title_zh_translation' THEN -1 WHEN m.field_name='title' THEN 0 ELSE 1 END, m.field_name
     LIMIT 1
 ),g.title) END"#;
@@ -50,6 +51,54 @@ pub(super) fn source_order(connection: &rusqlite::Connection, game: &str) -> Res
         order.insert(0, "steam".into());
     }
     Ok(order)
+}
+pub(super) fn source_order_for(
+    connection: &rusqlite::Connection,
+    game: &str,
+    field: &str,
+) -> Result<Vec<String>> {
+    use rusqlite::OptionalExtension;
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM settings WHERE key=?",
+            [format!("metadata.field_orders.{game}")],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(raw) = raw {
+        let orders: BTreeMap<String, Vec<String>> =
+            serde_json::from_str(&raw).map_err(|_| backend::invalid("字段顺序无效。"))?;
+        if let Some(order) = orders.get(backend::metadata_sources::field_group(field)) {
+            let mut selected = order.clone();
+            let overrides: Option<String> = connection
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key=?",
+                    [format!("metadata.override_groups.{game}")],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if overrides.is_some_and(|raw| {
+                serde_json::from_str::<Vec<String>>(&raw).is_ok_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|g| g == backend::metadata_sources::field_group(field))
+                })
+            }) {
+                return Ok(selected);
+            }
+            // Purchased store metadata remains a baseline, including its original title and cover.
+            for provider in source_order(connection, game)?
+                .into_iter()
+                .filter(|p| p == "steam" || p == "hikarifield")
+                .rev()
+            {
+                selected.retain(|p| p != &provider);
+                selected.insert(0, provider);
+            }
+            return Ok(selected);
+        }
+    }
+    source_order(connection, game)
 }
 fn configured_source_order(connection: &rusqlite::Connection, game: &str) -> Result<Vec<String>> {
     use rusqlite::OptionalExtension;
@@ -111,7 +160,6 @@ pub(super) fn sourced(
 ) -> Result<Projection> {
     let mut result = Projection::new();
     let mut ranks = BTreeMap::new();
-    let order = source_order(tx, game)?;
     let mut statement = tx.prepare("SELECT provider,field_name,value_json,is_user_edited FROM metadata_records WHERE game_id=? ORDER BY is_user_edited DESC,field_name")?;
     let rows = statement.query_map([game], |r| {
         Ok((
@@ -125,16 +173,15 @@ pub(super) fn sourced(
         let (provider, field, value, manually_edited) = row?;
         let value = serde_json::from_str::<String>(&value).ok();
         // Translation settings govern future requests, never existing saved text.
-        if (field.ends_with("_translation")
-            && !["title_zh_translation", "description_zh_translation"].contains(&field.as_str()))
-            || (!manually_edited && provider != "manual" && !order.contains(&provider))
+        if field.ends_with("_translation")
+            && !["title_zh_translation", "description_zh_translation"].contains(&field.as_str())
         {
             continue;
         }
         let base = field.strip_suffix("_translation").unwrap_or(&field);
         let column = match (provider.as_str(), base) {
             ("vndb" | "hikarinagi", "title") => "title_en",
-            ("bangumi", "title") | (_, "title_alt") => "title_ja",
+            ("bangumi" | "ymgal", "title") | (_, "title_alt") => "title_ja",
             (_, "description_zh") => "description",
             (_, "cover_url") => {
                 if let Some(path) = legacy_cover.filter(|path| path.starts_with("covers/")) {
@@ -146,6 +193,10 @@ pub(super) fn sourced(
             }
             (_, name) => name,
         };
+        let order = source_order_for(tx, game, column)?;
+        if !manually_edited && provider != "manual" && !order.contains(&provider) {
+            continue;
+        }
         if COLUMNS.contains(&column)
             && (manually_edited || value.as_ref().is_some_and(|value| !value.trim().is_empty()))
         {
@@ -317,6 +368,92 @@ impl Database {
         Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM games WHERE cover_path=?1) OR EXISTS(SELECT 1 FROM metadata_records WHERE field_name='cover_path' AND value_json=?2)",params![path,serde_json::to_string(path).map_err(|_|backend::invalid("缓存路径无效。"))?],|r|r.get(0))?)
     }
 
+    pub(crate) fn set_metadata_field_orders(
+        &mut self,
+        game: &str,
+        orders: &BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        self.ensure_metadata_unlocked(game)?;
+        let mut orders = orders.clone();
+        for (field, order) in &mut orders {
+            if order.is_empty() {
+                *order = source_order_for(&self.connection, game, field)?;
+            }
+        }
+        let tx = self.connection.transaction()?;
+        let before = current(&tx, game)?;
+        let old = sourced(
+            &tx,
+            game,
+            before.get("cover_path").and_then(|v| v.as_deref()),
+        )?;
+        tx.execute("INSERT INTO settings(id,key,value_json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", params![backend::id(),format!("metadata.field_orders.{game}"),serde_json::to_string(&orders).map_err(|_|backend::invalid("字段顺序无效。"))?,backend::now()])?;
+        let new = sourced(&tx, game, None)?;
+        merge(&tx, game, &before, &old, &new, false)?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub(crate) fn metadata_field_orders(
+        &self,
+        game: &str,
+    ) -> Result<BTreeMap<String, Vec<String>>> {
+        backend::metadata_sources::FIELDS
+            .into_iter()
+            .map(|f| Ok((f.to_owned(), source_order_for(&self.connection, game, f)?)))
+            .collect()
+    }
+    /// Selective refresh retains original records for every unselected information group.
+    pub(crate) fn retain_metadata_groups(
+        &mut self,
+        game: &str,
+        original: &Database,
+        selected: &[String],
+    ) -> Result<()> {
+        let old = original.get_game(game)?.metadata;
+        let current = self.get_game(game)?.metadata;
+        for f in current.iter().filter(|f| {
+            !f.manually_edited
+                && f.provider != "manual"
+                && !selected
+                    .iter()
+                    .any(|g| g == backend::metadata_sources::field_group(&f.field))
+        }) {
+            self.connection.execute("DELETE FROM metadata_records WHERE game_id=?1 AND provider=?2 AND field_name=?3 AND is_user_edited=0",params![game,f.provider,f.field])?;
+        }
+        for f in old.iter().filter(|f| {
+            !f.manually_edited
+                && f.provider != "manual"
+                && !selected
+                    .iter()
+                    .any(|g| g == backend::metadata_sources::field_group(&f.field))
+        }) {
+            let source_url: Option<String> = original.connection.query_row("SELECT source_url FROM metadata_records WHERE game_id=?1 AND provider=?2 AND field_name=?3", params![game,f.provider,f.field], |r| r.get(0))?;
+            self.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,fetched_at,source_url,is_user_edited) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET remote_id=excluded.remote_id,value_json=excluded.value_json,fetched_at=excluded.fetched_at,source_url=excluded.source_url WHERE metadata_records.is_user_edited=0", params![backend::id(),game,f.provider,f.remote_id,f.field,f.value,f.fetched_at,source_url])?;
+        }
+        if !selected
+            .iter()
+            .any(|g| matches!(g.as_str(), "title" | "title_zh" | "title_en"))
+        {
+            self.connection.execute(
+                "DELETE FROM aliases WHERE game_id=? AND provider!='manual'",
+                [game],
+            )?;
+            let mut stmt=original.connection.prepare("SELECT alias,language,provider FROM aliases WHERE game_id=? AND provider!='manual'")?;
+            let aliases = stmt.query_map([game], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in aliases {
+                let (alias, language, provider) = row?;
+                self.connection.execute("INSERT OR IGNORE INTO aliases(id,game_id,alias,language,provider) VALUES(?1,?2,?3,?4,?5)",params![backend::id(),game,alias,language,provider])?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_metadata_priority(&mut self, game: &str, order: &[String]) -> Result<()> {
         self.ensure_metadata_unlocked(game)?;
         let tx = self.connection.transaction()?;
@@ -404,6 +541,7 @@ impl Database {
         let url = match provider {
             "vndb" => format!("https://vndb.org/{remote_id}"),
             "bangumi" => format!("https://bgm.tv/subject/{remote_id}"),
+            "ymgal" => format!("https://www.ymgal.games/ga{remote_id}"),
             "hikarinagi" => format!("https://www.hikarinagi.org/galgames/{remote_id}"),
             "hikarifield" => "https://store.hikarifield.co.jp/".into(),
             "steam" => format!("https://store.steampowered.com/app/{remote_id}/"),

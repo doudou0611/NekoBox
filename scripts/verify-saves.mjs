@@ -133,6 +133,17 @@ try {
             ...p,
             source_available: !window.unavailable,
           }));
+        else if (command === 'get_cloud_save_status')
+          data = {
+            root: 'D:/OneDrive/Galgame',
+            binding: {
+              root: 'D:/OneDrive/Galgame',
+              source: String.raw`\\?\UNC\psf\Games\故事\Save`,
+              target: String.raw`\\?\D:\OneDrive\Galgame\故事`,
+              mode: 'mirror',
+            },
+            available: true,
+          };
         else if (command === 'list_save_snapshots') data = window.snapshots;
         else if (command === 'configure_save_profile') {
           const id = payload.id || 'profile-2';
@@ -252,6 +263,55 @@ try {
   await page.getByRole('tab', { name: '存档', exact: true }).click();
   await page.locator('.save-snapshot').first().waitFor();
   await page.locator('.save-panel').scrollIntoViewIfNeeded();
+  assert.equal(
+    await page
+      .getByRole('button', { name: /存档设置/ })
+      .getAttribute('aria-expanded'),
+    'false',
+  );
+  assert.equal(
+    await page.locator('#save-configuration').getAttribute('aria-hidden'),
+    'true',
+  );
+  const checkCardMaterial = async () => {
+    await page.waitForFunction(() =>
+      [
+        ...document.querySelectorAll(
+          '.save-panel .save-card,.cloud-save-panel',
+        ),
+      ].every(
+        (node) =>
+          !node
+            .getAnimations()
+            .some((animation) => animation.playState === 'running'),
+      ),
+    );
+    const cards = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '.save-panel .save-card,.cloud-save-panel',
+        ),
+      ].map((node) => {
+        const s = getComputedStyle(node);
+        return {
+          color: s.backgroundColor,
+          image: s.backgroundImage,
+          radius: s.borderRadius,
+        };
+      }),
+    );
+    assert(cards.length >= 5);
+    assert(cards[0].image.includes('linear-gradient'));
+    assert(
+      cards.every(
+        (card) =>
+          card.color === cards[0].color &&
+          card.image === cards[0].image &&
+          card.radius === cards[0].radius,
+      ),
+    );
+  };
+  await checkCardMaterial();
   const layouts = [];
   await page
     .getByRole('button', { name: '备份当前存档', exact: true })
@@ -272,6 +332,11 @@ try {
       };
     });
     assert.equal(layout.overflow, false, JSON.stringify(layout));
+    assert.equal(
+      layout.columns.trim().split(/\s+/).length,
+      1,
+      JSON.stringify(layout),
+    );
     layouts.push(layout);
     if ([1440, 800].includes(width))
       await page
@@ -284,6 +349,7 @@ try {
     .evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `${evidence}/preview-light.png` });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  await checkCardMaterial();
   await page
     .locator('.save-panel')
     .screenshot({ path: `${evidence}/saves-dark.png` });
@@ -428,6 +494,7 @@ try {
     .getByRole('combobox', { name: /^安装版本/ })
     .selectOption('install-2');
   await page.locator('.save-onboarding').waitFor();
+  await page.getByRole('switch', { name: '连接同步盘', exact: true }).uncheck();
   await page
     .locator('.save-workspace')
     .screenshot({ path: `${evidence}/first-configuration.png` });

@@ -118,20 +118,22 @@ fn checked_path(data: &Path, pending: &Pending) -> Result<PathBuf> {
 }
 impl Backend {
     pub fn export_database(&self, request: ExportRequest) -> Result<ExportResult> {
-        let _gate = self
-            .transfers
-            .lock()
-            .map_err(|_| invalid("数据库迁移服务忙。"))?;
-        let directory = absolute_directory(&request.directory)?;
-        let path = directory.join(format!("GalgameManager-{}.sqlite3", id()));
-        self.database()?.snapshot_to(&path)?;
-        let bytes = read(&path)?;
+        // Retain the command for older clients, sharing the single fixed library exporter.
+        let backup = application_backup::create(
+            self,
+            application_backup::CreateRequest {
+                categories: Vec::new(),
+                directory: request.directory,
+                password: None,
+            },
+        )?;
         Ok(ExportResult {
-            path: path_text(&path)?,
-            sha256: hash(&bytes),
-            size_bytes: bytes.len() as u64,
+            path: backup.path,
+            sha256: backup.sha256,
+            size_bytes: backup.size_bytes,
         })
     }
+
     pub fn preview_database_import(&self, request: PreviewRequest) -> Result<ImportPreview> {
         let mut gate = self
             .transfers

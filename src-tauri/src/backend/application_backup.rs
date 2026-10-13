@@ -15,6 +15,19 @@ use std::{
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 pub const KEY: &str = "backup.config";
+/// One portable library export, independent of old category preferences.
+pub const EXPORT_CATEGORIES: [&str; 7] = [
+    "metadata",
+    "covers",
+    "playtime",
+    "groups",
+    "personal",
+    "settings",
+    "screenshots",
+];
+fn export_categories() -> Vec<String> {
+    EXPORT_CATEGORIES.iter().map(|s| s.to_string()).collect()
+}
 const PENDING: &str = "backup.restore.pending";
 const JOURNAL: &str = "backup.restore.journal";
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
@@ -28,12 +41,22 @@ const SERVICES: [&str; 8] = [
     "dev.galgame.manager.webdav",
     "dev.galgame.manager.backup.password",
 ];
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomaticDestination {
+    #[default]
+    Local,
+    SyncDrive,
+    Webdav,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub categories: Vec<String>,
     pub directory: String,
     pub automatic: bool,
+    pub automatic_destination: AutomaticDestination,
+    pub automatic_directory: String,
     pub on_startup: bool,
     pub on_game_exit: bool,
     pub interval_minutes: u32,
@@ -46,9 +69,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            categories: CATEGORIES.iter().map(|s| s.to_string()).collect(),
+            categories: export_categories(),
             directory: String::new(),
             automatic: false,
+            automatic_destination: AutomaticDestination::Local,
+            automatic_directory: String::new(),
             on_startup: false,
             on_game_exit: false,
             interval_minutes: 0,
@@ -65,14 +90,12 @@ pub struct ConfigView {
     #[serde(flatten)]
     pub config: Config,
     pub has_webdav_password: bool,
-    pub has_backup_password: bool,
 }
 #[derive(Deserialize)]
 pub struct SaveConfig {
     #[serde(flatten)]
     pub config: Config,
     pub webdav_password: Option<String>,
-    pub backup_password: Option<String>,
     #[serde(default)]
     pub confirmed_cleanup: bool,
 }
@@ -126,8 +149,10 @@ pub struct PreviewState {
 }
 #[derive(Deserialize)]
 pub struct CreateRequest {
+    #[serde(skip)]
     pub categories: Vec<String>,
     pub directory: String,
+    #[serde(skip)]
     pub password: Option<String>,
 }
 #[derive(Deserialize)]
@@ -143,6 +168,7 @@ pub struct DeleteResult {
 #[derive(Deserialize)]
 pub struct PreviewRequest {
     pub path: String,
+    #[serde(skip)]
     pub password: Option<String>,
 }
 #[derive(Clone, Serialize)]
@@ -237,6 +263,24 @@ fn default_directory(b: &Backend, c: &Config) -> Result<PathBuf> {
         absolute_directory(&c.directory)
     }
 }
+fn automatic_directory(b: &Backend, c: &Config) -> Result<PathBuf> {
+    match c.automatic_destination {
+        AutomaticDestination::SyncDrive => {
+            let root = b
+                .cloud_save_root()?
+                .ok_or_else(|| invalid("请先在设置中选择同步盘根目录。"))?;
+            let root = files::directory(&root)?;
+            let directory = root.join("Backup");
+            fs::create_dir_all(&directory).map_err(io)?;
+            files::ancestors(&directory)?;
+            Ok(directory)
+        }
+        AutomaticDestination::Local if !c.automatic_directory.is_empty() => {
+            absolute_directory(&c.automatic_directory)
+        }
+        _ => default_directory(b, c),
+    }
+}
 fn credential_values(b: &Backend) -> Result<BTreeMap<String, Option<String>>> {
     SERVICES
         .into_iter()
@@ -258,19 +302,26 @@ fn write_credentials(b: &Backend, values: &BTreeMap<String, Option<String>>) -> 
     Ok(())
 }
 pub fn get_config(b: &Backend) -> Result<ConfigView> {
-    let config = b.database()?.setting(KEY)?.unwrap_or_default();
+    let mut config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
+    config.categories = export_categories();
+    let stored: Option<serde_json::Value> = b.database()?.setting(KEY)?;
+    if config.upload_local
+        && stored
+            .as_ref()
+            .is_some_and(|v| v.get("automatic_destination").is_none())
+    {
+        config.automatic_destination = AutomaticDestination::Webdav;
+    }
     Ok(ConfigView {
         config,
         has_webdav_password: NativeVault::new(b, "dev.galgame.manager.webdav")?
             .read()?
             .is_some(),
-        has_backup_password: NativeVault::new(b, "dev.galgame.manager.backup.password")?
-            .read()?
-            .is_some(),
     })
 }
-pub fn save_config(b: &Backend, q: SaveConfig) -> Result<ConfigView> {
-    categories(&q.config.categories)?;
+pub fn save_config(b: &Backend, mut q: SaveConfig) -> Result<ConfigView> {
+    q.config.categories = export_categories();
+    q.config.upload_local = q.config.automatic_destination == AutomaticDestination::Webdav;
     if !(1..=100).contains(&q.config.retention)
         || q.config.interval_minutes > 10080
         || q.config.automatic && !q.confirmed_cleanup
@@ -288,20 +339,11 @@ pub fn save_config(b: &Backend, q: SaveConfig) -> Result<ConfigView> {
         return Err(invalid("同步本地备份前请配置 WebDAV 地址。"));
     }
     default_directory(b, &q.config)?;
+    if q.config.automatic {
+        automatic_directory(b, &q.config)?;
+    }
     if !q.config.webdav_url.is_empty() {
         super::webdav::base(&q.config)?;
-    }
-    if q.config.automatic
-        && selected(&q.config.categories, "credentials")
-        && q.backup_password
-            .as_deref()
-            .filter(|p| p.len() >= 8)
-            .is_none()
-        && NativeVault::new(b, "dev.galgame.manager.backup.password")?
-            .read()?
-            .is_none()
-    {
-        return Err(invalid("自动备份凭证需要先设置加密密码。"));
     }
     let old = b.database()?.setting::<Config>(KEY)?.unwrap_or_default();
     if (old.webdav_url != q.config.webdav_url || old.webdav_username != q.config.webdav_username)
@@ -314,19 +356,13 @@ pub fn save_config(b: &Backend, q: SaveConfig) -> Result<ConfigView> {
             "更换 WebDAV 地址时请输入对应密码，避免向新地址发送旧凭据。",
         ));
     }
-    if q.backup_password
-        .as_ref()
-        .is_some_and(|v| !v.is_empty() && !(8..=1024).contains(&v.len()))
-    {
-        return Err(invalid("备份密码需要 8～1024 字节。"));
-    }
     if q.webdav_password.as_ref().is_some_and(|v| v.len() > 8192) {
         return Err(invalid("WebDAV 密码过长。"));
     }
     let webdav=q.webdav_password.map(|password|if password.is_empty(){String::new()}else{serde_json::json!({"url":q.config.webdav_url,"username":q.config.webdav_username,"password":password}).to_string()});
     let updates = [
         ("dev.galgame.manager.webdav", webdav),
-        ("dev.galgame.manager.backup.password", q.backup_password),
+        ("dev.galgame.manager.backup.password", Some(String::new())),
     ];
     let mut previous = Vec::new();
     let operation = (|| -> Result<()> {
@@ -485,7 +521,11 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
             {
                 return Err(invalid("实际存档备份请先关闭游戏。"));
             }
-            let root = files::directory(source)?;
+            let configured = b.database()?.save_profile(profile)?;
+            if configured.source_path != source {
+                return Err(invalid("备份期间存档配置发生变化。"));
+            }
+            let root = super::saves::checked_source(b, &configured)?;
             if root.starts_with(&b.data_directory) || b.data_directory.starts_with(&root) {
                 return Err(invalid("存档目录与软件数据目录重叠。"));
             }
@@ -530,23 +570,15 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
         credentials,
     })
 }
-pub fn encode(mut pack: Package, password: Option<&str>) -> Result<Vec<u8>> {
-    let sensitive = selected(&pack.manifest.categories, "credentials");
-    if sensitive && password.is_none_or(|p| p.len() < 8) {
-        return Err(invalid("凭证备份需要至少 8 字节的加密密码。"));
+pub fn encode(mut pack: Package, _password: Option<&str>) -> Result<Vec<u8>> {
+    if selected(&pack.manifest.categories, "credentials") || !pack.credentials.is_empty() {
+        return Err(invalid("数据导出不包含登录与 API 凭证。"));
     }
     add(
         &mut pack.attachments,
         "data.json".into(),
         serde_json::to_vec(&pack.data).map_err(io)?,
     )?;
-    if sensitive {
-        add(
-            &mut pack.attachments,
-            "credentials.json".into(),
-            serde_json::to_vec(&pack.credentials).map_err(io)?,
-        )?;
-    }
     pack.manifest.files = pack
         .attachments
         .iter()
@@ -570,12 +602,9 @@ pub fn encode(mut pack: Package, password: Option<&str>) -> Result<Vec<u8>> {
         zip.write_all(&bytes).map_err(io)?;
     }
     let bytes = zip.finish().map_err(io)?.into_inner();
-    if sensitive {
-        backup_crypto::seal(bytes, password.unwrap())
-    } else {
-        Ok(bytes)
-    }
+    Ok(bytes)
 }
+
 pub fn decode(bytes: &[u8], password: Option<&str>) -> Result<Package> {
     if bytes.len() as u64 > LIMIT {
         return Err(invalid("备份包大小超限。"));
@@ -706,7 +735,9 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     result
 }
-pub fn create(b: &Backend, q: CreateRequest) -> Result<Backup> {
+pub fn create(b: &Backend, mut q: CreateRequest) -> Result<Backup> {
+    q.categories = export_categories();
+    q.password = None;
     create_with(b, q, "manual")
 }
 fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
@@ -717,22 +748,21 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
         }
         m.state.running = true;
         m.state.phase = "packing".into();
-        m.state.message = "正在打包所选内容".into();
+        m.state.message = "正在导出游戏库与附件".into();
     }
     let result: Result<Backup> = (|| {
         let dir = if q.directory.is_empty() {
             let c: Config = b.database()?.setting(KEY)?.unwrap_or_default();
-            default_directory(b, &c)?
+            if reason == "manual" {
+                default_directory(b, &c)?
+            } else {
+                automatic_directory(b, &c)?
+            }
         } else {
             absolute_directory(&q.directory)?
         };
-        if selected(&q.categories, "credentials")
-            && !q
-                .password
-                .as_deref()
-                .is_some_and(|v| (8..=1024).contains(&v.len()))
-        {
-            return Err(invalid("备份凭证需要 8～1024 字节的加密密码。"));
+        if selected(&q.categories, "credentials") || q.password.is_some() {
+            return Err(invalid("数据导出不支持凭证或密码加密。"));
         }
         let pack = capture(b, q.categories, reason)?;
         let manifest = pack.manifest.clone();
@@ -769,14 +799,9 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
     }
     if let Ok(info) = &result {
         let config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
-        if reason != "manual" {
-            if let Err(error) = prune(b, &config) {
-                if let Ok(mut manager) = b.backups.lock() {
-                    manager.state.message = format!("本地备份已完成，旧包清理失败：{}", error.1);
-                }
-            }
-        }
-        if config.upload_local {
+        if reason != "manual"
+            && (config.upload_local || config.automatic_destination == AutomaticDestination::Webdav)
+        {
             let _ = super::webdav::upload(
                 b,
                 super::webdav::LocalRequest {
@@ -784,11 +809,74 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
                 },
             );
         }
+        if reason != "manual" {
+            if let Err(error) = prune(b, &config) {
+                if let Ok(mut manager) = b.backups.lock() {
+                    manager.state.message = format!("本地备份已完成，旧包清理失败：{}", error.1);
+                }
+            }
+        }
     }
     result
 }
 pub fn list(b: &Backend) -> Result<Vec<Backup>> {
-    let history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
+    let manager = b.backups.lock().map_err(|_| invalid("备份服务不可用。"))?;
+    let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
+    if !manager.state.running {
+        let config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
+        let mut directories = std::collections::BTreeSet::new();
+        directories.insert(managed_directory(b)?);
+        if let Ok(path) = default_directory(b, &config) {
+            directories.insert(path);
+        }
+        if let Ok(path) = automatic_directory(b, &config) {
+            directories.insert(path);
+        }
+        if let Some(root) = b.cloud_save_root()? {
+            directories.insert(PathBuf::from(root).join("Backup"));
+        }
+        let mut added = false;
+        for directory in directories {
+            let Ok(entries) = fs::read_dir(directory) else {
+                continue;
+            };
+            for entry in entries.take(1000).flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|v| v.to_str()) != Some("gmbak")
+                    || history.iter().any(|v| Path::new(&v.path) == path)
+                {
+                    continue;
+                }
+                let Ok(bytes) = bounded(&path) else {
+                    continue;
+                };
+                let Ok(pack) = decode(&bytes, None) else {
+                    continue;
+                };
+                if path.file_name().and_then(|v| v.to_str())
+                    != Some(format!("GalgameManager-{}.gmbak", pack.manifest.backup_id).as_str())
+                {
+                    continue;
+                }
+                history.push(Backup {
+                    backup_id: pack.manifest.backup_id,
+                    path: path_text(&path)?,
+                    created_at: pack.manifest.created_at,
+                    reason: pack.manifest.reason,
+                    size_bytes: bytes.len() as u64,
+                    sha256: hash(&bytes),
+                    categories: pack.manifest.categories,
+                    encrypted: false,
+                });
+                added = true;
+            }
+        }
+        if added {
+            history.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+            history.truncate(10000);
+            b.database()?.put_setting("backup.history", &history)?;
+        }
+    }
     Ok(history
         .into_iter()
         .filter(|v| Path::new(&v.path).is_file())
@@ -897,11 +985,11 @@ fn prune(b: &Backend, c: &Config) -> Result<()> {
         if !["startup", "game_exit", "interval"].contains(&item.reason.as_str()) {
             continue;
         }
-        let directory = default_directory(b, c)?;
+        let directory = automatic_directory(b, c)?;
         if Path::new(&item.path).parent() != Some(directory.as_path()) {
             continue;
         }
-        if c.upload_local
+        if (c.upload_local || c.automatic_destination == AutomaticDestination::Webdav)
             && b.database()?
                 .setting::<String>(&format!("backup.uploaded.{}", item.backup_id))?
                 .is_none()
@@ -1011,7 +1099,18 @@ pub fn confirm(b: &Backend, q: ConfirmRequest) -> Result<bool> {
                 .save_destinations
                 .get(profile)
                 .ok_or_else(|| invalid("请为每个实际存档确认恢复目录。"))?;
-            let root = files::directory(raw)?;
+            let linked = b.cloud_save_status(profile).ok().and_then(|s| s.binding);
+            let root = if let Some(link) = linked {
+                if raw != &link.source && raw != &link.target {
+                    return Err(invalid(
+                        "已连接同步盘的存档需先解除连接，才能更改恢复位置。",
+                    ));
+                }
+                let configured = b.database()?.save_profile(profile)?;
+                super::saves::checked_source(b, &configured)?
+            } else {
+                files::directory(raw)?
+            };
             validate_save_target(b, &root, &pack.data)?;
             current_manifests.insert(profile.clone(), files::manifest(&root)?);
             destinations.insert(profile.clone(), path_text(&root)?);
@@ -1323,7 +1422,14 @@ pub fn recover(b: &Backend) -> Result<()> {
                     {
                         row.insert(
                             "source_path".into(),
-                            serde_json::Value::String(path.clone()),
+                            serde_json::Value::String(
+                                row.get("id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .and_then(|id| b.cloud_save_status(id).ok())
+                                    .and_then(|s| s.binding)
+                                    .filter(|v| &v.target == path)
+                                    .map_or_else(|| path.clone(), |v| v.source),
+                            ),
                         );
                     }
                 }
@@ -1418,17 +1524,12 @@ pub fn trigger(b: &Backend, reason: &'static str) {
                 return Ok(());
             }
             b.database()?.put_setting("backup.last_attempt", &now())?;
-            let password = if selected(&config.categories, "credentials") {
-                NativeVault::new(&b, "dev.galgame.manager.backup.password")?.read()?
-            } else {
-                None
-            };
             create_with(
                 &b,
                 CreateRequest {
-                    categories: config.categories,
-                    directory: config.directory,
-                    password,
+                    categories: export_categories(),
+                    directory: String::new(),
+                    password: None,
                 },
                 reason,
             )?;
@@ -1616,7 +1717,7 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
                 .map_err(|_| invalid("资料来源优先级无效。"))?;
         }
         key if key.starts_with("metadata.generated_title.") => {
-            serde_json::from_str::<String>(raw).map_err(|_| invalid("生成标题状态无效。"))?;
+            serde_json::from_str::<bool>(raw).map_err(|_| invalid("生成标题状态无效。"))?;
         }
         key if key.starts_with("launch.tools.") => {
             serde_json::from_str::<(Option<bool>, Option<bool>)>(raw)
@@ -1744,7 +1845,8 @@ mod tests {
         let b = Backend::open(root.join("data")).unwrap();
         let mut item = test_backup(&b, &root);
         let original = fs::read(&item.path).unwrap();
-        let encrypted = backup_crypto::seal(original.clone(), "fixture-password").unwrap();
+        let mut encrypted = b"GMBKENC1".to_vec();
+        encrypted.extend(&original);
         fs::write(&item.path, &encrypted).unwrap();
         item.sha256 = hash(&encrypted);
         item.encrypted = true;
@@ -1756,10 +1858,7 @@ mod tests {
         let result = delete(&b, deletion(&item, true)).unwrap();
         let bytes = fs::read(result.trash_path).unwrap();
         assert_eq!(bytes, encrypted);
-        assert_eq!(
-            backup_crypto::open(&bytes, "fixture-password").unwrap(),
-            original
-        );
+        assert_eq!(&bytes[8..], original.as_slice());
         drop(b);
         fs::remove_dir_all(root).unwrap();
     }
@@ -1915,6 +2014,254 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn missing_sync_root_fails_without_falling_back_or_removing_manual_backup() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let manual = create(
+            &b,
+            CreateRequest {
+                categories: vec![],
+                directory: path_text(&root).unwrap(),
+                password: None,
+            },
+        )
+        .unwrap();
+        let config = Config {
+            automatic_destination: AutomaticDestination::SyncDrive,
+            ..Config::default()
+        };
+        b.database().unwrap().put_setting(KEY, &config).unwrap();
+        assert!(create_with(
+            &b,
+            CreateRequest {
+                categories: export_categories(),
+                directory: String::new(),
+                password: None
+            },
+            "startup"
+        )
+        .is_err());
+        assert!(Path::new(&manual.path).is_file());
+        assert_eq!(list(&b).unwrap().len(), 1);
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn automatic_destination_and_discovered_history_share_sync_backup_folder() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let sync = root.join("sync");
+        let local = root.join("local");
+        fs::create_dir(&sync).unwrap();
+        fs::create_dir(&local).unwrap();
+        b.set_cloud_save_root(super::saves::cloud::SetRoot {
+            path: path_text(&sync).unwrap(),
+        })
+        .unwrap();
+        let mut config = Config {
+            automatic_destination: AutomaticDestination::SyncDrive,
+            automatic: true,
+            retention: 1,
+            ..Config::default()
+        };
+        b.database().unwrap().put_setting(KEY, &config).unwrap();
+        let manual = create(
+            &b,
+            CreateRequest {
+                categories: vec![],
+                directory: path_text(&local).unwrap(),
+                password: None,
+            },
+        )
+        .unwrap();
+        let first = create_with(
+            &b,
+            CreateRequest {
+                categories: export_categories(),
+                directory: String::new(),
+                password: None,
+            },
+            "startup",
+        )
+        .unwrap();
+        assert_eq!(
+            Path::new(&first.path).parent(),
+            Some(sync.join("Backup").as_path())
+        );
+        let next = create_with(
+            &b,
+            CreateRequest {
+                categories: export_categories(),
+                directory: String::new(),
+                password: None,
+            },
+            "interval",
+        )
+        .unwrap();
+        assert!(!Path::new(&first.path).exists());
+        assert!(Path::new(&manual.path).exists());
+        // Simulate an automatic package arriving from a second computer.
+        let pack = capture(&b, export_categories(), "startup").unwrap();
+        let incoming = sync
+            .join("Backup")
+            .join(format!("GalgameManager-{}.gmbak", pack.manifest.backup_id));
+        fs::write(&incoming, encode(pack, None).unwrap()).unwrap();
+        let history = list(&b).unwrap();
+        assert!(history
+            .iter()
+            .any(|v| v.path == manual.path && v.reason == "manual"));
+        assert!(history
+            .iter()
+            .any(|v| v.path == next.path && v.reason == "interval"));
+        assert!(history
+            .iter()
+            .any(|v| Path::new(&v.path) == incoming && v.reason == "startup"));
+        assert_eq!(list(&b).unwrap().len(), history.len());
+        config.automatic_destination = AutomaticDestination::Local;
+        config.automatic_directory = path_text(&local).unwrap();
+        assert_eq!(automatic_directory(&b, &config).unwrap(), local);
+        config.automatic_destination = AutomaticDestination::Webdav;
+        assert_eq!(
+            automatic_directory(&b, &config).unwrap(),
+            b.data_directory.join("application-backups")
+        );
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn fixed_export_ignores_old_selection_and_excludes_secrets_and_live_saves() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let config = Config {
+            categories: vec!["credentials".into()],
+            ..Config::default()
+        };
+        b.database().unwrap().put_setting(KEY, &config).unwrap();
+        let backup = create(
+            &b,
+            CreateRequest {
+                categories: vec!["credentials".into(), "current_saves".into()],
+                directory: root.to_str().unwrap().into(),
+                password: Some("retired-password".into()),
+            },
+        )
+        .unwrap();
+        let bytes = fs::read(&backup.path).unwrap();
+        assert!(bytes.starts_with(b"PK"));
+        assert!(!backup.encrypted);
+        assert_eq!(backup.categories, export_categories());
+        let pack = decode(&bytes, None).unwrap();
+        assert!(pack.credentials.is_empty());
+        assert!(pack.manifest.current_save_paths.is_empty());
+        assert!(!pack
+            .attachments
+            .keys()
+            .any(|name| name == "credentials.json"
+                || name.starts_with("current-saves/")
+                || name.starts_with("save-backups/")));
+        assert!(decode(b"GMBKENC1retired", None).is_err());
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn generated_title_flags_export_to_sync_drive_and_restore() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let sync = root.join("sync");
+        fs::create_dir(&sync).unwrap();
+        b.set_cloud_save_root(super::saves::cloud::SetRoot {
+            path: path_text(&sync).unwrap(),
+        })
+        .unwrap();
+        let game = b
+            .database()
+            .unwrap()
+            .import_installation(
+                "C:/missing/game",
+                "Imported game",
+                None,
+                crate::domain::protocol::InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        let key = format!("metadata.generated_title.{game}");
+        for generated in [true, false] {
+            b.database().unwrap().put_setting(&key, &generated).unwrap();
+            b.database()
+                .unwrap()
+                .put_setting(
+                    KEY,
+                    &Config {
+                        automatic_destination: AutomaticDestination::SyncDrive,
+                        ..Config::default()
+                    },
+                )
+                .unwrap();
+            let backup = create_with(
+                &b,
+                CreateRequest {
+                    categories: export_categories(),
+                    directory: String::new(),
+                    password: None,
+                },
+                "interval",
+            )
+            .unwrap();
+            assert_eq!(
+                Path::new(&backup.path).parent(),
+                Some(sync.join("Backup").as_path())
+            );
+            assert!(list(&b)
+                .unwrap()
+                .iter()
+                .any(|entry| entry.path == backup.path));
+            let destination = root.join(format!("restored-{generated}"));
+            let restored = Backend::open(destination.clone()).unwrap();
+            let preview = preview(
+                &restored,
+                PreviewRequest {
+                    path: backup.path,
+                    password: None,
+                },
+            )
+            .unwrap();
+            confirm(
+                &restored,
+                ConfirmRequest {
+                    preview_id: preview.preview_id,
+                    confirmation_token: preview.confirmation_token,
+                    confirmed: true,
+                    categories: vec!["metadata".into()],
+                    save_destinations: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+            drop(restored);
+            let reopened = Backend::open(destination).unwrap();
+            assert_eq!(
+                reopened.database().unwrap().setting::<bool>(&key).unwrap(),
+                Some(generated)
+            );
+            assert_eq!(
+                reopened
+                    .database()
+                    .unwrap()
+                    .get_game(&game)
+                    .unwrap()
+                    .summary
+                    .title,
+                "Imported game"
+            );
+            drop(reopened);
+        }
+        for invalid in [r#""true""#, "{}", "null", "1"] {
+            assert!(validate_persistent_setting(&key, invalid).is_err());
+        }
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn real_package_roundtrip_restores_selected_records_after_restart() {
         let root = root();
         let b = Backend::open(root.join("data")).unwrap();
@@ -2022,13 +2369,15 @@ mod tests {
             "screenshots".into(),
             "current_saves".into(),
         ];
-        let backup = create(
+        // Simulate a standard package produced by the previous selective exporter.
+        let backup = create_with(
             &b,
             CreateRequest {
                 categories: chosen.clone(),
                 directory: root.to_str().unwrap().into(),
                 password: None,
             },
+            "manual",
         )
         .unwrap();
         fs::write(save_root.join("slot.dat"), b"new save").unwrap();

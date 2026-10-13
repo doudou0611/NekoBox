@@ -80,6 +80,16 @@ const active_game_id = computed(() =>
   route.name === 'game-detail' ? String(route.params.game_id ?? '') : '',
 );
 const collapsed_groups = ref(new Set<string>());
+watch(
+  () => groups.value.map((group) => group.group_id),
+  (ids, previous = []) => {
+    const known = new Set(previous);
+    for (const id of ids) if (!known.has(id)) collapsed_groups.value.add(id);
+    for (const id of collapsed_groups.value)
+      if (!ids.includes(id)) collapsed_groups.value.delete(id);
+  },
+  { immediate: true },
+);
 watch(gameDropCompleted, (group_id) => {
   if (group_id) collapsed_groups.value.delete(group_id);
   gameDropCompleted.value = null;
@@ -890,7 +900,7 @@ function onEditorKeydown(event: KeyboardEvent) {
 }
 .group-game.game-sort-before::after,
 .group-game.game-sort-after::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 4px;
   right: 4px;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import {
   api,
   desktop,
@@ -18,6 +18,10 @@ import {
 import type { SaveProfile, RestorePreview } from '../types/saves';
 import type { SaveSnapshot } from '../types/domain';
 import PreviewIcon from './preview/PreviewIcon.vue';
+import CloudSavePanel from './CloudSavePanel.vue';
+const cloudPanel = ref<InstanceType<typeof CloudSavePanel> | null>(null);
+const cloudBusy = ref(false);
+const connectOnSave = ref(true);
 const props = defineProps<{ gameId: string }>();
 const game = computed(() => local.records[props.gameId]);
 const profiles = ref<SaveProfile[]>([]);
@@ -35,7 +39,7 @@ const pending = ref<RestorePreview | null>(null);
 const busy = ref(false);
 const error = ref('');
 const visibleCount = ref(20);
-const configurationOpen = ref(true);
+const configurationOpen = ref(false);
 const snapshotFilter = ref('all');
 const snapshotSearch = ref('');
 const loading = ref(desktop);
@@ -68,7 +72,11 @@ const filteredSnapshots = computed(() => {
     const category =
       s.creation_reason === 'manual'
         ? 'manual'
-        : s.creation_reason === 'safety_before_restore'
+        : [
+              'safety_before_restore',
+              'safety_before_cloud_sync',
+              'safety_cloud_recovery',
+            ].includes(s.creation_reason)
           ? 'safety'
           : ['before_launch', 'after_exit'].includes(s.creation_reason)
             ? 'automatic'
@@ -132,12 +140,12 @@ function closeConfirmation() {
 function editProfile(id: string) {
   closeConfirmation();
   selectedProfile.value = id;
-  configurationOpen.value = true;
   label.value = '';
   note.value = '';
   snapshotFilter.value = 'all';
   snapshotSearch.value = '';
   const existing = profiles.value.find((p) => p.id === id);
+  connectOnSave.value = !id;
   source.value = existing?.source_path ?? '';
   before.value = existing?.backup_before_launch ?? false;
   after.value = existing?.backup_after_exit ?? false;
@@ -165,7 +173,7 @@ async function refresh() {
     );
 }
 async function run(task: () => Promise<void>, message = '正在更新存档') {
-  if (busy.value) return;
+  if (busy.value || cloudBusy.value) return;
   busy.value = true;
   operation.value = message;
   error.value = '';
@@ -191,6 +199,7 @@ watch(
     busy.value = false;
     revision++;
     profiles.value = [];
+    configurationOpen.value = false;
     snapshots.value = [];
     installation.value = '';
     loading.value = desktop;
@@ -241,6 +250,7 @@ function detect() {
 }
 function save() {
   if (!validConfiguration.value) return;
+  const shouldConnect = connectOnSave.value;
   void run(async () => {
     const p = await api('configure_save_profile', {
       id: selectedProfile.value || null,
@@ -254,6 +264,10 @@ function save() {
     editProfile(p.id);
     configurationOpen.value = false;
     notify('存档配置已保存。');
+    if (shouldConnect) {
+      await nextTick();
+      await cloudPanel.value?.connect();
+    }
   }, '正在保存存档配置');
 }
 function backup() {
@@ -288,6 +302,19 @@ function removeProfile() {
     confirm_label: '确认删除存档配置',
     action: ownedAction,
   };
+}
+function manageSafetyCopies() {
+  snapshotFilter.value = 'safety';
+  snapshotSearch.value = '';
+  void nextTick(() =>
+    document.querySelector('.save-history')?.scrollIntoView({
+      block: 'start',
+      behavior:
+        document.documentElement.dataset.motion === 'reduced'
+          ? 'instant'
+          : 'smooth',
+    }),
+  );
 }
 function inspect(s: SaveSnapshot) {
   void run(async () => {
@@ -347,7 +374,7 @@ function remove(s: SaveSnapshot) {
       <button
         v-if="desktop"
         class="secondary-button save-refresh"
-        :disabled="busy"
+        :disabled="busy || cloudBusy"
         @click="run(refresh)"
       >
         <PreviewIcon name="clock" :size="16" />刷新记录
@@ -444,7 +471,7 @@ function remove(s: SaveSnapshot) {
               class="save-disclosure"
               :aria-expanded="configurationOpen"
               aria-controls="save-configuration"
-              :disabled="busy"
+              :disabled="busy || cloudBusy"
               @click="configurationOpen = !configurationOpen"
             >
               <span class="save-section-icon"
@@ -476,7 +503,10 @@ function remove(s: SaveSnapshot) {
             >
               <div class="save-collapse-inner">
                 <form @submit.prevent="save">
-                  <fieldset :disabled="busy" class="save-config-fields">
+                  <fieldset
+                    :disabled="busy || cloudBusy"
+                    class="save-config-fields"
+                  >
                     <label
                       >安装版本<select v-model="installation">
                         <option
@@ -556,6 +586,20 @@ function remove(s: SaveSnapshot) {
                         {{ path }}
                       </button>
                     </div>
+                    <label v-if="!selectedProfile" class="save-toggle-row">
+                      <span
+                        ><strong>连接同步盘</strong
+                        ><small
+                          >保存后自动迁移并建立软链接，首次使用时选择同步盘目录</small
+                        ></span
+                      >
+                      <input
+                        v-model="connectOnSave"
+                        type="checkbox"
+                        role="switch"
+                        aria-label="连接同步盘"
+                      /><span class="save-switch" aria-hidden="true" />
+                    </label>
                     <div class="save-policy">
                       <span class="save-field-label"
                         >自动留存 <small>保存配置后生效</small></span
@@ -602,7 +646,9 @@ function remove(s: SaveSnapshot) {
                       class="primary-button save-config-submit"
                       :disabled="!validConfiguration"
                     >
-                      <PreviewIcon name="check" :size="16" />保存存档配置
+                      <PreviewIcon name="check" :size="16" />{{
+                        connectOnSave ? '保存并连接同步盘' : '保存存档配置'
+                      }}
                     </button>
                     <p class="save-hint">
                       快照保存在 exe 旁的 data/save-backups。自动备份默认关闭。
@@ -643,6 +689,16 @@ function remove(s: SaveSnapshot) {
             </div>
           </aside>
 
+          <CloudSavePanel
+            v-if="profile"
+            ref="cloudPanel"
+            :profile-id="profile.id"
+            :disabled="busy || !!pending"
+            @busy="cloudBusy = $event"
+            @changed="refresh"
+            @manage="manageSafetyCopies"
+          />
+
           <div class="save-archive">
             <p
               v-if="profile?.last_error"
@@ -665,7 +721,7 @@ function remove(s: SaveSnapshot) {
             </p>
             <template v-if="profile">
               <form class="save-composer save-card" @submit.prevent="backup">
-                <fieldset :disabled="busy">
+                <fieldset :disabled="busy || cloudBusy">
                   <div class="save-section-heading">
                     <span class="save-section-icon"
                       ><PreviewIcon name="plus" :size="20"
@@ -720,7 +776,7 @@ function remove(s: SaveSnapshot) {
                     </div>
                     <button
                       class="quiet-button"
-                      :disabled="busy"
+                      :disabled="busy || cloudBusy"
                       @click="pending = null"
                     >
                       关闭预览
@@ -778,7 +834,7 @@ function remove(s: SaveSnapshot) {
                         pending.deleted_files
                       "
                       class="primary-button"
-                      :disabled="busy"
+                      :disabled="busy || cloudBusy"
                       @click="restore"
                     >
                       确认恢复…<PreviewIcon name="arrow" :size="16" />
@@ -848,7 +904,11 @@ function remove(s: SaveSnapshot) {
                       <div class="save-timeline-dot" aria-hidden="true">
                         <PreviewIcon
                           :name="
-                            s.creation_reason === 'safety_before_restore'
+                            [
+                              'safety_before_restore',
+                              'safety_before_cloud_sync',
+                              'safety_cloud_recovery',
+                            ].includes(s.creation_reason)
                               ? 'check'
                               : s.creation_reason === 'manual'
                                 ? 'saves'
@@ -865,8 +925,11 @@ function remove(s: SaveSnapshot) {
                           <span
                             class="save-reason"
                             :class="{
-                              'save-reason--safety':
-                                s.creation_reason === 'safety_before_restore',
+                              'save-reason--safety': [
+                                'safety_before_restore',
+                                'safety_before_cloud_sync',
+                                'safety_cloud_recovery',
+                              ].includes(s.creation_reason),
                             }"
                             >{{ snapshotReason(s.creation_reason) }}</span
                           >
@@ -887,7 +950,9 @@ function remove(s: SaveSnapshot) {
                           <div class="save-snapshot-actions">
                             <button
                               class="save-text-button"
-                              :disabled="busy || !profile.source_available"
+                              :disabled="
+                                busy || cloudBusy || !profile.source_available
+                              "
                               @click="inspect(s)"
                             >
                               预览恢复<PreviewIcon
@@ -896,7 +961,7 @@ function remove(s: SaveSnapshot) {
                               /></button
                             ><button
                               class="save-delete"
-                              :disabled="busy"
+                              :disabled="busy || cloudBusy"
                               :aria-label="`移除快照：${s.label || snapshotReason(s.creation_reason)}`"
                               title="移除快照"
                               @click="remove(s)"
@@ -991,7 +1056,10 @@ function remove(s: SaveSnapshot) {
 }
 .save-card {
   min-width: 0;
-  background: var(--surface-glass);
+  background: var(--archive-card-surface);
+  transition:
+    border-color 240ms ease,
+    background-color 240ms ease;
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
 }
@@ -1001,9 +1069,6 @@ function remove(s: SaveSnapshot) {
   padding: var(--space-24);
   position: relative;
   overflow: hidden;
-  background:
-    linear-gradient(120deg, var(--accent-wash), transparent 70%),
-    var(--surface-glass);
 }
 .save-overview-main {
   display: flex;
@@ -1094,6 +1159,7 @@ function remove(s: SaveSnapshot) {
 .save-workspace,
 .save-archive {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-24);
   min-width: 0;
   align-items: start;
@@ -1185,7 +1251,7 @@ function remove(s: SaveSnapshot) {
   color: var(--muted);
   min-width: 0;
 }
-.save-panel label > input:not([type="checkbox"]),
+.save-panel label > input:not([type='checkbox']),
 .save-panel label > select {
   grid-column: 1 / -1;
 }
@@ -1198,7 +1264,7 @@ function remove(s: SaveSnapshot) {
   color: var(--muted);
   font-size: calc(11px * var(--font-scale, 1));
 }
-.save-panel input:not([type="checkbox"]),
+.save-panel input:not([type='checkbox']),
 .save-panel select {
   width: 100%;
   min-width: 0;
@@ -1256,7 +1322,7 @@ function remove(s: SaveSnapshot) {
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.save-candidates button[aria-pressed="true"] {
+.save-candidates button[aria-pressed='true'] {
   border-color: var(--accent-ink, var(--accent));
   background: var(--accent-wash);
 }
@@ -1317,7 +1383,7 @@ function remove(s: SaveSnapshot) {
     border-color var(--feedback-duration);
 }
 .save-switch::after {
-  content: "";
+  content: '';
   display: block;
   width: 14px;
   height: 14px;
@@ -1378,11 +1444,6 @@ function remove(s: SaveSnapshot) {
 .save-history,
 .save-restore-preview {
   padding: var(--space-24);
-}
-.save-composer {
-  background:
-    linear-gradient(145deg, var(--accent-wash), transparent 55%),
-    var(--surface-glass);
 }
 .save-composer fieldset {
   display: grid;
@@ -1577,7 +1638,7 @@ function remove(s: SaveSnapshot) {
   min-width: 0;
 }
 .save-snapshot::before {
-  content: "";
+  content: '';
   position: absolute;
   width: 1px;
   top: 0;
@@ -1768,7 +1829,7 @@ function remove(s: SaveSnapshot) {
 }
 .save-empty-art::before,
 .save-empty-art::after {
-  content: "";
+  content: '';
   position: absolute;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
@@ -1911,23 +1972,6 @@ function remove(s: SaveSnapshot) {
 .save-skeleton span:nth-child(3) {
   animation-delay: 0.24s;
 }
-@container save-panel (min-width: 860px) {
-  .save-workspace {
-    grid-template-columns: 300px minmax(0, 1fr);
-  }
-  .save-overview {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr);
-    align-items: center;
-  }
-  .save-stats {
-    border-top: 0;
-    border-left: 1px solid var(--border);
-    padding: 0 0 0 var(--space-24);
-  }
-  .save-manual-fields {
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  }
-}
 @container save-panel (max-width: 480px) {
   .save-heading {
     align-items: flex-start;
@@ -1981,12 +2025,12 @@ function remove(s: SaveSnapshot) {
     justify-content: center;
   }
 }
-:global(:root[data-motion="reduced"]) .save-panel *,
-:global(:root[data-motion="reduced"]) .save-panel *::after {
+:global(:root[data-motion='reduced']) .save-panel *,
+:global(:root[data-motion='reduced']) .save-panel *::after {
   animation: none !important;
   transition: none !important;
 }
-:global(:root[data-motion="reduced"]) .save-snapshot:hover .save-timeline-dot {
+:global(:root[data-motion='reduced']) .save-snapshot:hover .save-timeline-dot {
   transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1997,6 +2041,17 @@ function remove(s: SaveSnapshot) {
   }
   .save-snapshot:hover .save-timeline-dot {
     transform: none;
+  }
+}
+</style>
+
+<style scoped>
+:global(:root[data-motion='reduced']) .save-card {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-card {
+    transition: none;
   }
 }
 </style>

@@ -97,6 +97,21 @@ impl Database {
                 continue;
             };
             match provider.as_str() {
+                "ymgal" => {
+                    if remote_id.parse::<u64>().is_ok_and(|id| id > 0) {
+                        push_unique(
+                            &mut items,
+                            ExternalSource {
+                                kind: "ymgal".into(),
+                                label: "月幕 Galgame 作品页".into(),
+                                provider,
+                                url: format!("https://www.ymgal.games/ga{remote_id}"),
+                                remote_id: Some(remote_id),
+                                official: true,
+                            },
+                        );
+                    }
+                }
                 "vndb" => {
                     let id = remote_id.trim();
                     if id

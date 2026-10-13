@@ -164,6 +164,8 @@ impl Backend {
         if !r.options.user_initiated {
             return Err(invalid("必须由用户主动启动。"));
         }
+        #[cfg(windows)]
+        self.adopt_cloud_saves_for_install(&r.install_id)?;
         let _guard = self
             .launch_lock
             .lock()
@@ -284,6 +286,7 @@ impl Backend {
         #[cfg(windows)]
         {
             use tauri::Emitter;
+            self.check_cloud_saves_before_launch(&r.install_id)?;
             self.automatic_save_backup(&r.install_id, true, request_id, app.as_ref())?;
             // Snapshot before spawning: never attach to a pre-existing game or an unrelated PID.
             let baseline = process_monitor::windows::snapshot().map_err(|_| {

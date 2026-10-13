@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import UpdateDownloadProgress from '../UpdateDownloadProgress.vue';
 import { desktop } from '../../stores/library';
 import { preview } from '../../preview/store';
 import {
@@ -74,7 +75,7 @@ function confirmInstall() {
     </p>
     <template v-if="updates.status.version">
       <h4>新版本 {{ updates.status.version }}</h4>
-      <details v-if="updates.status.notes" class="update-notes" open>
+      <details v-if="updates.status.notes" class="update-notes">
         <summary>更新说明</summary>
         <p>{{ updates.status.notes }}</p>
       </details>
@@ -84,7 +85,7 @@ function confirmInstall() {
       class="update-download"
       aria-live="polite"
     >
-      <progress :value="progress" max="100" aria-label="安装包下载进度" />
+      <UpdateDownloadProgress :value="progress" label="安装包下载进度" />
       <p>
         {{ size(updates.status.downloaded)
         }}<template v-if="updates.status.total">
@@ -185,11 +186,6 @@ function confirmInstall() {
 .update-download {
   max-width: 360px;
   margin: 18px auto;
-}
-.update-download progress {
-  width: 100%;
-  accent-color: var(--accent);
-  height: 10px;
 }
 .update-download p {
   margin-top: 8px;

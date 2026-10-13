@@ -60,6 +60,7 @@ pub struct Settings {
     pub proxy_enabled: bool,
     pub proxy_mode: String,
     pub proxy_url: String,
+    pub gallery_sort: std::collections::BTreeMap<String, String>,
     pub sidebar_game_order: std::collections::BTreeMap<String, Vec<String>>,
 }
 impl Default for Settings {
@@ -84,6 +85,7 @@ impl Default for Settings {
             proxy_enabled: false,
             proxy_mode: "system".into(),
             proxy_url: String::new(),
+            gallery_sort: Default::default(),
             sidebar_game_order: Default::default(),
         }
     }
@@ -91,6 +93,18 @@ impl Default for Settings {
 impl Settings {
     pub fn validate(&self) -> Result<()> {
         self.typography.validate()?;
+        if self.gallery_sort.len() > 1024
+            || self.gallery_sort.iter().any(|(scope, mode)| {
+                scope.is_empty()
+                    || scope.len() > 200
+                    || ![
+                        "manual", "recent", "oldest", "title", "playtime", "played", "release",
+                    ]
+                    .contains(&mode.as_str())
+            })
+        {
+            return Err(invalid("游戏库排序无效。"));
+        }
         if self.sidebar_game_order.len() > 1024
             || self
                 .sidebar_game_order
@@ -254,16 +268,21 @@ mod tests {
     fn sidebar_order_defaults_and_persistence_preserve_other_preferences() {
         let legacy: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
         assert!(legacy.sidebar_game_order.is_empty());
+        assert!(legacy.gallery_sort.is_empty());
         let root = std::env::temp_dir().join(id());
         let b = Backend::open(root.join("data")).unwrap();
         let mut settings = legacy;
         settings
             .sidebar_game_order
             .insert("favorites".into(), vec!["game-b".into(), "game-a".into()]);
+        settings
+            .gallery_sort
+            .insert("group:custom".into(), "manual".into());
         save(&b, settings).unwrap();
         drop(b);
         let reopened = Backend::open(root.join("data")).unwrap();
         let saved = get(&reopened).unwrap();
+        assert_eq!(saved.gallery_sort["group:custom"], "manual");
         assert_eq!(saved.theme, "dark");
         assert_eq!(saved.sidebar_game_order["favorites"], ["game-b", "game-a"]);
         drop(reopened);
@@ -278,6 +297,14 @@ mod tests {
                 .insert("favorites".into(), games);
             assert!(settings.validate().is_err());
         }
+    }
+    #[test]
+    fn gallery_sort_rejects_invalid_modes() {
+        let mut settings = Settings::default();
+        settings
+            .gallery_sort
+            .insert("group:a".into(), "unknown".into());
+        assert!(settings.validate().is_err());
     }
     #[test]
     fn reject_credential_urls_and_invalid_limits() {

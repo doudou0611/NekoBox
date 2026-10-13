@@ -15,7 +15,6 @@ import type { AppSettings } from '../types/settings';
 import MetadataSettings from '../components/MetadataSettings.vue';
 import HikariFieldSettings from '../components/settings/HikariFieldSettings.vue';
 import TranslationSettings from '../components/TranslationSettings.vue';
-import DatabaseTransfer from '../components/DatabaseTransfer.vue';
 import MetadataRefresh from '../components/MetadataRefresh.vue';
 import ApplicationBackup from '../components/ApplicationBackup.vue';
 import SettingsSwitch from '../components/settings/SettingsSwitch.vue';
@@ -24,6 +23,7 @@ import SettingsSection from '../components/settings/SettingsSection.vue';
 import AppUpdates from '../components/settings/AppUpdates.vue';
 import GalleryColumns from '../components/settings/GalleryColumns.vue';
 import FontSettings from '../components/settings/FontSettings.vue';
+import CloudSaveSettings from '../components/settings/CloudSaveSettings.vue';
 
 const route = useRoute();
 const chapters = [
@@ -575,19 +575,8 @@ onUnmounted(() => {
           <p>{{ chapters[3]!.description }}</p>
         </div>
       </header>
+      <CloudSaveSettings />
       <ApplicationBackup />
-      <DatabaseTransfer v-if="desktop" />
-      <SettingsSection
-        v-else
-        title="数据库迁移"
-        description="便携的本地资料，属于你自己的记录。"
-      >
-        <div class="settings-card">
-          <p class="settings-explanation">
-            数据库导出与恢复需要在桌面软件中执行。浏览器预览不读取或修改正式数据。
-          </p>
-        </div>
-      </SettingsSection>
     </section>
     <section id="settings-updates" class="settings-chapter">
       <header class="settings-chapter-heading">

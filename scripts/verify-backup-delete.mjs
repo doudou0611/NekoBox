@@ -48,7 +48,8 @@ try {
         const { request } = args;
         window.requests.push({ command, payload: request.payload });
         let data;
-        if (command === 'get_backup_settings')
+        if (command === 'get_cloud_save_root') data = '/fixture/sync';
+        else if (command === 'get_backup_settings')
           data = {
             categories: ['metadata'],
             directory: '/fixture',
@@ -64,6 +65,8 @@ try {
             has_backup_password: false,
             has_webdav_password: false,
           };
+        else if (command === 'database_transfer_status')
+          data = { pending_restart: false, last_import_error: null };
         else if (command === 'list_application_backups') data = window.backups;
         else if (command === 'get_application_backup_status')
           data = window.backupState;
@@ -195,7 +198,7 @@ try {
         '.settings-backup-history .settings-backup-item',
       ).length === 1,
   );
-  assert.match(await rows.first().innerText(), /密码加密/);
+  assert.match(await rows.first().innerText(), /旧版文件/);
   await page.getByText('备份已移入回收目录：', { exact: false }).waitFor();
   await page.locator('.modal-scrim').waitFor({ state: 'hidden' });
   await rows

@@ -65,7 +65,7 @@ pub const EVENTS: [(&str, &str); 6] = [
     ("download_progress", "download:progress"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 137] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 146] = [
     "hikarifield_account",
     "login_hikarifield",
     "logout_hikarifield",
@@ -113,6 +113,8 @@ pub const IMPLEMENTED_COMMANDS: [&str; 137] = [
     "logout_hikarinagi",
     "get_metadata_sources",
     "save_metadata_sources",
+    "confirm_metadata_selection",
+    "search_metadata_selection",
     "get_vndb_settings",
     "save_vndb_settings",
     "test_vndb_connection",
@@ -183,6 +185,13 @@ pub const IMPLEMENTED_COMMANDS: [&str; 137] = [
     "get_playtime_stats",
     "get_activity_snapshot",
     "detect_save_paths",
+    "get_cloud_save_root",
+    "set_cloud_save_root",
+    "get_cloud_save_status",
+    "preview_cloud_save",
+    "confirm_cloud_save",
+    "list_cloud_recovery_files",
+    "archive_cloud_recovery_files",
     "list_save_profiles",
     "configure_save_profile",
     "delete_save_profile",

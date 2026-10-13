@@ -280,6 +280,7 @@ pub(super) fn prepare_with(
         for source in &mut config.sources {
             source.enabled = source.provider == request.provider;
         }
+        config.scraper = request.provider.clone();
         stage.metadata_snapshot = Some(config);
     }
     if let Some(batch_id) = &request.batch_id {
@@ -496,6 +497,7 @@ fn commit_with(
     if let Some(id) = request.preparation_id {
         manager.items.remove(&id);
     }
+    backend.adopt_cloud_saves_for_game(&game.summary.id);
     Ok(game)
 }
 

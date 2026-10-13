@@ -114,6 +114,8 @@ pub struct GameDetail {
     pub summary: GameSummary,
     pub description: Option<String>,
     pub metadata: Vec<SourcedField>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra_metadata: std::collections::BTreeMap<String, SourcedField>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

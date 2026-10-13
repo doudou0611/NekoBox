@@ -6,12 +6,18 @@ import { moveSidebarGame, sidebarMembers } from './sidebarGameOrder';
 interface GameDrag {
   game_id: string;
   title: string;
+  cover_url: string;
+  cover_drag: boolean;
+  cover_width: number;
+  cover_height: number;
+  offset_x: number;
+  offset_y: number;
   x: number;
   y: number;
   group_id: string;
   hint: string;
   allowed: boolean;
-  action: 'add' | 'sort';
+  action: 'add' | 'sort' | 'gallery';
   target_id: string;
   placement: 'before' | 'after';
 }
@@ -81,6 +87,10 @@ export function armGameDrag(
   event: PointerEvent,
   game_id: string,
   disabled = false,
+  gallery?: {
+    scope: string;
+    reorder: (target: string, placement: 'before' | 'after') => void;
+  },
 ) {
   if (
     disabled ||
@@ -95,10 +105,13 @@ export function armGameDrag(
   )
     return;
   const element = event.target instanceof Element ? event.target : null;
-  if (element?.closest('input,select,textarea,[data-favorite]')) return;
+  if (element?.closest('input,select,textarea,[data-favorite],.card-download'))
+    return;
   const game = preview.games.find((game) => game.game_id === game_id);
   if (!game) return;
   cancelPending?.();
+  const card = element?.closest<HTMLElement>('.cover-card');
+  const bounds = card?.querySelector('.card-art')?.getBoundingClientRect();
   const origin = { x: event.clientX, y: event.clientY };
   const sourceGroup =
     element?.closest<HTMLElement>('[data-game-sort-group]')?.dataset
@@ -115,9 +128,39 @@ export function armGameDrag(
     gameDrag.value = {
       game_id,
       title: game.title,
+      cover_url: gallery ? game.cover_url : '',
+      cover_drag: !!gallery,
+      cover_width: bounds?.width ?? 140,
+      cover_height: bounds?.height ?? 187,
+      offset_x: bounds ? origin.x - bounds.left : 70,
+      offset_y: bounds
+        ? Math.max(0, Math.min(origin.y - bounds.top, bounds.height))
+        : 80,
       x,
       y,
-      ...targetAt(x, y, sourceGroup, game_id),
+      ...(() => {
+        const row = document
+          .elementFromPoint(x, y)
+          ?.closest<HTMLElement>('[data-gallery-sort-id]');
+        if (gallery && row?.dataset.gallerySortScope === gallery.scope) {
+          const b = row.getBoundingClientRect();
+          const target = row.dataset.gallerySortId ?? '';
+          const placement =
+            x < b.left + b.width / 2 ? ('before' as const) : ('after' as const);
+          return {
+            action: 'gallery' as const,
+            group_id: gallery.scope,
+            target_id: target,
+            placement,
+            allowed: target !== game_id,
+            hint:
+              target === game_id
+                ? '拖到其他封面之间调整位置'
+                : `松开以插入${placement === 'before' ? '前方' : '后方'}`,
+          };
+        }
+        return targetAt(x, y, sourceGroup, game_id);
+      })(),
     };
   };
   const scroll = () => {
@@ -139,6 +182,14 @@ export function armGameDrag(
           list.scrollTop += delta;
           update(state.x, state.y);
         }
+      }
+    }
+    if (state && gallery && state.x > 292) {
+      const delta =
+        state.y < 80 ? -14 : state.y > window.innerHeight - 80 ? 14 : 0;
+      if (delta) {
+        window.scrollBy(0, delta);
+        update(state.x, state.y);
       }
     }
     frame = requestAnimationFrame(scroll);
@@ -192,6 +243,10 @@ export function armGameDrag(
     const state = gameDrag.value;
     cleanup();
     if (cancelled || !dragging || !state?.allowed || gameDropBusy.value) return;
+    if (state.action === 'gallery' && gallery) {
+      gallery.reorder(state.target_id, state.placement);
+      return;
+    }
     if (state.action === 'sort') {
       gameDropBusy.value = true;
       void moveSidebarGame(

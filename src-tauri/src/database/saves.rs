@@ -40,6 +40,85 @@ fn snapshot(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaveSnapshot> {
 const PROFILE_SQL: &str = "SELECT id,game_id,install_id,source_path,backup_before_launch,backup_after_exit,retention_count FROM save_profiles";
 const SNAPSHOT_SQL: &str = "SELECT s.id,s.profile_id,p.game_id,p.install_id,s.created_at,s.size_bytes,s.sha256,s.label,s.note,s.file_count,s.creation_reason FROM save_snapshots s JOIN save_profiles p ON p.id=s.profile_id";
 impl Database {
+    pub(crate) fn cloud_installation_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT id FROM game_installations WHERE scan_status!='ignored'")?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    pub(crate) fn cloud_target_in_use(&self, target: &str, profile: &str) -> Result<bool> {
+        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key LIKE 'saves.cloud.binding.%' AND key!=?1 AND lower(json_extract(value_json,'$.target'))=lower(?2))", params![format!("saves.cloud.binding.{profile}"), target], |r| r.get(0))?)
+    }
+
+    pub(crate) fn commit_cloud_save(
+        &mut self,
+        profile: &str,
+        binding: Option<&crate::backend::saves::cloud::Binding>,
+    ) -> crate::backend::Result<()> {
+        self.commit_cloud_save_with_cleanup(profile, binding, None)
+    }
+    pub(crate) fn commit_cloud_save_with_cleanup(
+        &mut self,
+        profile: &str,
+        binding: Option<&crate::backend::saves::cloud::Binding>,
+        cleanup: Option<&serde_json::Value>,
+    ) -> crate::backend::Result<()> {
+        let tx = self.connection.transaction()?;
+        let key = format!("saves.cloud.binding.{profile}");
+        if let Some(binding) = binding {
+            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", params![backend::id(), key, serde_json::to_string(binding).map_err(|_| backend::invalid("存档连接信息无效。"))?])?;
+        } else {
+            tx.execute("DELETE FROM settings WHERE key=?", [key])?;
+        }
+        let paused = format!("saves.cloud.auto_paused.{profile}");
+        if binding.is_some() {
+            tx.execute("DELETE FROM settings WHERE key=?", [paused])?;
+        } else {
+            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true') ON CONFLICT(key) DO UPDATE SET value_json='true'", params![backend::id(), paused])?;
+        }
+        if let Some(cleanup) = cleanup {
+            let transaction = cleanup["transaction"]
+                .as_str()
+                .ok_or_else(|| backend::invalid("同步整理记录无效。"))?;
+            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", params![backend::id(), format!("saves.cloud.cleanup.{transaction}"), cleanup.to_string()])?;
+        }
+        tx.execute("DELETE FROM settings WHERE key='saves.cloud.pending'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn cloud_cleanup_records(&self) -> Result<Vec<serde_json::Value>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT value_json FROM settings WHERE key LIKE 'saves.cloud.cleanup.%'")?;
+        let values = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        values
+            .into_iter()
+            .map(|value| {
+                serde_json::from_str(&value).map_err(|_| backend::invalid("同步整理记录无效。"))
+            })
+            .collect()
+    }
+    pub(crate) fn queue_cloud_rollback_cleanup(
+        &mut self,
+        cleanup: &serde_json::Value,
+    ) -> Result<()> {
+        let transaction = cleanup["transaction"]
+            .as_str()
+            .ok_or_else(|| backend::invalid("同步整理记录无效。"))?;
+        let tx = self.connection.transaction()?;
+        tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", params![backend::id(), format!("saves.cloud.cleanup.{transaction}"), cleanup.to_string()])?;
+        tx.execute("DELETE FROM settings WHERE key='saves.cloud.pending'", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn save_profiles(&self, game_id: &str) -> Result<Vec<SaveProfile>> {
         self.get_game(game_id)?;
         let mut statement = self.connection.prepare(&format!(

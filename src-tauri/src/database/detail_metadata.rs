@@ -55,7 +55,16 @@ impl Database {
             let old = before
                 .get(field.as_str())
                 .ok_or_else(|| backend::invalid("未知的资料字段。"))?;
-            if q.expected.get(field) != Some(old) {
+            // JavaScript serializes 8.0 as 8; compare ratings by numeric value,
+            // while retaining exact comparisons for null and text fields.
+            let matches = q.expected.get(field).is_some_and(|expected| {
+                if field == "source_rating" && expected.is_number() && old.is_number() {
+                    expected.as_f64() == old.as_f64()
+                } else {
+                    expected == old
+                }
+            });
+            if !matches {
                 return Err(ServiceError(
                     ErrorCode::Conflict,
                     "资料已更新，请重新载入后再保存；当前编辑内容已保留。",
@@ -256,6 +265,21 @@ mod tests {
             json!("旧简介"),
         )
         .unwrap();
+    }
+    #[test]
+    fn integer_rating_from_javascript_matches_the_stored_float() {
+        let (mut db, game) = fixture();
+        edit(&mut db, &game, "source_rating", json!(8.0), json!(8.5)).unwrap();
+        // JSON.stringify in the editor sends an integer for a whole-number rating.
+        let request: EditRequest = serde_json::from_str(&format!(
+            r#"{{"game_id":"{game}","changes":{{"source_rating":9}},"expected":{{"source_rating":8}}}}"#
+        ))
+        .unwrap();
+        let saved = db.edit_metadata(&request).unwrap();
+        assert_eq!(saved.summary.source_rating, Some(9.0));
+        assert!(edit(&mut db, &game, "source_rating", json!(7), json!(8)).is_err());
+        let cleared = edit(&mut db, &game, "source_rating", json!(null), json!(9)).unwrap();
+        assert_eq!(cleared.summary.source_rating, None);
     }
     #[test]
     fn stale_expected_values_and_invalid_dates_are_rejected_without_changes() {

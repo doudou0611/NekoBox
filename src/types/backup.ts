@@ -1,7 +1,7 @@
 export const BACKUP_CATEGORIES = [
   {
     value: 'metadata',
-    label: '元数据',
+    label: '作品资料',
     description: '名称、简介、刮削字段与来源',
   },
   { value: 'covers', label: '封面', description: '已缓存的作品和分组封面' },
@@ -16,32 +16,37 @@ export const BACKUP_CATEGORIES = [
     label: '个人资料',
     description: '笔记、用户标签、评分与收藏',
   },
-  { value: 'settings', label: '应用设置', description: '偏好、来源和启动配置' },
   {
-    value: 'save_archives',
-    label: '存档 ZIP 快照',
-    description: '软件管理的存档备份',
-  },
-  {
-    value: 'current_saves',
-    label: '当前实际存档',
-    description: '配置过的存档目录，需关闭游戏',
+    value: 'settings',
+    label: '偏好与字体',
+    description: '偏好、来源和启动配置',
   },
   {
     value: 'screenshots',
     label: '截图附件',
     description: '原图随包保存，可独立恢复',
   },
+] as const;
+// Older standard packages may also contain save data; keep their restore scope visible.
+export const RESTORE_CATEGORIES = [
+  ...BACKUP_CATEGORIES,
   {
-    value: 'credentials',
-    label: '登录与 API 凭证',
-    description: '使用你的密码加密整个备份包',
+    value: 'save_archives',
+    label: '旧版存档快照',
+    description: '软件管理的存档 ZIP 备份',
+  },
+  {
+    value: 'current_saves',
+    label: '旧版实际存档',
+    description: '需要逐项确认恢复目录',
   },
 ] as const;
 export interface BackupConfig {
   categories: string[];
   directory: string;
   automatic: boolean;
+  automatic_destination: 'local' | 'sync_drive' | 'webdav';
+  automatic_directory: string;
   on_startup: boolean;
   on_game_exit: boolean;
   interval_minutes: number;
@@ -53,11 +58,9 @@ export interface BackupConfig {
 }
 export interface BackupConfigView extends BackupConfig {
   has_webdav_password: boolean;
-  has_backup_password: boolean;
 }
 export interface SaveBackupConfig extends BackupConfig {
   webdav_password: string | null;
-  backup_password: string | null;
   confirmed_cleanup: boolean;
 }
 export interface ApplicationBackup {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import UpdateDownloadProgress from './UpdateDownloadProgress.vue';
 import { useRouter } from 'vue-router';
 import PreviewIcon from './preview/PreviewIcon.vue';
 import {
@@ -108,7 +109,7 @@ function viewUpdates() {
         </details>
 
         <div v-if="downloading" class="startup-update-download">
-          <progress :value="progress" max="100" aria-label="更新下载进度" />
+          <UpdateDownloadProgress :value="progress" label="更新下载进度" />
           <p>
             {{ size(updates.status.downloaded) }}
             <template v-if="updates.status.total">
@@ -317,11 +318,6 @@ function viewUpdates() {
 .startup-update-download {
   margin-top: 18px;
 }
-.startup-update-download progress {
-  width: 100%;
-  height: 6px;
-  accent-color: var(--accent);
-}
 .startup-update-download p {
   margin-top: 8px;
   color: var(--subtle);
@@ -344,11 +340,11 @@ function viewUpdates() {
   opacity: 0;
   transform: translateY(16px) scale(0.98);
 }
-:global(:root[data-motion="light"]) .update-notice-enter-from,
-:global(:root[data-motion="light"]) .update-notice-leave-to {
+:global(:root[data-motion='light']) .update-notice-enter-from,
+:global(:root[data-motion='light']) .update-notice-leave-to {
   transform: none;
 }
-:global(:root[data-motion="reduced"]) .startup-update-panel {
+:global(:root[data-motion='reduced']) .startup-update-panel {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {

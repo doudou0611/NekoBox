@@ -528,6 +528,49 @@ mod tests {
             }
         )
         .unwrap());
+        // Automatic WebDAV selection uses the same uploader, retaining a local package.
+        let c = Config {
+            automatic: true,
+            on_startup: true,
+            automatic_destination: application_backup::AutomaticDestination::Webdav,
+            webdav_url: format!("http://{address}/"),
+            ..Config::default()
+        };
+        b.database()
+            .unwrap()
+            .put_setting(application_backup::KEY, &c)
+            .unwrap();
+        application_backup::trigger(&b, "startup");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while b
+            .database()
+            .unwrap()
+            .setting::<String>("backup.last_auto")
+            .unwrap()
+            .is_none()
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(b
+            .database()
+            .unwrap()
+            .setting::<String>("backup.last_auto")
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            objects
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|name| name.ends_with(".gmbak"))
+                .count(),
+            2
+        );
+        assert!(application_backup::list(&b)
+            .unwrap()
+            .iter()
+            .any(|v| v.reason == "startup" && Path::new(&v.path).is_file()));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         server.join().unwrap();
         drop(b);

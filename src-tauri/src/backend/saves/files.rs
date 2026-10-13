@@ -23,12 +23,45 @@ fn io_error(_: impl std::fmt::Display) -> ServiceError {
         "存档文件无法访问或写入，请关闭游戏并检查权限、空间和文件占用。",
     )
 }
+// Cloud Files placeholders retain their own pathname; unlike symlinks/junctions,
+// they do not redirect operations to another filesystem location.
+#[cfg(any(windows, test))]
+fn cloud_placeholder(tag: u32) -> bool {
+    tag & 0xffff_0fff == 0x9000_001a
+}
+#[cfg(windows)]
+fn cloud_file(path: &Path) -> Result<bool> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+    };
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .access_mode(0x80) // FILE_READ_ATTRIBUTES, no content hydration yet
+        .share_mode(7)
+        .custom_flags(0x0220_0000) // OPEN_REPARSE_POINT | BACKUP_SEMANTICS
+        .open(path)
+        .map_err(io_error)?;
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if result == 0 {
+        return Err(io_error(std::io::Error::last_os_error()));
+    }
+    Ok(cloud_placeholder(info.ReparseTag))
+}
 pub fn plain(path: &Path) -> Result<()> {
     let metadata = fs::symlink_metadata(path).map_err(io_error)?;
     #[cfg(windows)]
     let link = {
         use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
+        metadata.file_attributes() & 0x400 != 0 && !cloud_file(path)?
     };
     #[cfg(not(windows))]
     let link = metadata.file_type().is_symlink();
@@ -245,4 +278,15 @@ pub fn make_directory(path: &Path) -> Result<()> {
         plain(directory)?;
     }
     ancestors(path)
+}
+
+#[cfg(test)]
+#[test]
+fn cloud_placeholder_tags_do_not_allow_symlinks_or_junctions() {
+    for version in 0..16 {
+        assert!(cloud_placeholder(0x9000001a | (version << 12)));
+    }
+    for tag in [0xa000000c, 0xa0000003, 0x90000001, 0] {
+        assert!(!cloud_placeholder(tag));
+    }
 }

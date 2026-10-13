@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import './content-cards.css';
 
 /* AI-01 preview tokens. Visual direction only; brand/colors await product review. */
 :root {
@@ -7,6 +8,11 @@
   --surface: #191c2a;
   --surface-hover: #242738;
   --surface-glass: rgb(28 30 46 / 74%);
+  --content-card-base: var(--surface-glass);
+  --content-card-surface:
+    linear-gradient(120deg, var(--accent-wash), transparent 70%),
+    var(--content-card-base);
+  --archive-card-surface: var(--content-card-surface);
   --navigation-glass: rgb(17 19 30 / 90%);
   --navigation-desktop-tint: rgb(17 19 30 / 60%);
   --border: rgb(221 218 245 / 10%);
@@ -71,10 +77,10 @@
   --tint-opacity: 0.65;
   --halo: rgb(174 146 223 / 14%);
   --edge-highlight: rgb(246 229 255 / 26%);
-  --font-display: "Songti SC", "STSong", "SimSun", "Times New Roman", serif;
+  --font-display: 'Songti SC', 'STSong', 'SimSun', 'Times New Roman', serif;
   --font-body:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
-  --font-mono: "SFMono-Regular", Consolas, monospace;
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, monospace;
   --type-heading: calc(clamp(30px, 3.3vw, 46px) * var(--font-scale, 1));
   --type-hero: calc(clamp(38px, 4.5vw, 62px) * var(--font-scale, 1));
   --type-section: calc(28px * var(--font-scale, 1));
@@ -85,7 +91,7 @@
   --card-lift: -6px;
 }
 
-:root[data-theme="light"] {
+:root[data-theme='light'] {
   color-scheme: light;
   --background: #f3f0ed;
   --surface: #fdfbf8;
@@ -110,7 +116,7 @@
   --desktop-main-tint: rgb(248 245 242 / 62%);
   --shadow-floating: 0 20px 45px rgb(var(--shadow-ink) / 14%);
 }
-:root[data-motion="light"] {
+:root[data-motion='light'] {
   --micro-duration: 120ms;
   --feedback-duration: 180ms;
   --layout-duration: 240ms;
@@ -119,7 +125,7 @@
   --overlay-blur: 0px;
   --card-lift: -2px;
 }
-:root[data-motion="reduced"] {
+:root[data-motion='reduced'] {
   --micro-duration: 0ms;
   --feedback-duration: 0ms;
   --layout-duration: 0ms;
@@ -198,7 +204,7 @@ summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
-[tabindex="-1"]:focus {
+[tabindex='-1']:focus {
   outline: none;
 }
 ::selection {
@@ -240,15 +246,15 @@ summary:focus-visible {
 }
 /* Only expose the OS backdrop after the native host accepted its material request.
    This marker is not visual proof: OS transparency/accessibility settings may suppress it. */
-:root[data-global-glass="on"]:is(
-    [data-window-material="macos-vibrancy"],
-    [data-window-material="windows-acrylic"]
+:root[data-global-glass='on']:is(
+    [data-window-material='macos-vibrancy'],
+    [data-window-material='windows-acrylic']
   ) {
   background: transparent;
 }
-:root[data-global-glass="on"]:is(
-    [data-window-material="macos-vibrancy"],
-    [data-window-material="windows-acrylic"]
+:root[data-global-glass='on']:is(
+    [data-window-material='macos-vibrancy'],
+    [data-window-material='windows-acrylic']
   )
   .app-ambience {
   /* Decorative ambience follows the sidebar without masking the OS backdrop. */
@@ -258,16 +264,16 @@ summary:focus-visible {
     radial-gradient(ellipse at 20% 80%, var(--accent-wash), transparent 50%);
   transition: left var(--layout-duration) var(--ease-standard);
 }
-:root[data-global-glass="on"]:is(
-    [data-window-material="macos-vibrancy"],
-    [data-window-material="windows-acrylic"]
+:root[data-global-glass='on']:is(
+    [data-window-material='macos-vibrancy'],
+    [data-window-material='windows-acrylic']
   )
   .exhibition-main {
   min-height: 100vh;
 }
-:root[data-global-glass="on"]:is(
-    [data-window-material="macos-vibrancy"],
-    [data-window-material="windows-acrylic"]
+:root[data-global-glass='on']:is(
+    [data-window-material='macos-vibrancy'],
+    [data-window-material='windows-acrylic']
   )
   .navigation-rail {
   background: var(--navigation-desktop-tint);
@@ -343,7 +349,7 @@ summary:focus-visible {
   background: var(--accent-wash);
 }
 .navigation-rail a.is-selected::before {
-  content: "";
+  content: '';
   position: absolute;
   width: 2px;
   height: 20px;
@@ -617,10 +623,10 @@ summary:focus-visible {
 .operation-popover li:last-child {
   border-bottom: 0;
 }
-.operation-popover li[data-status="failed"] .operation-line span {
+.operation-popover li[data-status='failed'] .operation-line span {
   color: var(--danger, #b64e65);
 }
-.operation-popover li[data-status="completed"] .operation-line span {
+.operation-popover li[data-status='completed'] .operation-line span {
   color: var(--accent-ink, var(--accent));
 }
 .operation-popover li p {
@@ -1007,7 +1013,7 @@ summary:focus-visible {
     box-shadow var(--feedback-duration),
     transform var(--feedback-duration) var(--ease-standard);
 }
-:root[data-motion="full"] .cover-card:hover .card-art {
+:root[data-motion='full'] .cover-card:hover .card-art {
   box-shadow:
     var(--shadow-floating),
     0 0 30px color-mix(in srgb, var(--cover-accent) 14%, transparent);
@@ -1015,11 +1021,11 @@ summary:focus-visible {
 .card-art img {
   transition: transform var(--feedback-duration) var(--ease-standard);
 }
-:root[data-motion="full"] .cover-card:hover .card-art img {
+:root[data-motion='full'] .cover-card:hover .card-art img {
   transform: perspective(800px) rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
 }
 .card-art::after {
-  content: "";
+  content: '';
   position: absolute;
   inset: 0;
   background: linear-gradient(
@@ -1519,7 +1525,7 @@ summary:focus-visible {
   opacity: 0.16;
   transform: scale(1.12);
 }
-:root[data-theme="dark"] .detail-scenery {
+:root[data-theme='dark'] .detail-scenery {
   opacity: 0.12;
 }
 .detail-hero {
@@ -1666,7 +1672,7 @@ summary:focus-visible {
   text-align: left;
 }
 .detail-status-trigger:hover,
-.detail-status-trigger[aria-expanded="true"] {
+.detail-status-trigger[aria-expanded='true'] {
   border-color: var(--accent-ink, var(--accent));
   background: var(--accent-wash);
 }
@@ -1674,7 +1680,7 @@ summary:focus-visible {
   color: var(--muted);
   transition: transform var(--micro-duration) var(--ease-standard);
 }
-.detail-status-trigger[aria-expanded="true"] svg {
+.detail-status-trigger[aria-expanded='true'] svg {
   transform: rotate(180deg);
 }
 .detail-status-menu {
@@ -1808,23 +1814,7 @@ summary:focus-visible {
   max-width: 1250px;
 }
 .settings-section {
-  display: grid;
-  grid-template-columns: minmax(160px, 28%) minmax(0, 1fr);
-  gap: var(--space-48);
   margin-top: var(--space-40);
-}
-.settings-intro > svg {
-  color: var(--accent-ink, var(--accent));
-  margin-bottom: var(--space-12);
-}
-.settings-intro h2 {
-  font-size: calc(24px * var(--font-scale, 1));
-  margin-bottom: var(--space-12);
-}
-.settings-intro p {
-  font-size: calc(11px * var(--font-scale, 1));
-  color: var(--muted);
-  line-height: 2;
 }
 .settings-card {
   padding: var(--space-24);
@@ -2242,19 +2232,19 @@ summary:focus-visible {
 .toast-move {
   transition: transform var(--feedback-duration);
 }
-:root[data-shared-transition="active"] .cover-card {
+:root[data-shared-transition='active'] .cover-card {
   transform: none;
   transition-property: box-shadow;
 }
-:root[data-motion="full"] .first-visit .home-heading,
-:root[data-motion="full"] .first-visit .hero-copy,
-:root[data-motion="full"] .first-visit .hero-cover-frame {
+:root[data-motion='full'] .first-visit .home-heading,
+:root[data-motion='full'] .first-visit .hero-copy,
+:root[data-motion='full'] .first-visit .hero-cover-frame {
   animation: exhibition-reveal var(--hero-duration) var(--ease-standard) both;
 }
-:root[data-motion="full"] .first-visit .hero-copy {
+:root[data-motion='full'] .first-visit .hero-copy {
   animation-delay: 40ms;
 }
-:root[data-motion="full"] .first-visit .hero-cover-frame {
+:root[data-motion='full'] .first-visit .hero-cover-frame {
   animation-delay: 90ms;
 }
 @keyframes exhibition-reveal {
@@ -2275,30 +2265,30 @@ summary:focus-visible {
     opacity: 0.85;
   }
 }
-:root[data-decorations="paused"] .hero-halo {
+:root[data-decorations='paused'] .hero-halo {
   animation-play-state: paused;
 }
-:root[data-motion="light"] .hero-halo,
-:root[data-motion="reduced"] .hero-halo {
+:root[data-motion='light'] .hero-halo,
+:root[data-motion='reduced'] .hero-halo {
   animation: none;
 }
-:root[data-motion="reduced"] .cover-card,
-:root[data-motion="reduced"] .primary-button:hover,
-:root[data-motion="reduced"] .icon-button:active,
-:root[data-motion="reduced"] .hero-detail-button:hover {
+:root[data-motion='reduced'] .cover-card,
+:root[data-motion='reduced'] .primary-button:hover,
+:root[data-motion='reduced'] .icon-button:active,
+:root[data-motion='reduced'] .hero-detail-button:hover {
   transform: none;
 }
-:root[data-motion="reduced"] .gallery-enter-from,
-:root[data-motion="reduced"] .gallery-leave-to,
-:root[data-motion="reduced"] .tab-enter-from,
-:root[data-motion="reduced"] .toast-enter-from,
-:root[data-motion="reduced"] .toast-leave-to,
-:root[data-motion="reduced"] .modal-enter-from .preview-dialog,
-:root[data-motion="reduced"] .modal-leave-to .preview-dialog {
+:root[data-motion='reduced'] .gallery-enter-from,
+:root[data-motion='reduced'] .gallery-leave-to,
+:root[data-motion='reduced'] .tab-enter-from,
+:root[data-motion='reduced'] .toast-enter-from,
+:root[data-motion='reduced'] .toast-leave-to,
+:root[data-motion='reduced'] .modal-enter-from .preview-dialog,
+:root[data-motion='reduced'] .modal-leave-to .preview-dialog {
   transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion="full"]):not([data-motion="light"]) .hero-halo {
+  :root:not([data-motion='full']):not([data-motion='light']) .hero-halo {
     animation: none;
   }
 }
@@ -2351,9 +2341,6 @@ summary:focus-visible {
   }
   .detail-side-note {
     width: 200px;
-  }
-  .settings-section {
-    gap: var(--space-24);
   }
 }
 @media (max-width: 800px) {
@@ -2507,13 +2494,6 @@ summary:focus-visible {
   .detail-side-note {
     display: none;
   }
-  .settings-section {
-    grid-template-columns: 1fr;
-    gap: var(--space-16);
-  }
-  .settings-intro p br {
-    display: none;
-  }
   .theme-options {
     gap: var(--space-8);
     padding: var(--space-12);
@@ -2568,16 +2548,7 @@ summary:focus-visible {
 
 /* 本轮紧凑桌面控件：设置页与侧栏导航在同一屏承载更多内容。 */
 .settings-page .settings-section {
-  grid-template-columns: minmax(140px, 22%) minmax(0, 1fr);
-  gap: var(--space-24);
   margin-top: var(--space-24);
-}
-.settings-page .settings-intro h2 {
-  margin-bottom: var(--space-8);
-  font-size: calc(20px * var(--font-scale, 1));
-}
-.settings-page .settings-intro p {
-  line-height: 1.7;
 }
 .settings-page .settings-card {
   padding: var(--space-16);
@@ -2609,7 +2580,7 @@ summary:focus-visible {
   margin-top: var(--space-16);
   padding-top: var(--space-12);
 }
-:root:is([data-palette="black"], [data-palette="white"])
-  :is(.primary-button, .source-switch[aria-checked="true"]) {
+:root:is([data-palette='black'], [data-palette='white'])
+  :is(.primary-button, .source-switch[aria-checked='true']) {
   border: 1px solid var(--muted);
 }

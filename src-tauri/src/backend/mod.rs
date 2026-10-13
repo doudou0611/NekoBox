@@ -19,10 +19,12 @@ pub mod hikarinagi_settings;
 mod http_retry;
 pub mod import_metadata;
 mod launch;
+pub(crate) mod metadata_parallel;
 pub mod metadata_refresh;
 pub mod metadata_search;
 pub mod metadata_sources;
 pub(crate) mod metadata_text;
+pub mod mixed;
 pub mod network;
 pub mod pe;
 pub mod personal;
@@ -43,6 +45,7 @@ pub mod types;
 pub mod vndb;
 pub mod vndb_settings;
 pub mod webdav;
+pub mod ymgal;
 
 use crate::{database::Database, domain::protocol::ErrorCode};
 use std::{
@@ -218,6 +221,8 @@ pub struct Backend {
     pub backups: Arc<Mutex<application_backup::Manager>>,
     pub metadata_refresh: Arc<Mutex<metadata_refresh::Manager>>,
     pub metadata_snapshot: Option<metadata_sources::Config>,
+    pub metadata_deadline: Option<std::time::Instant>,
+    pub metadata_field_selection: bool,
     pub import_batch: Option<String>,
     pub metadata_supplement: bool,
     pub metadata_searches: Arc<Mutex<metadata_search::Searches>>,
@@ -373,11 +378,14 @@ impl Backend {
                     "便携数据目录无法写入，请移动程序到可写目录。",
                 )
             })?;
-        lock.try_lock().map_err(|_| {
-            ServiceError(
-                ErrorCode::Conflict,
-                "此便携数据目录已被另一实例使用，或系统不支持文件锁。",
-            )
+        lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => {
+                ServiceError(ErrorCode::Conflict, "NekoBox 已在运行。")
+            }
+            std::fs::TryLockError::Error(_) => ServiceError(
+                ErrorCode::PermissionDenied,
+                "无法锁定便携数据目录，请检查目录权限与文件系统支持。",
+            ),
         })?;
         let mut db = Database::open(data_directory.join("galgame-manager.sqlite3"))?;
         #[cfg(not(test))]
@@ -411,6 +419,8 @@ impl Backend {
             backups: Arc::new(Mutex::new(application_backup::Manager::default())),
             metadata_refresh: Arc::new(Mutex::new(metadata_refresh::Manager::default())),
             metadata_snapshot: None,
+            metadata_deadline: None,
+            metadata_field_selection: false,
             import_batch: None,
             metadata_supplement: false,
             metadata_searches: Arc::new(Mutex::new(metadata_search::Searches::default())),
@@ -418,6 +428,7 @@ impl Backend {
             prepared_imports: Arc::new(Mutex::new(import_metadata::PreparedImports::default())),
             _data_lock: Arc::new(lock),
         };
+        backend.recover_cloud_saves()?;
         backend.recover_save_restore()?;
         application_backup::recover(&backend)?;
         #[cfg(not(test))]
@@ -445,3 +456,31 @@ impl Backend {
 }
 /// Startup failures remain queryable; a corrupt/unwritable DB never becomes a fake empty library.
 pub struct BackendState(pub Result<Backend>);
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn occupied_directory_blocks_startup_before_database_creation_and_recovers() {
+        let directory = std::env::temp_dir().join(format!("nekobox-instance-{}", id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(directory.join("app.lock"))
+            .unwrap();
+        lock.try_lock().unwrap();
+        let error = Backend::open(directory.clone()).err().unwrap();
+        assert_eq!(error.0, ErrorCode::Conflict);
+        assert_eq!(error.1, "NekoBox 已在运行。");
+        assert!(!directory.join("galgame-manager.sqlite3").exists());
+        drop(lock);
+        let backend = Backend::open(directory.clone()).unwrap();
+        assert!(backend.status().is_ok());
+        drop(backend);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

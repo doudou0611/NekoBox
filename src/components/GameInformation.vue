@@ -18,6 +18,9 @@ import type { GameDetail } from '../types/domain';
 import PreviewCover from './preview/PreviewCover.vue';
 import PreviewIcon from './preview/PreviewIcon.vue';
 import MetadataMatch from './MetadataMatch.vue';
+import MetadataExtras from './MetadataExtras.vue';
+import { providerLabels } from '../services/metadataPolicy';
+import type { MetadataProvider } from '../services/metadataScraper';
 import ScreenshotScanPanel from './ScreenshotScanPanel.vue';
 import SourcesPanel from './SourcesPanel.vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
@@ -40,6 +43,7 @@ const draft = reactive(metadataValues(undefined));
 const baseline = reactive(metadataValues(undefined));
 const locked = computed(() => !!game.value?.metadata_locked);
 const saving = ref(false),
+  reloading = ref(false),
   locking = ref(false),
   translating = ref(false),
   error = ref('');
@@ -92,11 +96,19 @@ function provenance(field: string) {
           ? 'HIKARI FIELD'
           : source.provider === 'bangumi'
             ? 'Bangumi'
-            : source.provider.toUpperCase()
+            : providerLabels[source.provider as MetadataProvider] ||
+              source.provider.toUpperCase()
     : '待补充';
 }
 async function save() {
-  if (!desktop || locked.value || saving.value || !dirty.value) return;
+  if (
+    !desktop ||
+    locked.value ||
+    saving.value ||
+    reloading.value ||
+    !dirty.value
+  )
+    return;
   const id = props.gameId;
   saving.value = true;
   error.value = '';
@@ -149,10 +161,22 @@ async function chooseCover() {
     error.value = errorText(e);
   }
 }
-function reload() {
-  Object.assign(draft, metadataValues(game.value));
-  Object.assign(baseline, metadataValues(game.value));
-  error.value = '';
+async function reload() {
+  if (!desktop || reloading.value || saving.value || translating.value) return;
+  const id = props.gameId;
+  reloading.value = true;
+  try {
+    const result = await api('get_game', { game_id: id });
+    if (props.gameId !== id) return;
+    applyGameDetail(result);
+    Object.assign(draft, metadataValues(result));
+    Object.assign(baseline, metadataValues(result));
+    error.value = '';
+  } catch (e) {
+    if (props.gameId === id) error.value = errorText(e);
+  } finally {
+    reloading.value = false;
+  }
 }
 </script>
 <template>
@@ -174,7 +198,7 @@ function reload() {
     </p>
     <fieldset
       class="workspace-editable"
-      :disabled="locked || saving || translating || !desktop"
+      :disabled="locked || saving || reloading || translating || !desktop"
     >
       <section class="workspace-card" data-info-section="name">
         <header class="workspace-card-heading">
@@ -230,20 +254,16 @@ function reload() {
           <span class="workspace-number">03</span>
           <div>
             <h3>刮削绑定</h3>
-            <p>手动搜索并确认作品，重新获取资料与封面。</p>
+            <p>使用 Mixed 为本次刮削单独配置字段与来源顺序。</p>
           </div>
         </header>
         <MetadataMatch
-          v-if="desktop"
           :game-id="gameId"
           :title="game?.title || ''"
           :metadata-status="game?.metadata_status"
           :locked="locked"
           compact
         />
-        <button v-else class="secondary-button" disabled>
-          重新刮削（手动）
-        </button>
       </section>
       <section class="workspace-card" data-info-section="metadata">
         <header class="workspace-card-heading">
@@ -363,7 +383,7 @@ function reload() {
       </header>
       <SettingsSwitch
         :model-value="locked"
-        :disabled="!desktop || locking || saving || translating"
+        :disabled="!desktop || locking || saving || reloading || translating"
         label="锁定元数据"
         :description="
           locked
@@ -387,11 +407,12 @@ function reload() {
       <ScreenshotScanPanel v-if="desktop" :game-id="gameId" compact />
       <p v-else class="workspace-empty">浏览器原型不扫描真实安装目录。</p>
     </section>
+    <MetadataExtras :fields="game?.extra_metadata || {}" />
     <GameTranslation
       :key="gameId"
       :game-id="gameId"
       :locked="locked"
-      :blocked="saving || locking || dirty"
+      :blocked="saving || reloading || locking || dirty"
       :dirty="dirty"
       @busy="translating = $event"
     />
@@ -419,13 +440,13 @@ function reload() {
       </div>
       <button
         class="quiet-button"
-        :disabled="!dirty || saving || translating"
+        :disabled="(!dirty && !error) || saving || reloading || translating"
         @click="reload"
       >
-        重新载入</button
+        {{ reloading ? '载入中…' : '重新载入' }}</button
       ><button
         class="primary-button"
-        :disabled="locked || saving || translating || !dirty"
+        :disabled="locked || saving || reloading || translating || !dirty"
         @click="save"
       >
         <PreviewIcon name="check" :size="16" />{{

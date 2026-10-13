@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import SettingsSection from './settings/SettingsSection.vue';
+import PreviewIcon from './preview/PreviewIcon.vue';
+import DatabaseTransfer from './DatabaseTransfer.vue';
 import { computed, onMounted, reactive, ref, onUnmounted } from 'vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import { api, desktop, errorText, notify } from '../stores/library';
@@ -7,6 +9,7 @@ import { preview } from '../preview/store';
 import { createOperation, updateOperation } from '../stores/operations';
 import {
   BACKUP_CATEGORIES,
+  RESTORE_CATEGORIES,
   type BackupConfig,
   type ApplicationBackup as Backup,
   type BackupStatus,
@@ -14,12 +17,13 @@ import {
 } from '../types/backup';
 import SettingsChecklist from './settings/SettingsChecklist.vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
+import { cloudSaveRoot, loadCloudSaveRoot } from '../stores/cloudSaves';
 const config = reactive<BackupConfig>({
-  categories: BACKUP_CATEGORIES.filter((v) => v.value !== 'credentials').map(
-    (v) => v.value,
-  ),
+  categories: BACKUP_CATEGORIES.map((v) => v.value),
   directory: '',
   automatic: false,
+  automatic_destination: 'local',
+  automatic_directory: '',
   on_startup: false,
   on_game_exit: false,
   interval_minutes: 0,
@@ -29,9 +33,7 @@ const config = reactive<BackupConfig>({
   webdav_directory: '',
   webdav_username: '',
 });
-const password = ref('');
 const webdavPassword = ref('');
-const hasBackupPassword = ref(false);
 const hasWebdavPassword = ref(false);
 const history = ref<Backup[]>([]);
 const remote = ref<{ file_name: string }[]>([]);
@@ -43,9 +45,9 @@ const loaded = ref(!desktop);
 const error = ref('');
 const state = ref<BackupStatus | null>(null);
 const resultMessage = ref('');
-const credentials = computed(() => config.categories.includes('credentials'));
+const legacyPending = ref(false);
 const restoreOptions = computed(() =>
-  BACKUP_CATEGORIES.filter((v) => restore.value?.categories.includes(v.value)),
+  RESTORE_CATEGORIES.filter((v) => restore.value?.categories.includes(v.value)),
 );
 const disabled = computed(
   () => !desktop || !loaded.value || busy.value || !!state.value?.running,
@@ -64,23 +66,36 @@ async function load() {
   if (!desktop) return;
   try {
     const value = await api('get_backup_settings', {});
-    const { has_backup_password, has_webdav_password, ...settings } = value;
+    const { has_webdav_password, ...settings } = value;
     Object.assign(config, settings);
-    hasBackupPassword.value = has_backup_password;
+    config.categories = BACKUP_CATEGORIES.map((v) => v.value);
     hasWebdavPassword.value = has_webdav_password;
     loaded.value = true;
     history.value = await api('list_application_backups', {});
     state.value = await api('get_application_backup_status', {});
+    await loadCloudSaveRoot();
   } catch (e) {
     error.value = errorText(e);
   }
 }
+let pollCount = 0;
 onMounted(() => {
   void load();
   if (desktop)
     timer = setInterval(() => {
       void api('get_application_backup_status', {})
-        .then((s) => (state.value = s))
+        .then(async (next) => {
+          const changed =
+            next.last_backup?.backup_id !== state.value?.last_backup?.backup_id;
+          state.value = next;
+          if (
+            !busy.value &&
+            !next.running &&
+            (changed || ++pollCount % 5 === 0)
+          ) {
+            history.value = await api('list_application_backups', {});
+          }
+        })
         .catch(() => {});
     }, 3000);
 });
@@ -89,6 +104,7 @@ async function run<T>(
   title: string,
   action: () => Promise<T>,
 ): Promise<T | undefined> {
+  if (disabled.value) return;
   busy.value = true;
   error.value = '';
   const operation = createOperation(title, 'sync');
@@ -106,18 +122,21 @@ async function run<T>(
   } finally {
     busy.value = false;
     if (desktop)
-      void api('get_application_backup_status', {}).then(
-        (s) => (state.value = s),
-      );
+      void api('get_application_backup_status', {})
+        .then((s) => (state.value = s))
+        .catch(() => {});
   }
 }
-async function chooseDirectory() {
+async function chooseDirectory(automatic = false) {
   const path = await open({
     directory: true,
     multiple: false,
-    title: '选择本地备份目录',
+    title: automatic ? '选择自动导出保存目录' : '选择导出保存目录',
   });
-  if (typeof path === 'string') config.directory = path;
+  if (typeof path === 'string') {
+    if (automatic) config.automatic_directory = path;
+    else config.directory = path;
+  }
 }
 async function save() {
   const action = async () => {
@@ -125,13 +144,12 @@ async function save() {
       api('save_backup_settings', {
         ...config,
         categories: [...config.categories],
+        upload_local: config.automatic_destination === 'webdav',
         webdav_password: webdavPassword.value || null,
-        backup_password: password.value || null,
         confirmed_cleanup: true,
       }),
     );
     if (result) {
-      hasBackupPassword.value = result.has_backup_password;
       hasWebdavPassword.value = result.has_webdav_password;
       webdavPassword.value = '';
       notify('备份配置已保存。');
@@ -140,22 +158,20 @@ async function save() {
   if (config.automatic)
     preview.dialog = {
       title: '启用自动备份与保留策略？',
-      description: `新自动备份完整生成后，超出 ${config.retention} 份的旧自动包会被清理。手动包和云端包保留。${credentials.value ? '加密密码保存在系统凭据库，供自动备份使用。' : ''}`,
+      description: `新自动备份完整生成后，超出 ${config.retention} 份的旧自动包会被清理。手动包和云端包保留。`,
       confirm_label: '保存并启用',
       action: () => void action(),
     };
   else await action();
 }
 async function create() {
-  const result = await run('备份所选应用数据', () =>
+  const result = await run('导出游戏库数据', () =>
     api('create_application_backup', {
-      categories: [...config.categories],
       directory: config.directory,
-      password: password.value || null,
     }),
   );
   if (result) {
-    resultMessage.value = `备份已保存：${result.path}`;
+    resultMessage.value = `导出已保存：${result.path}`;
     history.value = await api('list_application_backups', {});
   }
 }
@@ -173,7 +189,6 @@ async function openRestore(path?: string) {
   const result = await run('校验软件备份包', () =>
     api('preview_application_restore', {
       path: value!,
-      password: password.value || null,
     }),
   );
   if (result) {
@@ -251,7 +266,6 @@ async function download(file_name: string) {
   const result = await run('下载并校验云备份', () =>
     api('download_webdav_backup', {
       file_name,
-      password: password.value || null,
     }),
   );
   if (result) {
@@ -263,23 +277,25 @@ async function download(file_name: string) {
 </script>
 <template>
   <SettingsSection
-    title="本地备份与恢复"
-    description="选择要保存的内容，创建备份或预览恢复已有备份。"
+    title="数据导出与恢复"
+    description="将游戏库与珍藏的记录一起带走，一份文件即可备份或迁移。"
   >
-    <article class="settings-card">
-      <SettingsChecklist
-        v-model="config.categories"
-        label="备份内容"
-        :options="BACKUP_CATEGORIES"
-        :disabled="busy"
-      />
-      <p class="settings-note">
-        各类别包含必要的作品
-        ID、名称和安装归属记录。游戏本体不打包；删除本地游戏不会清空软件记录。缺失附件会提示失败，可取消该类别后备份其余内容。
-      </p>
-      <div class="preference-fields">
+    <article
+      class="settings-card export-workspace"
+      :aria-busy="busy || state?.running"
+    >
+      <div class="export-hero">
+        <div class="export-emblem"><PreviewIcon name="tray" :size="30" /></div>
+        <div class="export-heading">
+          <span class="export-eyebrow">你的游戏库 · 随时珍藏</span>
+          <h4>一份完整的游戏库导出</h4>
+          <p>选择保存位置，即可一键导出。</p>
+        </div>
+        <span class="export-format">.gmbak</span>
+      </div>
+      <div class="export-controls">
         <label class="preference-field"
-          >本地备份目录
+          >导出保存目录
           <div class="preference-path">
             <input
               v-model="config.directory"
@@ -288,55 +304,37 @@ async function download(file_name: string) {
             /><button
               class="secondary-button"
               :disabled="disabled"
-              @click="chooseDirectory"
+              @click="chooseDirectory()"
             >
               选择目录
             </button>
           </div></label
         >
-        <label class="preference-field"
-          >备份 / 恢复密码<input
-            v-model="password"
-            type="password"
-            autocomplete="new-password"
-            placeholder="勾选凭证时至少 8 字节"
-            :disabled="busy"
-          /><small>{{
-            hasBackupPassword
-              ? '自动备份密码已保存在系统凭据库。'
-              : '含凭证时加密整个包；恢复时输入同一密码。'
-          }}</small></label
-        >
+        <div class="preference-actions export-control-actions">
+          <button class="primary-button" :disabled="disabled" @click="create">
+            <PreviewIcon name="download" :size="18" />
+            {{ busy || state?.running ? '正在处理…' : '导出游戏库' }}</button
+          ><button
+            class="secondary-button"
+            :disabled="disabled"
+            @click="openRestore()"
+          >
+            导入并预览恢复
+          </button>
+        </div>
       </div>
       <p v-if="!desktop" class="settings-note">
         在桌面软件中可创建、校验与恢复真实备份。
       </p>
-      <div class="preference-actions">
-        <button
-          class="primary-button"
-          :disabled="
-            disabled ||
-            !config.categories.length ||
-            (credentials && password.length < 8)
-          "
-          @click="create"
+      <Transition name="export-feedback">
+        <p
+          v-if="resultMessage"
+          class="settings-note settings-backup-path"
+          role="status"
         >
-          {{ busy ? '正在处理…' : '备份所选内容' }}</button
-        ><button
-          class="secondary-button"
-          :disabled="disabled"
-          @click="openRestore()"
-        >
-          选择备份并预览恢复
-        </button>
-      </div>
-      <p
-        v-if="resultMessage"
-        class="settings-note settings-backup-path"
-        role="status"
-      >
-        {{ resultMessage }}
-      </p>
+          {{ resultMessage }}
+        </p>
+      </Transition>
       <p v-if="state?.message" class="settings-note" aria-live="polite">
         {{ state.message }}
       </p>
@@ -356,7 +354,18 @@ async function download(file_name: string) {
           取消待恢复
         </button>
       </div>
-      <div class="settings-backup-history">
+      <div class="export-history-heading">
+        <h4>已保存的备份</h4>
+        <span>{{ history.length }} 份</span>
+      </div>
+      <p v-if="!history.length" class="export-empty">
+        每一次珍藏，都是游戏旅程的一个书签。导出后会显示在这里。
+      </p>
+      <TransitionGroup
+        name="export-history"
+        tag="div"
+        class="settings-backup-history"
+      >
         <div
           v-for="item in history.slice(0, 20)"
           :key="item.path"
@@ -367,14 +376,14 @@ async function download(file_name: string) {
             ><small
               >{{
                 item.reason === 'manual'
-                  ? '手动备份'
+                  ? '手动导出'
                   : item.reason === 'cloud_download'
                     ? '云端下载'
-                    : '自动备份'
+                    : '自动导出'
               }}
               · {{ size(item.size_bytes) }} ·
-              {{ item.encrypted ? '密码加密' : '标准备份包' }}</small
-            ><small>{{ item.categories.length }} 个内容类别</small>
+              {{ item.encrypted ? '旧版文件' : '游戏库导出' }}</small
+            >
           </div>
           <div class="preference-actions preference-actions-inline">
             <button
@@ -405,178 +414,438 @@ async function download(file_name: string) {
             </button>
           </div>
         </div>
-      </div>
+      </TransitionGroup>
+      <details v-if="desktop" class="export-legacy" :open="legacyPending">
+        <summary>导入旧版数据库快照</summary>
+        <DatabaseTransfer
+          :disabled="disabled || !!restore || !!state?.pending_restore"
+          @pending="legacyPending = $event"
+        />
+      </details>
     </article>
   </SettingsSection>
-  <SettingsSection
-    v-if="restore"
-    title="恢复预览"
-    description="核对备份内容与实际存档目录，确认后在重启时恢复。"
-  >
-    <article class="settings-card">
-      <p class="settings-note">
-        {{ date(restore!.created_at) }} · {{ restore!.game_count }} 部作品 ·
-        {{ restore!.attachment_count }} 个附件
-      </p>
-      <SettingsChecklist
-        v-model="restoreCategories"
-        label="选择要恢复的类别"
-        :options="restoreOptions"
-        :disabled="busy"
-      />
-      <div
-        v-if="restoreCategories.includes('current_saves')"
-        class="preference-fields"
-      >
-        <label
-          v-for="(path, id) in restore!.save_paths"
-          :key="id"
-          class="preference-field"
-          >实际存档恢复目录<input
-            v-model="destinations[id]"
-            :placeholder="path"
-          /><small
-            >逐项确认目录。目标目录必须存在，不能选择整个游戏目录。</small
-          ></label
-        >
-      </div>
-      <div class="preference-actions">
-        <button
-          class="primary-button"
-          :disabled="disabled || !restoreCategories.length"
-          @click="confirmRestore"
-        >
-          确认重启时恢复</button
-        ><button
-          class="secondary-button"
+  <Transition name="export-feedback">
+    <SettingsSection
+      v-if="restore"
+      title="恢复预览"
+      description="核对备份内容与实际存档目录，确认后在重启时恢复。"
+    >
+      <article class="settings-card">
+        <p class="settings-note">
+          {{ date(restore!.created_at) }} · {{ restore!.game_count }} 部作品 ·
+          {{ restore!.attachment_count }} 个附件
+        </p>
+        <SettingsChecklist
+          v-model="restoreCategories"
+          label="选择要恢复的类别"
+          :options="restoreOptions"
           :disabled="busy"
-          @click="restore = null"
+        />
+        <div
+          v-if="restoreCategories.includes('current_saves')"
+          class="preference-fields"
         >
-          关闭预览
-        </button>
-      </div>
-    </article>
-  </SettingsSection>
+          <label
+            v-for="(path, id) in restore!.save_paths"
+            :key="id"
+            class="preference-field"
+            >实际存档恢复目录<input
+              v-model="destinations[id]"
+              :placeholder="path"
+            /><small
+              >逐项确认目录。目标目录必须存在，不能选择整个游戏目录。</small
+            ></label
+          >
+        </div>
+        <div class="preference-actions">
+          <button
+            class="primary-button"
+            :disabled="disabled || legacyPending || !restoreCategories.length"
+            @click="confirmRestore"
+          >
+            确认重启时恢复</button
+          ><button
+            class="secondary-button"
+            :disabled="busy"
+            @click="restore = null"
+          >
+            关闭预览
+          </button>
+        </div>
+      </article>
+    </SettingsSection>
+  </Transition>
   <SettingsSection
-    title="自动备份"
+    title="自动导出"
     description="选择备份时机与保留数量，软件恢复运行后补跑错过的计划。"
   >
     <article class="settings-card">
       <SettingsSwitch
         v-model="config.automatic"
-        label="启用自动备份"
-        description="默认关闭；使用上方已保存的内容选择与本地目录。"
+        label="启用自动导出"
+        description="按选定的保存方式，自动珍藏游戏库。"
         :disabled="busy"
       />
-      <div v-if="config.automatic">
-        <SettingsSwitch
-          v-model="config.on_startup"
-          label="每次打开软件"
-          description="在异常会话修复与待恢复任务完成后备份。"
-          :disabled="busy"
-        />
-        <SettingsSwitch
-          v-model="config.on_game_exit"
-          label="游戏退出并同步完成后"
-          description="等待最终游玩记录与退出存档快照处理完成。"
-          :disabled="busy"
-        />
-        <div class="preference-fields">
-          <label class="preference-field"
-            >定时间隔（分钟）<input
-              v-model.number="config.interval_minutes"
-              type="number"
-              min="0"
-              max="10080"
-            /><small>0 为关闭定时备份；应用保持运行时执行。</small></label
-          ><label class="preference-field"
-            >自动包最多保留<input
-              v-model.number="config.retention"
-              type="number"
-              min="1"
-              max="100"
-            /><small
-              >默认 10 份，范围 1～100；手动包和云端包不自动清理。</small
-            ></label
-          >
+      <Transition name="export-feedback">
+        <div v-if="config.automatic">
+          <div class="automatic-destination">
+            <label class="preference-field"
+              >保存到
+              <select
+                v-model="config.automatic_destination"
+                :disabled="disabled"
+                aria-label="自动导出保存到"
+              >
+                <option value="local">本地文件夹</option>
+                <option value="sync_drive">同步盘</option>
+                <option value="webdav">WebDAV</option>
+              </select>
+            </label>
+            <Transition name="export-feedback" mode="out-in">
+              <label
+                v-if="config.automatic_destination === 'local'"
+                key="local"
+                class="preference-field"
+                >自动备份目录
+                <div class="preference-path">
+                  <input
+                    v-model="config.automatic_directory"
+                    :disabled="disabled"
+                    placeholder="留空使用导出保存目录"
+                  />
+                  <button
+                    class="secondary-button"
+                    :disabled="disabled"
+                    @click="chooseDirectory(true)"
+                  >
+                    选择文件夹
+                  </button>
+                </div>
+              </label>
+              <div
+                v-else-if="config.automatic_destination === 'sync_drive'"
+                key="sync_drive"
+                class="automatic-destination-note"
+              >
+                <strong>同步盘备份目录</strong>
+                <p>
+                  {{
+                    cloudSaveRoot
+                      ? `${cloudSaveRoot.replace(/[\\/]+$/, '')}/Backup`
+                      : '请先在上方同步盘设置中选择根目录'
+                  }}
+                </p>
+                <small>复用同步盘根目录，自动备份保存在 Backup 文件夹。</small>
+              </div>
+              <p v-else key="webdav" class="settings-note">
+                使用下方 WebDAV 配置，自动上传；上传失败时保留本地副本。
+              </p>
+            </Transition>
+          </div>
+          <SettingsSwitch
+            v-model="config.on_startup"
+            label="每次打开软件"
+            description="在异常会话修复与待恢复任务完成后备份。"
+            :disabled="busy"
+          />
+          <SettingsSwitch
+            v-model="config.on_game_exit"
+            label="游戏退出并同步完成后"
+            description="等待最终游玩记录与退出存档快照处理完成。"
+            :disabled="busy"
+          />
+          <div class="preference-fields">
+            <label class="preference-field"
+              >定时间隔（分钟）<input
+                v-model.number="config.interval_minutes"
+                type="number"
+                min="0"
+                max="10080"
+              /><small>0 为关闭定时备份；应用保持运行时执行。</small></label
+            ><label class="preference-field"
+              >自动包最多保留<input
+                v-model.number="config.retention"
+                type="number"
+                min="1"
+                max="100"
+              /><small
+                >默认 10 份，范围 1～100；手动包和云端包不自动清理。</small
+              ></label
+            >
+          </div>
         </div>
-      </div>
-    </article>
-  </SettingsSection>
-  <SettingsSection
-    title="WebDAV 云备份"
-    description="配置云端服务并上传或下载完整备份，恢复仍由你确认。"
-  >
-    <article class="settings-card">
-      <div class="preference-fields">
-        <label class="preference-field"
-          >WebDAV 服务地址<input
-            v-model="config.webdav_url"
-            placeholder="https://example.com/dav/"
-            autocomplete="off"
-        /></label>
-        <label class="preference-field"
-          >云端相对目录<input
-            v-model="config.webdav_directory"
-            placeholder="NekoBox/backups"
-          /><small>不会自动删除云端备份。</small></label
-        >
-        <label class="preference-field"
-          >用户名<input v-model="config.webdav_username" autocomplete="off"
-        /></label>
-        <label class="preference-field"
-          >WebDAV 密码<input
-            v-model="webdavPassword"
-            type="password"
-            autocomplete="new-password"
-            :placeholder="
-              hasWebdavPassword ? '已保存，留空保留' : '仅保存在系统凭据库'
-            "
-        /></label>
-      </div>
-      <SettingsSwitch
-        v-model="config.upload_local"
-        label="本地备份同步云端"
-        description="成功生成本地包后上传；失败保留本地包，可手动重试。"
-        :disabled="busy"
-      />
+      </Transition>
       <div class="preference-actions">
-        <button class="primary-button" :disabled="disabled" @click="save">
-          保存备份与云端配置</button
-        ><button
-          class="secondary-button"
-          :disabled="disabled || !config.webdav_url"
-          @click="cloudTest"
-        >
-          测试已保存连接</button
-        ><button
-          class="secondary-button"
-          :disabled="disabled || !config.webdav_url"
-          @click="cloudList"
-        >
-          读取云端备份
+        <button class="secondary-button" :disabled="disabled" @click="save">
+          保存导出设置
         </button>
       </div>
-      <p v-if="state?.cloud_status" class="settings-note" aria-live="polite">
-        云端状态：{{ cloudLabels[state.cloud_status] ?? state.cloud_status
-        }}{{ state.last_upload_at ? ` · ${date(state.last_upload_at)}` : '' }}
-      </p>
-      <div class="settings-backup-history">
-        <div
-          v-for="item in remote"
-          :key="item.file_name"
-          class="settings-backup-item"
-        >
-          <strong class="settings-backup-path">{{ item.file_name }}</strong
-          ><button
-            class="secondary-button"
-            :disabled="disabled"
-            @click="download(item.file_name)"
-          >
-            下载并预览
-          </button>
-        </div>
-      </div>
     </article>
   </SettingsSection>
+  <Transition name="export-feedback">
+    <SettingsSection
+      v-if="config.automatic_destination === 'webdav'"
+      title="WebDAV 云备份"
+      description="配置云端服务并上传或下载完整备份，恢复仍由你确认。"
+    >
+      <article class="settings-card">
+        <div class="preference-fields">
+          <label class="preference-field"
+            >WebDAV 服务地址<input
+              v-model="config.webdav_url"
+              placeholder="https://example.com/dav/"
+              autocomplete="off"
+          /></label>
+          <label class="preference-field"
+            >云端相对目录<input
+              v-model="config.webdav_directory"
+              placeholder="NekoBox/backups"
+            /><small>不会自动删除云端备份。</small></label
+          >
+          <label class="preference-field"
+            >用户名<input v-model="config.webdav_username" autocomplete="off"
+          /></label>
+          <label class="preference-field"
+            >WebDAV 密码<input
+              v-model="webdavPassword"
+              type="password"
+              autocomplete="new-password"
+              :placeholder="
+                hasWebdavPassword ? '已保存，留空保留' : '仅保存在系统凭据库'
+              "
+          /></label>
+        </div>
+        <div class="preference-actions">
+          <button class="primary-button" :disabled="disabled" @click="save">
+            保存备份与云端配置</button
+          ><button
+            class="secondary-button"
+            :disabled="disabled || !config.webdav_url"
+            @click="cloudTest"
+          >
+            测试已保存连接</button
+          ><button
+            class="secondary-button"
+            :disabled="disabled || !config.webdav_url"
+            @click="cloudList"
+          >
+            读取云端备份
+          </button>
+        </div>
+        <p v-if="state?.cloud_status" class="settings-note" aria-live="polite">
+          云端状态：{{ cloudLabels[state.cloud_status] ?? state.cloud_status
+          }}{{ state.last_upload_at ? ` · ${date(state.last_upload_at)}` : '' }}
+        </p>
+        <div class="settings-backup-history">
+          <div
+            v-for="item in remote"
+            :key="item.file_name"
+            class="settings-backup-item"
+          >
+            <strong class="settings-backup-path">{{ item.file_name }}</strong
+            ><button
+              class="secondary-button"
+              :disabled="disabled"
+              @click="download(item.file_name)"
+            >
+              下载并预览
+            </button>
+          </div>
+        </div>
+      </article>
+    </SettingsSection>
+  </Transition>
 </template>
+<style scoped>
+.export-controls {
+  display: flex;
+  align-items: end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.export-controls > .preference-field {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.export-control-actions {
+  margin: 0;
+  flex: 0 0 auto;
+}
+.automatic-destination {
+  display: grid;
+  gap: 18px;
+  padding-block: 18px;
+}
+.automatic-destination select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  font: inherit;
+}
+.automatic-destination select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.automatic-destination-note {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--accent-wash);
+}
+.automatic-destination-note p {
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+}
+.automatic-destination-note small {
+  color: var(--muted);
+  line-height: 1.7;
+}
+.export-workspace {
+  overflow: hidden;
+}
+.export-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding-bottom: 24px;
+  animation: export-appear 360ms var(--ease-standard) both;
+}
+.export-emblem {
+  display: grid;
+  place-items: center;
+  flex: 0 0 64px;
+  height: 64px;
+  border-radius: 20px;
+  color: var(--accent-ink, var(--accent));
+  background: var(--accent-wash);
+}
+.export-heading {
+  flex: 1;
+  min-width: 0;
+}
+.export-eyebrow {
+  font-size: var(--type-small);
+  color: var(--accent-ink, var(--accent));
+}
+.export-heading h4 {
+  font-size: 20px;
+  margin: 6px 0 8px;
+}
+.export-heading p {
+  font-size: var(--type-small);
+  color: var(--muted);
+  line-height: 1.8;
+}
+.export-format {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.export-history-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+.export-history-heading span,
+.export-empty {
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.export-empty {
+  padding: 24px 0 12px;
+  line-height: 1.8;
+}
+.export-legacy {
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.export-legacy summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--type-small);
+}
+.export-feedback-enter-active,
+.export-feedback-leave-active {
+  transition:
+    opacity 220ms var(--ease-standard),
+    transform 220ms var(--ease-standard);
+}
+.export-feedback-enter-from,
+.export-feedback-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+.export-history-enter-active,
+.export-history-leave-active,
+.export-history-move {
+  transition:
+    opacity 260ms var(--ease-standard),
+    transform 260ms var(--ease-standard);
+}
+.export-history-enter-from,
+.export-history-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
+@keyframes export-appear {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-width: 700px) {
+  .export-hero {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .export-heading h4 {
+    font-size: 18px;
+  }
+  .export-format {
+    display: none;
+  }
+  .export-emblem {
+    flex-basis: 48px;
+    height: 48px;
+    border-radius: 16px;
+  }
+}
+:global(:root[data-motion='reduced']) .export-hero,
+:global(:root[data-motion='reduced']) .export-feedback-enter-active,
+:global(:root[data-motion='reduced']) .export-feedback-leave-active,
+:global(:root[data-motion='reduced']) .export-history-enter-active,
+:global(:root[data-motion='reduced']) .export-history-leave-active,
+:global(:root[data-motion='reduced']) .export-history-move {
+  animation: none;
+  transition: none;
+}
+:global(:root[data-motion='light']) .export-hero {
+  animation-duration: 180ms;
+  animation-delay: 0ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .export-hero,
+  .export-feedback-enter-active,
+  .export-feedback-leave-active,
+  .export-history-enter-active,
+  .export-history-leave-active,
+  .export-history-move {
+    animation: none;
+    transition: none;
+  }
+}
+</style>

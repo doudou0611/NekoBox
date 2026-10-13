@@ -1,3 +1,9 @@
+/* Keep settings overflow out of the window without changing vertical scrolling. */
+html:has(.settings-page),
+body:has(.settings-page),
+.exhibition-main:has(.settings-page) {
+  overflow-x: clip;
+}
 .settings-v1 {
   --settings-nav-offset: 0px;
   max-width: 1200px;
@@ -121,26 +127,19 @@
   margin-top: 4px;
 }
 .settings-v1 .settings-section {
-  grid-template-columns: minmax(160px, 22%) minmax(0, 1fr);
-  align-items: start;
   margin-top: var(--space-24);
-  gap: var(--space-32);
 }
-.settings-panel {
-  min-width: 0;
+/* Collapsible settings section expand/collapse height transition. */
+.settings-section-enter-active,
+.settings-section-leave-active {
+  overflow: hidden;
+  transition:
+    height var(--layout-duration, 300ms) cubic-bezier(0.32, 0.72, 0.35, 1),
+    opacity var(--layout-duration, 300ms) var(--ease-standard);
 }
-.settings-v1 .settings-intro {
-  padding-top: var(--space-8);
-}
-.settings-v1 .settings-intro h2,
-.settings-v1 .settings-intro h3 {
-  font-size: calc(16px * var(--font-scale, 1));
-  font-weight: clamp(100, calc(500 + var(--title-font-weight, 500) - 500), 900);
-}
-.settings-v1 .settings-intro p {
-  margin-top: var(--space-8);
-  line-height: 1.8;
-  font-size: var(--type-small);
+:root[data-motion='reduced'] .settings-section-enter-active,
+:root[data-motion='reduced'] .settings-section-leave-active {
+  transition: none;
 }
 .settings-v1 .settings-card {
   padding: var(--space-24);
@@ -444,10 +443,6 @@
 @media (max-width: 1100px) {
   .preference-palette-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .settings-v1 .settings-section {
-    grid-template-columns: 1fr;
-    gap: var(--space-16);
   }
 }
 @media (max-width: 760px) {

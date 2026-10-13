@@ -22,6 +22,7 @@ struct Entry {
     rating: Option<f64>,
     tags: Vec<String>,
     description: Option<String>,
+    extra_fields: Vec<(String, String)>,
 }
 
 fn network_error(status: reqwest::StatusCode) -> ServiceError {
@@ -48,7 +49,10 @@ fn request_json_at(backend: &Backend, api: &str, payload: Value) -> Result<Value
     let token = super::vndb_settings::token(backend).unwrap_or(None);
     let mut response = super::http_retry::send_checked(
         || {
-            let request = client.post(api).json(&payload);
+            let request = client
+                .post(api)
+                .timeout(super::metadata_sources::remaining(backend))
+                .json(&payload);
             if let Some(token) = &token {
                 request.header("Authorization", format!("Token {token}"))
             } else {
@@ -59,7 +63,12 @@ fn request_json_at(backend: &Backend, api: &str, payload: Value) -> Result<Value
     )?;
     if response.status() == reqwest::StatusCode::UNAUTHORIZED && token.is_some() {
         response = super::http_retry::send_checked(
-            || client.post(api).json(&payload),
+            || {
+                client
+                    .post(api)
+                    .timeout(super::metadata_sources::remaining(backend))
+                    .json(&payload)
+            },
             || backend.ensure_search_active(),
         )?;
     }
@@ -217,6 +226,88 @@ fn title_in_language(value: &Value, prefix: &str) -> Option<String> {
     fallback
 }
 
+fn extra_fields(value: &Value) -> Vec<(String, String)> {
+    let mut fields = vec![];
+    if let Some(minutes) = value
+        .get("length_minutes")
+        .and_then(Value::as_u64)
+        .filter(|m| *m > 0)
+    {
+        fields.push((
+            "expected_play_time".into(),
+            format!("{:.1} 小时", minutes as f64 / 60.0),
+        ));
+    } else if let Some(length) = value
+        .get("length")
+        .and_then(Value::as_u64)
+        .filter(|n| (1..=5).contains(n))
+    {
+        fields.push((
+            "expected_play_time".into(),
+            [
+                "",
+                "少于 2 小时",
+                "2～10 小时",
+                "10～30 小时",
+                "30～50 小时",
+                "超过 50 小时",
+            ][length as usize]
+                .into(),
+        ));
+    }
+    if let Some(staff) = value
+        .get("staff")
+        .and_then(Value::as_array)
+        .filter(|s| !s.is_empty())
+    {
+        let people = staff.iter().filter_map(|s| Some(json!({"id": string_field(s,"id"), "name": string_field(s,"original").or_else(|| string_field(s,"name"))?, "role": string_field(s,"role")}))).collect::<Vec<_>>();
+        if !people.is_empty() {
+            fields.push(("staff".into(), serde_json::to_string(&people).unwrap()));
+        }
+    }
+    fields
+}
+fn additional_fields(b: &Backend, id: &str) -> Vec<(String, String)> {
+    if cfg!(test) {
+        return vec![];
+    }
+    let mut fields = vec![];
+    if super::metadata_sources::get(b).is_ok_and(|c| c.order("engine").contains(&"vndb".into())) {
+        if let Ok(data) = request_json_at(
+            b,
+            RELEASE_API,
+            json!({"filters":["and",["vn","=",["id","=",id]],["official","=",true],["patch","=",false],["platform","=","win"],["rtype","=","complete"]],"fields":"engine","results":100,"sort":"released","reverse":true}),
+        ) {
+            if let Some(engine) = data
+                .get("results")
+                .and_then(Value::as_array)
+                .and_then(|r| r.iter().find_map(|v| string_field(v, "engine")))
+            {
+                fields.push(("engine".into(), engine));
+            }
+        }
+    }
+    if super::metadata_sources::get(b).is_ok_and(|c| c.order("characters").contains(&"vndb".into()))
+    {
+        if let Ok(data) = request_json_at(
+            b,
+            "https://api.vndb.org/kana/character",
+            json!({"filters":["vn","=",["id","=",id]],"fields":"id,name,original,vns{id,role}","results":100}),
+        ) {
+            if let Some(chars) = data
+                .get("results")
+                .and_then(Value::as_array)
+                .filter(|r| !r.is_empty())
+            {
+                let chars = chars.iter().filter_map(|c| Some(json!({"id": string_field(c,"id"), "name": string_field(c,"original").or_else(|| string_field(c,"name"))?, "role": c.get("vns").and_then(Value::as_array).and_then(|vns| vns.iter().find(|v| v.get("id").and_then(Value::as_str)==Some(id))).and_then(|v| string_field(v,"role"))}))).collect::<Vec<_>>();
+                if !chars.is_empty() {
+                    fields.push(("characters".into(), serde_json::to_string(&chars).unwrap()));
+                }
+            }
+        }
+    }
+    fields
+}
 fn parse_entry(value: &Value) -> Result<Entry> {
     let id = string_field(value, "id").ok_or(ServiceError(
         ErrorCode::InvalidResponse,
@@ -238,6 +329,7 @@ fn parse_entry(value: &Value) -> Result<Entry> {
         })
         .filter(|value| !value.is_empty());
     Ok(Entry {
+        extra_fields: extra_fields(value),
         id,
         title,
         title_zh: title_in_language(value, "zh"),
@@ -527,7 +619,7 @@ pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Resu
             .into_iter()
             .find(|entry| entry.id == request.remote_id)
             .ok_or_else(missing)?;
-        if entry.cover_url.is_some() {
+        if entry.cover_url.is_some() && (!entry.extra_fields.is_empty() || cfg!(test)) {
             (entry, None)
         } else {
             // Older cached VNDB responses did not request image.url. Refresh
@@ -537,7 +629,7 @@ pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Resu
                 backend,
                 json!({
                     "filters": ["id", "=", request.remote_id],
-                    "fields": "id,title,alttitle,titles{lang,title},image.url,developers{name},released,rating,tags{name},description",
+                    "fields": "id,title,alttitle,titles{lang,title},image.url,developers{name},released,rating,tags{name},description,length,length_minutes,staff{id,name,original,role}",
                     "results": 1
                 }),
             ) {
@@ -562,7 +654,7 @@ pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Resu
             backend,
             json!({
                 "filters": ["id", "=", request.remote_id],
-                "fields": "id,title,alttitle,titles{lang,title},image.url,developers{name},released,rating,tags{name},description",
+                "fields": "id,title,alttitle,titles{lang,title},image.url,developers{name},released,rating,tags{name},description,length,length_minutes,staff{id,name,original,role}",
                 "results": 1
             }),
         )?;
@@ -610,6 +702,19 @@ pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Resu
     )?;
     db.delete_setting(&format!("metadata.candidates.{}", request.game_id))?;
     drop(db);
+    let mut extra = entry.extra_fields.clone();
+    extra.extend(additional_fields(backend, &entry.id));
+    if !extra.is_empty() {
+        backend.database()?.apply_remote_fields(
+            &request.game_id,
+            "vndb",
+            &entry.id,
+            &extra,
+            &[],
+            &fetched_at,
+            false,
+        )?;
+    }
     if !cfg!(test) && super::metadata_sources::needs_cover(backend, &request.game_id, "vndb")? {
         if let Some(url) = entry.cover_url.as_deref() {
             let path = crate::backend::bangumi::cache_image_for(backend, "vndb", url)?;

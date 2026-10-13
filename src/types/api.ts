@@ -1,3 +1,4 @@
+import type { MetadataConfig, MetadataField } from '../services/metadataPolicy';
 import type {
   HikariFieldAccount,
   HikariFieldSettings,
@@ -83,6 +84,9 @@ import type {
 import type { PlaySession, PlaytimeStats } from './playtime';
 import type { ActivityQuery, ActivitySnapshot } from './activity';
 import type {
+  CloudSaveStatus,
+  CloudRecoveryFile,
+  CloudSavePreview,
   SaveProfile,
   ConfigureSaveProfile,
   RestorePreview,
@@ -164,18 +168,14 @@ export interface CommandPayloads {
   cancel_metadata_refresh: Record<string, never>;
   get_backup_settings: Record<string, never>;
   save_backup_settings: SaveBackupConfig;
-  create_application_backup: {
-    categories: string[];
-    directory: string;
-    password: string | null;
-  };
+  create_application_backup: { directory: string };
   list_application_backups: Record<string, never>;
   delete_application_backup: {
     backup_id: string;
     path: string;
     confirmed: boolean;
   };
-  preview_application_restore: { path: string; password: string | null };
+  preview_application_restore: { path: string };
   confirm_application_restore: {
     preview_id: string;
     confirmation_token: string;
@@ -188,7 +188,7 @@ export interface CommandPayloads {
   test_webdav: Record<string, never>;
   list_webdav_backups: Record<string, never>;
   upload_webdav_backup: { backup_id: string };
-  download_webdav_backup: { file_name: string; password: string | null };
+  download_webdav_backup: { file_name: string };
 
   get_app_settings: Record<string, never>;
   list_fonts: Record<string, never>;
@@ -203,8 +203,19 @@ export interface CommandPayloads {
   poll_hikarinagi_login: { flow_id: string };
   cancel_hikarinagi_login: { flow_id: string };
   logout_hikarinagi: Record<string, never>;
+  search_metadata_selection: {
+    query: string;
+    field_orders: Partial<Record<MetadataField, string[]>>;
+  };
+  confirm_metadata_selection: {
+    game_id: string;
+    provider: string;
+    remote_id: string;
+    title_hint: string;
+    field_orders: Partial<Record<MetadataField, string[]>>;
+  };
   get_metadata_sources: Record<string, never>;
-  save_metadata_sources: { sources: { provider: string; enabled: boolean }[] };
+  save_metadata_sources: MetadataConfig;
   get_vndb_settings: Record<string, never>;
   save_vndb_settings: { api_token: string | null; clear_api_token: boolean };
   test_vndb_connection: Record<string, never>;
@@ -367,6 +378,21 @@ export interface CommandPayloads {
   get_playtime_stats: { game_id: string | null; days: number };
   get_activity_snapshot: ActivityQuery;
   detect_save_paths: { install_id: string };
+  list_cloud_recovery_files: { profile_id: string };
+  archive_cloud_recovery_files: {
+    profile_id: string;
+    recovery_ids: string[];
+    confirmed: true;
+  };
+  get_cloud_save_root: Record<string, never>;
+  set_cloud_save_root: { path: string };
+  get_cloud_save_status: { profile_id: string };
+  preview_cloud_save: { profile_id: string; action: 'connect' | 'disconnect' };
+  confirm_cloud_save: {
+    preview_id: string;
+    confirmation_token: string;
+    choice: 'local' | 'cloud';
+  };
   list_save_profiles: { game_id: string };
   configure_save_profile: ConfigureSaveProfile;
   delete_save_profile: { profile_id: string; confirmed: true };
@@ -426,8 +452,10 @@ export interface CommandResults {
   poll_hikarinagi_login: HikarinagiLoginFlow;
   cancel_hikarinagi_login: boolean;
   logout_hikarinagi: HikarinagiAccount;
-  get_metadata_sources: { sources: { provider: string; enabled: boolean }[] };
-  save_metadata_sources: { sources: { provider: string; enabled: boolean }[] };
+  confirm_metadata_selection: MatchResult;
+  search_metadata_selection: MetadataCandidate[];
+  get_metadata_sources: MetadataConfig;
+  save_metadata_sources: MetadataConfig;
   get_vndb_settings: VndbSettings;
   save_vndb_settings: VndbSettings;
   test_vndb_connection: VndbConnection;
@@ -530,6 +558,13 @@ export interface CommandResults {
   get_playtime_stats: PlaytimeStats;
   get_activity_snapshot: ActivitySnapshot;
   detect_save_paths: string[];
+  list_cloud_recovery_files: CloudRecoveryFile[];
+  archive_cloud_recovery_files: SaveSnapshot[];
+  get_cloud_save_root: string;
+  set_cloud_save_root: string;
+  get_cloud_save_status: CloudSaveStatus;
+  preview_cloud_save: CloudSavePreview;
+  confirm_cloud_save: CloudSaveStatus;
   list_save_profiles: SaveProfile[];
   configure_save_profile: SaveProfile;
   delete_save_profile: boolean;
@@ -637,6 +672,13 @@ export const IMPLEMENTED_COMMANDS = [
   'get_playtime_stats',
   'get_activity_snapshot',
   'detect_save_paths',
+  'get_cloud_save_root',
+  'set_cloud_save_root',
+  'get_cloud_save_status',
+  'preview_cloud_save',
+  'confirm_cloud_save',
+  'list_cloud_recovery_files',
+  'archive_cloud_recovery_files',
   'list_save_profiles',
   'configure_save_profile',
   'delete_save_profile',
@@ -664,6 +706,8 @@ export const IMPLEMENTED_COMMANDS = [
   'logout_hikarinagi',
   'get_metadata_sources',
   'save_metadata_sources',
+  'confirm_metadata_selection',
+  'search_metadata_selection',
   'get_vndb_settings',
   'save_vndb_settings',
   'test_vndb_connection',

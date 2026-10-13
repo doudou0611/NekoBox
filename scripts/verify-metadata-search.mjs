@@ -48,7 +48,16 @@ try {
           window.cancelCalls.push(request.payload.search_request_id);
           return ok(true);
         }
-        if (command === 'search_metadata') {
+        if (command === 'get_metadata_sources')
+          return ok({
+            sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal'].map(
+              (provider) => ({ provider, enabled: true }),
+            ),
+            scraper: 'mixed',
+            field_orders: {},
+            source_timeouts: {},
+          });
+        if (command === 'search_metadata_selection') {
           window.searchCalls.push(request);
           return new Promise((resolve) =>
             window.pendingSearches.push({
@@ -65,7 +74,9 @@ try {
                       }
                     : ok([
                         {
-                          provider: request.payload.providers[0],
+                          provider: Object.values(
+                            request.payload.field_orders,
+                          )[0][0],
                           remote_id: '123',
                           title,
                           subtitle: null,
@@ -81,7 +92,7 @@ try {
             }),
           );
         }
-        if (command === 'confirm_metadata_match')
+        if (command === 'confirm_metadata_selection')
           throw Error('unexpected binding');
         if (command === 'get_home_summary') return ok({ total_games: 3 });
         throw Error('unexpected command ' + command);
@@ -111,12 +122,18 @@ try {
   await page.goto(`${base}/__metadata_search_test`);
   async function open() {
     await page
-      .getByRole('button', { name: '搜索资料与封面', exact: true })
+      .getByRole('button', { name: 'Mixed · 选择资料与封面', exact: true })
       .click();
     await page.locator('dialog[open]').waitFor();
   }
   async function choose(name, count) {
-    await page.getByRole('button', { name, exact: true }).click();
+    await page
+      .locator('dialog[open]')
+      .getByRole('combobox')
+      .selectOption(
+        { Bangumi: 'bangumi', Hikarinagi: 'hikarinagi', VNDB: 'vndb' }[name],
+      );
+    await page.getByRole('button', { name: /搜索候选作品|重新搜索/ }).click();
     await page.waitForFunction(
       (count) => window.searchCalls.length === count,
       count,
@@ -138,7 +155,7 @@ try {
   await page.evaluate(() => {
     document.querySelector('[aria-label="关闭资料搜索"]').click();
     [...document.querySelectorAll('button')]
-      .find((e) => e.textContent.trim() === '搜索资料与封面')
+      .find((e) => e.textContent.trim() === 'Mixed · 选择资料与封面')
       .click();
   });
   await page.locator('dialog[open]').waitFor();
@@ -151,7 +168,7 @@ try {
   });
   await page.waitForTimeout(100);
   assert.equal(
-    await page.getByText('正在搜索 bangumi…', { exact: true }).count(),
+    await page.getByText('正在按本次 Mixed 方案搜索…', { exact: true }).count(),
     1,
   );
   assert.equal(await page.locator('.metadata-candidates li').count(), 0);
@@ -188,7 +205,7 @@ try {
   await page.waitForFunction(() => window.cancelCalls.length === 6);
   assert.equal(
     await page.evaluate(
-      () => window.searchCalls.filter((r) => r.payload.manual !== true).length,
+      () => window.searchCalls.filter((r) => !r.payload.field_orders).length,
     ),
     0,
   );
@@ -205,7 +222,7 @@ try {
     const layout = await page.evaluate(() => {
       const dialog = document.querySelector('dialog[open]');
       const bounds = dialog.getBoundingClientRect();
-      const buttons = [...dialog.querySelectorAll('[data-source-choice]')];
+      const buttons = [...dialog.querySelectorAll('.field-groups button')];
       return {
         left: bounds.left,
         right: bounds.right,
@@ -241,7 +258,7 @@ try {
     }
     await page.screenshot({ path: resolve(evidence, `picker-${width}.png`) });
   }
-  passed.push('1600/1280/520px 弹窗居中无溢出，来源标签等宽且文字居中');
+  passed.push('1600/1280/520px 弹窗居中无溢出，Mixed 分类按钮布局一致');
   writeFileSync(
     resolve(evidence, 'result.json'),
     JSON.stringify(

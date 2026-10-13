@@ -12,9 +12,17 @@ import {
   updateLibraryGame,
   notify,
 } from '../stores/library';
+import {
+  galleryMode,
+  orderGallery,
+  saveGalleryOrder,
+  gallerySortOptions,
+  type GallerySort,
+} from '../services/galleryOrder';
+import { gameDropBusy, cancelGameDrag } from '../services/gameDrag';
 import { galleryGroup } from '../preview/groups';
 import { STATUS_LABELS } from '../preview/data';
-import { matchesGameQuery, sortGames } from '../services/gameQuery';
+import { matchesGameQuery } from '../services/gameQuery';
 import { selectGalleryGroup } from '../services/groupNavigation';
 import {
   addLibraryGamesToGroup,
@@ -179,20 +187,91 @@ const activeQuery = computed(() =>
         : {},
   }),
 );
-const filtered = computed(() => {
-  if (preview.show_empty) return [];
+const sortScope = computed(() =>
+  preview.gallery_state.collection_id
+    ? `group:${preview.gallery_state.collection_id}`
+    : `system:${preview.gallery_state.system}:${preview.status_filter}:${homeFavoriteIntent.value ? 'favorites' : ''}`,
+);
+const defaultSort = computed(() =>
+  preview.gallery_state.system === 'recently-played'
+    ? ('played' as const)
+    : ('recent' as const),
+);
+const sortDialog = ref<HTMLDialogElement>();
+const sortButton = ref<HTMLButtonElement>();
+const sortDraft = ref<GallerySort>('recent');
+const sortSaving = ref(false);
+const sortError = ref('');
+async function openSortDialog() {
+  sortDraft.value = galleryMode(sortScope.value, defaultSort.value);
+  sortError.value = '';
+  await nextTick();
+  sortDialog.value?.showModal();
+  sortDialog.value
+    ?.querySelector<HTMLInputElement>(`input[value="${sortDraft.value}"]`)
+    ?.focus();
+}
+async function applySort() {
+  sortSaving.value = true;
+  try {
+    await saveGalleryOrder(sortScope.value, sortDraft.value);
+    sortDialog.value?.close();
+  } catch (error) {
+    sortError.value =
+      error instanceof Error ? error.message : '排序未保存，请重试。';
+  } finally {
+    sortSaving.value = false;
+  }
+}
+async function reorderCover(
+  id: string,
+  target: string,
+  placement: 'before' | 'after',
+) {
+  const scope = sortScope.value;
+  const ids = filtered.value.map((game) => game.game_id);
+  if (id === target || !ids.includes(id) || !ids.includes(target)) return;
+  ids.splice(ids.indexOf(id), 1);
+  ids.splice(ids.indexOf(target) + (placement === 'after' ? 1 : 0), 0, id);
+  // Keep filtered-out members in their existing slots.
+  const visible = new Set(ids);
+  let index = 0;
+  const full = orderGallery(scopeGames.value, scope, defaultSort.value).map(
+    (game) => (visible.has(game.game_id) ? ids[index++]! : game.game_id),
+  );
+  gameDropBusy.value = true;
+  try {
+    await saveGalleryOrder(scope, 'manual', full);
+  } catch (error) {
+    notify(error instanceof Error ? error.message : '排序未保存，请重试。');
+  } finally {
+    gameDropBusy.value = false;
+  }
+}
+watch(sortScope, () => {
+  cancelGameDrag();
+  if (!sortSaving.value) sortDialog.value?.close();
+});
+const scopeGames = computed(() => {
   const members = activeGroup.value
     ? new Set(activeGroup.value.games.map((game) => game.game_id))
     : null;
-  return sortGames(
-    preview.games.filter(
-      (game) =>
-        matchesGameQuery(game, activeQuery.value) &&
-        (preview.gallery_state.system !== 'recently-played' ||
-          game.last_played_order > 0) &&
-        (!members || members.has(game.game_id)),
+  return preview.games.filter(
+    (game) =>
+      matchesGameQuery(game, { ...activeQuery.value, search: '' }) &&
+      (preview.gallery_state.system !== 'recently-played' ||
+        game.last_played_order > 0) &&
+      (!members || members.has(game.game_id)),
+  );
+});
+const filtered = computed(() => {
+  if (preview.show_empty) return [];
+  return orderGallery(
+    scopeGames.value.filter((game) =>
+      matchesGameQuery(game, activeQuery.value),
     ),
-    activeQuery.value,
+    sortScope.value,
+    defaultSort.value,
   );
 });
 const systemTabs = [
@@ -203,6 +282,19 @@ const systemTabs = [
   { value: 'paused' as const, label: STATUS_LABELS.paused },
   { value: 'dropped' as const, label: STATUS_LABELS.dropped },
 ];
+function tabCount(value: string) {
+  if (preview.show_empty) return 0;
+  return preview.games.filter(
+    (game) =>
+      value === 'all' ||
+      (value === 'favorite' ? game.favorite : game.status === value),
+  ).length;
+}
+function groupCount(id: string) {
+  return preview.show_empty
+    ? 0
+    : (galleryGroup(preview.games, preview.groups, id)?.games.length ?? 0);
+}
 function isSystemActive(value: string) {
   return preview.gallery_state.collection_id === 'favorites'
     ? value === 'favorite'
@@ -333,15 +425,13 @@ function clearFilters() {
       <button
         v-for="tab in systemTabs"
         :key="tab.value"
+        :aria-label="tab.label"
         :class="{ active: isSystemActive(tab.value) }"
         :aria-pressed="isSystemActive(tab.value)"
         :disabled="busy"
         @click="openSystem(tab.value)"
       >
-        {{ tab.label
-        }}<span v-if="tab.value === 'all'">{{
-          preview.show_empty ? 0 : preview.games.length
-        }}</span>
+        {{ tab.label }}<span>{{ tabCount(tab.value) }}</span>
       </button>
       <LibraryContextMenu
         v-for="group in customGroups"
@@ -356,11 +446,12 @@ function clearFilters() {
           :class="{
             active: preview.gallery_state.collection_id === group.group_id,
           }"
+          :aria-label="group.name"
           :aria-pressed="preview.gallery_state.collection_id === group.group_id"
           :disabled="busy"
           @click="selectGalleryGroup(group.group_id)"
         >
-          {{ group.name }}
+          {{ group.name }}<span>{{ groupCount(group.group_id) }}</span>
         </button>
       </LibraryContextMenu>
     </div>
@@ -384,6 +475,15 @@ function clearFilters() {
         @click="toggleSelectionMode"
       >
         {{ selectionMode ? '取消选择' : '批量选择' }}
+      </button>
+      <button
+        ref="sortButton"
+        class="secondary-button"
+        :disabled="busy || gameDropBusy"
+        aria-haspopup="dialog"
+        @click="openSortDialog"
+      >
+        <PreviewIcon name="grid" :size="18" />排序
       </button>
     </div>
     <div
@@ -443,14 +543,15 @@ function clearFilters() {
       {{ local.error }}
       <button class="quiet-button" @click="refreshLibrary()">重试</button>
     </p>
-    <p v-if="desktop && local.loading" role="status">正在读取游戏库…</p>
     <VirtualGallery
       v-if="filtered.length"
       :games="filtered"
       view="grid"
       :selectable="selectionMode"
       :selected="selectedIds"
-      :busy="busy"
+      :busy="busy || gameDropBusy || sortSaving"
+      :sort-scope="sortScope"
+      @reorder="reorderCover"
       @select="toggleSelected"
       @action="gameAction"
     />
@@ -481,6 +582,62 @@ function clearFilters() {
         {{ preview.show_empty ? '添加作品 · 演示' : '清除筛选' }}
       </button>
     </section>
+    <Teleport to="body">
+      <dialog
+        ref="sortDialog"
+        class="ui-dialog gallery-sort-dialog"
+        aria-labelledby="gallery-sort-title"
+        @cancel="sortSaving && $event.preventDefault()"
+        @close="sortButton?.focus()"
+      >
+        <form @submit.prevent="applySort">
+          <p class="eyebrow">ARRANGE YOUR SHELF</p>
+          <h2 id="gallery-sort-title">为故事安排位置</h2>
+          <p class="sort-description">
+            {{
+              activeGroup?.name ||
+              systemTabs.find((tab) => isSystemActive(tab.value))?.label ||
+              '游戏库'
+            }}
+            · 单独记住这一页的排列方式
+          </p>
+          <div class="sort-options">
+            <label
+              v-for="option in gallerySortOptions"
+              :key="option.value"
+              class="sort-option"
+              :class="{ chosen: sortDraft === option.value }"
+            >
+              <input
+                v-model="sortDraft"
+                type="radio"
+                name="gallery-sort"
+                :value="option.value"
+                :disabled="sortSaving"
+              />
+              <PreviewIcon :name="option.icon" :size="22" />
+              <strong>{{ option.label }}</strong
+              ><span>{{ option.hint }}</span>
+            </label>
+          </div>
+          <p class="sort-description">也可以直接拖动封面，沿插入线调整位置。</p>
+          <p v-if="sortError" role="alert">{{ sortError }}</p>
+          <footer class="editor-actions">
+            <button
+              type="button"
+              class="secondary-button"
+              :disabled="sortSaving"
+              @click="sortDialog?.close()"
+            >
+              取消
+            </button>
+            <button class="primary-button" :disabled="sortSaving">
+              {{ sortSaving ? '保存中…' : '应用排序' }}
+            </button>
+          </footer>
+        </form>
+      </dialog>
+    </Teleport>
     <Teleport to="body">
       <dialog
         ref="groupDialog"
@@ -573,10 +730,31 @@ function clearFilters() {
 .gallery-tabs {
   overflow-x: auto;
   gap: var(--space-24);
+  align-items: stretch;
 }
-.gallery-tabs button {
+.gallery-tabs :deep(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  gap: var(--space-8);
+  min-height: calc(52px * var(--font-scale, 1));
+  box-sizing: border-box;
+  padding: var(--space-12) 0 var(--space-16);
+  line-height: 1.4;
   white-space: nowrap;
+}
+.gallery-tabs :deep(button span) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0;
+  padding: 2px 6px;
+  box-sizing: border-box;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 .games-tools {
   display: flex;
@@ -666,7 +844,82 @@ function clearFilters() {
   background: var(--surface-hover);
   color: var(--text);
 }
-.game-name-dialog [role="alert"] {
+.game-name-dialog [role='alert'] {
   color: var(--danger);
+}
+</style>
+
+<style scoped>
+.gallery-sort-dialog {
+  margin: auto;
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+}
+.gallery-sort-dialog h2 {
+  margin: 12px 0;
+}
+.sort-description {
+  color: var(--muted);
+  font-size: var(--type-small);
+  line-height: 1.7;
+}
+.sort-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0;
+}
+.sort-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 8px 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  background: var(--surface);
+  transition:
+    transform 0.22s ease,
+    border-color 0.22s ease,
+    background 0.22s ease;
+}
+.sort-option input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.sort-option span {
+  grid-column: 2;
+  font-size: calc(11px * var(--font-scale, 1));
+  color: var(--muted);
+}
+.sort-option.chosen {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+}
+.sort-option:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+.sort-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+:global(:root[data-motion='reduced']) .sort-option {
+  transition: none;
+  transform: none;
+}
+@media (max-width: 480px) {
+  .sort-options {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

@@ -80,7 +80,11 @@ export function createApiClient(adapter: DesktopTransport = transport) {
         ? { request_id: requestId }
         : { request_id: requestId, payload };
     const signal = options.signal;
-    if (signal && command !== 'search_metadata')
+    if (
+      signal &&
+      command !== 'search_metadata' &&
+      command !== 'search_metadata_selection'
+    )
       throw new ApiClientError('INVALID_REQUEST', '该操作不支持搜索取消。');
     if (signal?.aborted)
       throw new ApiClientError('CANCELLED', '资料搜索已取消。');

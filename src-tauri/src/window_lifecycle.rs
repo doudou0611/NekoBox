@@ -32,6 +32,10 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     // Intercept natively, including closes before the frontend has subscribed.
     api.prevent_close();
     let app = window.app_handle();
+    if duplicate_instance(app) {
+        app.exit(0);
+        return;
+    }
     let behavior = app
         .try_state::<backend::BackendState>()
         .and_then(|state| {
@@ -54,6 +58,12 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             let _ = window.emit("app:close-requested", ());
         }
     }
+}
+
+pub fn duplicate_instance(app: &tauri::AppHandle) -> bool {
+    app.try_state::<backend::BackendState>().is_some_and(|state| {
+        matches!(&state.0, Err(error) if error.0 == ErrorCode::Conflict && error.1 == "NekoBox 已在运行。")
+    })
 }
 
 #[tauri::command]

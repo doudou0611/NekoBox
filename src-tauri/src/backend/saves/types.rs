@@ -91,5 +91,6 @@ pub(super) struct RestoreJournal {
 }
 #[derive(Default)]
 pub struct SaveManager {
+    pub(super) cloud_previews: std::collections::HashMap<String, super::cloud::Pending>,
     pub(super) previews: std::collections::HashMap<String, PendingPreview>,
 }
