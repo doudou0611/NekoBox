@@ -49,6 +49,9 @@ const legacyPending = ref(false);
 const restoreOptions = computed(() =>
   RESTORE_CATEGORIES.filter((v) => restore.value?.categories.includes(v.value)),
 );
+const fullLibraryRestore = computed(() =>
+  BACKUP_CATEGORIES.every((v) => restoreCategories.value.includes(v.value)),
+);
 const disabled = computed(
   () => !desktop || !loaded.value || busy.value || !!state.value?.running,
 );
@@ -441,6 +444,10 @@ async function download(file_name: string) {
           :options="restoreOptions"
           :disabled="busy"
         />
+        <p v-if="fullLibraryRestore" class="settings-note">
+          完整恢复会以备份替换本机游戏库与个人记录，不叠加游玩时长。HikariField
+          来源随游戏恢复，已有资料不自动补全。
+        </p>
         <div
           v-if="restoreCategories.includes('current_saves')"
           class="preference-fields"

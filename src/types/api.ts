@@ -453,7 +453,9 @@ export interface CommandResults {
   cancel_hikarinagi_login: boolean;
   logout_hikarinagi: HikarinagiAccount;
   confirm_metadata_selection: MatchResult;
-  search_metadata_selection: MetadataCandidate[];
+  search_metadata_selection:
+    | MetadataCandidate[]
+    | { candidates: MetadataCandidate[]; warnings: string[] };
   get_metadata_sources: MetadataConfig;
   save_metadata_sources: MetadataConfig;
   get_vndb_settings: VndbSettings;

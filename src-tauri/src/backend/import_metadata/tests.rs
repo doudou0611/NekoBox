@@ -38,6 +38,7 @@ impl Fixture {
     }
     fn commit_request(&self, preparation_id: Option<String>) -> CommitRequest {
         CommitRequest {
+            game_id: None,
             directory: self.directory.clone(),
             title: "本地文件夹".into(),
             executable_path: Some(format!("{}/game.exe", self.directory)),
@@ -305,6 +306,7 @@ fn repeated_path_is_rejected_but_same_work_adds_an_installation() {
     let merged = commit(
         &f.backend,
         CommitRequest {
+            game_id: None,
             directory: path_text(&other).unwrap(),
             title: "另一个名字".into(),
             executable_path: None,
@@ -324,6 +326,118 @@ fn unmatched_import_is_local_only_and_does_not_require_scraping() {
     assert!(game.metadata.is_empty());
     assert!(game.summary.cover_url.is_none());
     assert_eq!(f.count(), 1);
+}
+
+#[test]
+fn detail_version_binds_to_explicit_work_and_preserves_personal_data() {
+    let f = Fixture::new();
+    let target = f
+        .backend
+        .database()
+        .unwrap()
+        .import_installation(
+            "/existing-version",
+            "Existing work",
+            None,
+            InstallSource::Manual,
+            &[],
+            "fixture",
+        )
+        .unwrap();
+    f.backend
+        .database()
+        .unwrap()
+        .update_game(&super::super::types::UpdateGameRequest {
+            game_id: target.clone(),
+            title: "Custom work".into(),
+            status: crate::domain::protocol::GameStatus::Completed,
+            favorite: true,
+            hidden: false,
+            user_rating: Some(9.0),
+        })
+        .unwrap();
+    let before = f.backend.database().unwrap().get_game(&target).unwrap();
+    let mut request = f.commit_request(None);
+    request.game_id = Some(target.clone());
+    request.title = "Unrelated folder name".into();
+    let added = commit(&f.backend, request).unwrap();
+    assert_eq!(added.summary.id, target);
+    assert_eq!(added.summary.installations.len(), 2);
+    assert_eq!(added.summary.title, before.summary.title);
+    assert_eq!(added.summary.status, before.summary.status);
+    assert!(added.summary.favorite);
+    assert_eq!(added.summary.user_rating, Some(9.0));
+    assert_eq!(
+        added.summary.total_playtime_seconds,
+        before.summary.total_playtime_seconds
+    );
+    assert_eq!(
+        serde_json::to_string(&added.metadata).unwrap(),
+        serde_json::to_string(&before.metadata).unwrap()
+    );
+    assert_eq!(f.count(), 1);
+    let mut duplicate = f.commit_request(None);
+    duplicate.game_id = Some(target.clone());
+    assert!(commit(&f.backend, duplicate).is_err());
+    assert_eq!(
+        f.backend
+            .database()
+            .unwrap()
+            .get_game(&target)
+            .unwrap()
+            .summary
+            .installations
+            .len(),
+        2
+    );
+    let install = added
+        .summary
+        .installations
+        .iter()
+        .find(|i| i.absolute_path == f.directory)
+        .unwrap();
+    f.backend
+        .database()
+        .unwrap()
+        .remove_installation(&install.id)
+        .unwrap();
+    let mut restore = f.commit_request(None);
+    restore.game_id = Some(target);
+    let restored = commit(&f.backend, restore).unwrap();
+    assert!(restored
+        .summary
+        .installations
+        .iter()
+        .any(|i| i.id == install.id));
+    assert_eq!(restored.summary.installations.len(), 2);
+}
+
+#[test]
+fn detail_version_rejects_foreign_paths_missing_work_and_scraped_identity() {
+    let f = Fixture::new();
+    let existing = commit(&f.backend, f.commit_request(None)).unwrap();
+    let other = f
+        .backend
+        .database()
+        .unwrap()
+        .import_installation(
+            "/other",
+            "Other work",
+            None,
+            InstallSource::Manual,
+            &[],
+            "fixture",
+        )
+        .unwrap();
+    for target in [&other, "missing"] {
+        let mut request = f.commit_request(None);
+        request.game_id = Some(target.into());
+        assert!(commit(&f.backend, request).is_err());
+    }
+    let mut request = f.commit_request(Some("not-allowed".into()));
+    request.game_id = Some(existing.summary.id);
+    assert!(commit(&f.backend, request).is_err());
+    assert_eq!(f.count(), 2);
 }
 
 #[test]

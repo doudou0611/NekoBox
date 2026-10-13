@@ -198,6 +198,36 @@ pub(crate) fn remaining(b: &Backend) -> std::time::Duration {
 }
 
 pub fn search(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCandidate>> {
+    let report = search_report(b, q)?;
+    if report.candidates.is_empty() {
+        if let Some(error) = report.failure {
+            return Err(error);
+        }
+    }
+    Ok(report.candidates)
+}
+#[derive(Serialize)]
+pub struct SearchReport {
+    pub candidates: Vec<MetadataCandidate>,
+    pub warnings: Vec<String>,
+    #[serde(skip)]
+    failure: Option<ServiceError>,
+}
+fn source_warning(provider: &str, error: &ServiceError) -> String {
+    let label = match provider {
+        "hikarinagi" => "Hikarinagi",
+        "ymgal" => "月幕 Galgame",
+        "bangumi" => "Bangumi",
+        "vndb" => "VNDB",
+        _ => provider,
+    };
+    if error.1.contains("超时") || error.1.to_lowercase().contains("timed out") {
+        format!("{label}：来源等待超时，已跳过该源。")
+    } else {
+        format!("{label}：{}", error.1)
+    }
+}
+pub(crate) fn search_report(b: &Backend, q: &SearchMetadataRequest) -> Result<SearchReport> {
     b.ensure_search_active()?;
     let mut snapshot = b.clone();
     snapshot.metadata_snapshot = Some(get(b)?);
@@ -236,32 +266,40 @@ pub fn search(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCand
         .collect::<Vec<_>>();
     let mut result = vec![];
     let mut failure = None;
+    let mut warnings = vec![];
     let fetched = std::thread::scope(|scope| {
         let jobs = providers
             .into_iter()
             .map(|provider| {
-                scope.spawn(move || {
-                    b.ensure_search_active()?;
-                    if let Some(id) = &b.import_batch {
-                        import_metadata::batch_config(b, id)?;
-                    }
-                    search_one(
-                        b,
-                        &SearchMetadataRequest {
-                            manual: false,
-                            batch_id: None,
-                            query: q.query.clone(),
-                            providers: vec![provider],
-                            cache: q.cache,
-                        },
-                    )
-                })
+                let label = provider.clone();
+                (
+                    label,
+                    scope.spawn(move || {
+                        b.ensure_search_active()?;
+                        if let Some(id) = &b.import_batch {
+                            import_metadata::batch_config(b, id)?;
+                        }
+                        search_one(
+                            b,
+                            &SearchMetadataRequest {
+                                manual: false,
+                                batch_id: None,
+                                query: q.query.clone(),
+                                providers: vec![provider],
+                                cache: q.cache,
+                            },
+                        )
+                    }),
+                )
             })
             .collect::<Vec<_>>();
         jobs.into_iter()
-            .map(|job| {
-                job.join()
-                    .unwrap_or_else(|_| Err(invalid("刮削来源任务异常。")))
+            .map(|(provider, job)| {
+                (
+                    provider,
+                    job.join()
+                        .unwrap_or_else(|_| Err(invalid("刮削来源任务异常。"))),
+                )
             })
             .collect::<Vec<_>>()
     });
@@ -269,18 +307,20 @@ pub fn search(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCand
     if let Some(id) = &b.import_batch {
         import_metadata::batch_config(b, id)?;
     }
-    for items in fetched {
+    for (provider, items) in fetched {
         match items {
             Ok(items) => result.extend(items),
-            Err(e) => failure = Some(e),
+            Err(e) => {
+                warnings.push(source_warning(&provider, &e));
+                failure = Some(e);
+            }
         }
     }
-    if result.is_empty() {
-        if let Some(e) = failure {
-            return Err(e);
-        }
-    }
-    Ok(result)
+    Ok(SearchReport {
+        candidates: result,
+        warnings,
+        failure,
+    })
 }
 fn exact(value: &str) -> String {
     value
@@ -582,13 +622,15 @@ fn confirm_erased(
         if let Some(id) = &stage.import_batch {
             import_metadata::batch_config(&stage, id)?;
         }
+        let mut selection_failed = false;
         let selected = if let Some(outcomes) = &parallel {
             if let Some(Err(e)) = outcomes
                 .get(&provider)
                 .filter(|o| o.remote.is_none())
                 .map(|o| &o.result)
             {
-                warnings.push(format!("{provider}：{}", e.1));
+                warnings.push(source_warning(&provider, e));
+                selection_failed = true;
                 failure = Some(e.clone());
             }
             outcomes
@@ -667,7 +709,8 @@ fn confirm_erased(
                         }
                     }
                     Err(e) => {
-                        warnings.push(format!("{provider}：{}", e.1));
+                        warnings.push(source_warning(&provider, &e));
+                        selection_failed = true;
                         failure = Some(e);
                         break;
                     }
@@ -677,7 +720,9 @@ fn confirm_erased(
         };
         let Some(selected) = selected else {
             skipped.push(provider.clone());
-            warnings.push(format!("{provider}：未找到唯一的同作品匹配，未补充资料。"));
+            if !selection_failed {
+                warnings.push(format!("{provider}：未找到唯一的同作品匹配，未补充资料。"));
+            }
             continue;
         };
         let before = stage.database()?.metadata_binding_revision(
@@ -706,7 +751,10 @@ fn confirm_erased(
         let fetched = match fetched {
             Ok(r) => r,
             Err(e) if fresh => {
-                warnings.push(format!("{provider}：{}", e.1));
+                warnings.push(format!(
+                    "{} 已获取资料已保留。",
+                    source_warning(&provider, &e)
+                ));
                 MatchResult {
                     game_id: q.game_id.clone(),
                     provider: provider.clone(),
@@ -718,7 +766,7 @@ fn confirm_erased(
                 }
             }
             Err(e) => {
-                warnings.push(format!("{provider}：{}", e.1));
+                warnings.push(source_warning(&provider, &e));
                 failure = Some(e);
                 skipped.push(provider.clone());
                 continue;
@@ -775,7 +823,13 @@ fn confirm_erased(
             supplementation_message: None,
             cover_message: None,
         },
-        None => return Err(failure.unwrap_or_else(missing)),
+        None => {
+            let mut error = failure.unwrap_or_else(missing);
+            if !warnings.is_empty() {
+                error.1 = "所有选中来源均未获取到可用资料，原有资料已保留。";
+            }
+            return Err(error);
+        }
     };
     let refreshed = stage.database()?.get_game(&q.game_id)?;
     let mut final_orders = config.orders();

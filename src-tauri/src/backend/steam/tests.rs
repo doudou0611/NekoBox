@@ -182,6 +182,7 @@ fn steam_preparation_is_isolated_and_commit_preserves_primary_metadata_and_ident
     assert!(import_metadata::commit(
         &b,
         import_metadata::CommitRequest {
+            game_id: None,
             directory: directory.clone(),
             title: "wrong channel".into(),
             executable_path: None,

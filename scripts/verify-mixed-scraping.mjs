@@ -85,7 +85,10 @@ try {
             return new Promise((resolve) => {
               window.finishSearch = () => resolve(ok(data));
             });
-          return ok(data);
+          return ok({
+            candidates: data,
+            warnings: ['Hikarinagi：来源等待超时，已跳过该源。'],
+          });
         }
         if (command === 'confirm_metadata_selection')
           return ok({
@@ -94,6 +97,7 @@ try {
             remote_id: '31147',
             matched_at: '',
             cover_message: '封面已缓存。',
+            supplementation_message: 'Hikarinagi：来源等待超时，已跳过该源。',
           });
         if (command === 'get_game_detail')
           return ok({
@@ -126,6 +130,7 @@ try {
   await page.goto(`${base}/__mixed_test`);
   await page.getByRole('heading', { name: '刮削器与混合策略' }).waitFor();
   const settings = page.locator('#metadata-settings');
+  await page.locator('.settings-section-toggle').click();
   assert.equal(await settings.locator('.provider-card').count(), 0);
   await settings
     .getByLabel('每个来源最长等待', { exact: true })
@@ -135,6 +140,11 @@ try {
       (seconds) => seconds === 30,
     ),
   );
+  await settings
+    .locator('.field-row')
+    .filter({ hasText: '简介' })
+    .locator('.field-open')
+    .click();
   await settings
     .getByRole('button', { name: '简介：月幕 Galgame 下移', exact: true })
     .click();
@@ -182,6 +192,11 @@ try {
   await modal.waitFor();
   assert.equal(await modal.locator('[data-source-choice]').count(), 0);
   await modal
+    .locator('.field-row')
+    .filter({ hasText: '简介' })
+    .locator('.field-open')
+    .click();
+  await modal
     .getByRole('button', { name: '简介：Bangumi 下移', exact: true })
     .click();
   await modal
@@ -193,6 +208,11 @@ try {
   let request = await page.evaluate(() =>
     window.calls.findLast((c) => c.command === 'search_metadata_selection'),
   );
+  await modal
+    .getByRole('status')
+    .filter({ hasText: 'Hikarinagi：来源等待超时，已跳过该源。' })
+    .waitFor();
+  assert.equal(await modal.locator('.metadata-error').count(), 1);
   assert.equal(request.payload.field_orders.description[0], 'ymgal');
   assert.equal(
     await page.evaluate(() => JSON.stringify(window.savedConfig)),
@@ -207,6 +227,10 @@ try {
     .getByRole('button', { name: '开始 Mixed 刮削', exact: true })
     .click();
   await modal.waitFor({ state: 'hidden' });
+  await page
+    .getByRole('status')
+    .filter({ hasText: 'Hikarinagi：来源等待超时，已跳过该源。' })
+    .waitFor();
   request = await page.evaluate(() =>
     window.calls.findLast((c) => c.command === 'confirm_metadata_selection'),
   );

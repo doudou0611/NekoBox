@@ -36,6 +36,8 @@ pub struct Preparation {
 }
 #[derive(Deserialize)]
 pub struct CommitRequest {
+    #[serde(default)]
+    pub game_id: Option<String>,
     pub directory: String,
     pub title: String,
     pub executable_path: Option<String>,
@@ -431,6 +433,9 @@ fn commit_with(
     request: CommitRequest,
     steam_app_id: Option<&str>,
 ) -> Result<GameDetail> {
+    if request.game_id.is_some() && (request.preparation_id.is_some() || steam_app_id.is_some()) {
+        return Err(invalid("添加本地版本不接受刮削资料或 Steam 身份。"));
+    }
     let directory = absolute_directory(&request.directory)?;
     let directory_text = path_text(&directory)?;
     let candidates = if steam_app_id.is_some() {
@@ -484,6 +489,13 @@ fn commit_with(
             &request.title,
             app_id,
             prepared,
+        )?
+    } else if let Some(game_id) = request.game_id.as_deref() {
+        backend.database()?.add_local_version(
+            game_id,
+            &directory_text,
+            executable.as_deref(),
+            &candidates,
         )?
     } else {
         backend.database()?.import_prepared(

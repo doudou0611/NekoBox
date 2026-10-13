@@ -1010,7 +1010,7 @@ command!(
 command!(
     search_metadata_selection,
     backend::mixed::SearchRequest,
-    Vec<MetadataCandidate>,
+    backend::metadata_sources::SearchReport,
     |b, q, request_id| {
         let scope = backend::metadata_search::begin(&b, request_id)?;
         backend::mixed::search(&scope.backend, q)

@@ -76,6 +76,7 @@ fn setting_category(key: &str) -> Option<&'static str> {
         || key.starts_with("metadata.priority.")
         || key.starts_with("metadata.generated_title.")
         || key.starts_with("metadata.locked.")
+        || key.starts_with("hikarifield.game.")
     {
         return Some("metadata");
     }
@@ -254,8 +255,10 @@ impl Database {
         } else {
             Vec::new()
         };
-        // Base rows may be replaced only when every linked category is selected.
-        let full = CATEGORIES.iter().all(|c| selected(categories, c));
+        // Current library exports omit legacy save categories, but still replace the library.
+        let full = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .all(|c| selected(categories, c));
         for table in TABLES.into_iter().rev() {
             if ![
                 "games",
@@ -348,6 +351,16 @@ impl Database {
                 "UPDATE collections SET cover_path=? WHERE id=?",
                 rusqlite::params![path, id],
             )?;
+        }
+        if selected(categories, "metadata") {
+            let game_ids = data
+                .tables
+                .get("games")
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_owned))
+                .collect::<Vec<_>>();
+            super::hikarifield::restore_hf_links(&tx, &game_ids)?;
         }
         if tx
             .prepare("PRAGMA foreign_key_check")?
@@ -575,6 +588,163 @@ mod tests {
         db.connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds) VALUES('s','g','i','2026-10-01T00:00:00Z','2026-10-01T00:01:00Z',60)",[]).unwrap();
         db.connection.execute("INSERT INTO notes(id,game_id,title,content_markdown) VALUES('n','g','Personal','Private notes')",[]).unwrap();
         db
+    }
+    fn hf_app() -> crate::backend::hikarifield::App {
+        serde_json::from_value(serde_json::json!({
+            "id": 7, "tag": "fixture", "name": "Original", "have": 1, "released": 1,
+        }))
+        .unwrap()
+    }
+    #[test]
+    fn portable_restore_replaces_other_machine_and_keeps_hf_identity_and_playtime() {
+        let mut source = fixture();
+        let app = hf_app();
+        assert!(!source.import_hf_app(10, &app, None).unwrap());
+        source
+            .connection
+            .execute(
+                "UPDATE games SET title='Custom title',status='completed' WHERE id='g'",
+                [],
+            )
+            .unwrap();
+        let categories = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>();
+        let data = source.export_application_data(&categories).unwrap();
+        assert!(serde_json::to_string(&data)
+            .unwrap()
+            .contains("hikarifield.game.g"));
+        let mut target = Database::in_memory().unwrap();
+        assert!(target.import_hf_app(10, &app, None).unwrap());
+        target
+            .connection
+            .execute(
+                "INSERT INTO games(id,title,status) VALUES('other','B only','playing')",
+                [],
+            )
+            .unwrap();
+        target.connection.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name) VALUES('b-install','other','C:/b-only','B only')", []).unwrap();
+        target.connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds) VALUES('b-session','other','b-install','2026-10-01T00:00:00Z','2026-10-01T00:03:00Z',180)", []).unwrap();
+        target
+            .put_setting("backup.restore.pending", &"local recovery")
+            .unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        assert_eq!(target.transfer_counts().unwrap().games, 1);
+        assert!(target.get_game("other").is_err());
+        assert_eq!(target.hf_ownership("g").unwrap().owners, vec![10]);
+        assert!(target.hf_entry("g").unwrap().unwrap().metadata_restored);
+        let before = target.get_game("g").unwrap();
+        assert_eq!(before.summary.total_playtime_seconds, 60);
+        let mut updated_app = app.clone();
+        updated_app.name = "New official title".into();
+        for _ in 0..2 {
+            assert!(!target.import_hf_app(10, &updated_app, None).unwrap());
+        }
+        assert!(!target.hf_needs_cover(7).unwrap());
+        let game = target.get_game("g").unwrap();
+        assert_eq!(target.transfer_counts().unwrap().games, 1);
+        assert_eq!(game.summary.title, "Custom title");
+        assert_eq!(
+            game.summary.status,
+            crate::domain::protocol::GameStatus::Completed
+        );
+        assert_eq!(
+            game.summary.total_playtime_seconds,
+            before.summary.total_playtime_seconds
+        );
+        assert_eq!(target.transfer_counts().unwrap().sessions, 1);
+        assert_eq!(game.summary.hikari_field.unwrap().app_id, 7);
+        assert_eq!(
+            target
+                .connection
+                .query_row("SELECT content_markdown FROM notes WHERE id='n'", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "Private notes"
+        );
+        assert_eq!(
+            target
+                .setting::<String>("backup.restore.pending")
+                .unwrap()
+                .as_deref(),
+            Some("local recovery")
+        );
+        assert_eq!(target.connection.query_row("SELECT value_json FROM metadata_records WHERE game_id='g' AND provider='hikarifield' AND field_name='title'", [], |r| r.get::<_, String>(0)).unwrap(), "\"Original\"");
+    }
+    #[test]
+    fn legacy_hf_backup_recovers_identity_from_metadata_without_title_matching() {
+        let mut source = fixture();
+        let app = hf_app();
+        source.import_hf_app(10, &app, None).unwrap();
+        source
+            .connection
+            .execute("UPDATE games SET title='Renamed beyond recognition'", [])
+            .unwrap();
+        let categories = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>();
+        let mut data = source.export_application_data(&categories).unwrap();
+        data.tables
+            .get_mut("settings")
+            .unwrap()
+            .retain(|r| !r["key"].as_str().unwrap().starts_with("hikarifield.game."));
+        let mut target = Database::in_memory().unwrap();
+        target.import_hf_app(10, &app, None).unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        assert_eq!(target.hf_entry("g").unwrap().unwrap().app_id, 7);
+        assert!(target.hf_ownership("g").unwrap().owners.is_empty());
+        assert!(!target.import_hf_app(10, &app, None).unwrap());
+        assert_eq!(target.hf_ownership("g").unwrap().owners, vec![10]);
+        assert_eq!(target.transfer_counts().unwrap().games, 1);
+        assert_eq!(
+            target.get_game("g").unwrap().summary.title,
+            "Renamed beyond recognition"
+        );
+    }
+    #[test]
+    fn raw_database_import_marks_even_locked_hf_games_as_restored() {
+        let mut source = fixture();
+        source.import_hf_app(10, &hf_app(), None).unwrap();
+        source.put_setting("metadata.locked.g", &true).unwrap();
+        source.sanitize_import().unwrap();
+        assert!(source.hf_entry("g").unwrap().unwrap().metadata_restored);
+        assert!(!source.import_hf_app(10, &hf_app(), None).unwrap());
+        assert_eq!(source.transfer_counts().unwrap().games, 1);
+    }
+    #[test]
+    fn conflicting_legacy_hf_ids_roll_back_library_replacement() {
+        let mut source = fixture();
+        source.import_hf_app(10, &hf_app(), None).unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('duplicate','Another title')",
+                [],
+            )
+            .unwrap();
+        source.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json) VALUES('duplicate-title','duplicate','hikarifield','7','title','\"Another title\"')", []).unwrap();
+        let categories = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>();
+        let data = source.export_application_data(&categories).unwrap();
+        let mut target = Database::in_memory().unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('original','B original')",
+                [],
+            )
+            .unwrap();
+        assert!(target.restore_application_data(&data, &categories).is_err());
+        assert_eq!(target.transfer_counts().unwrap().games, 1);
+        assert_eq!(
+            target.get_game("original").unwrap().summary.title,
+            "B original"
+        );
+        assert!(target.get_game("g").is_err());
     }
     #[test]
     fn metadata_lock_round_trips_with_metadata_backup_only() {

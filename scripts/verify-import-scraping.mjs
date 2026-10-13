@@ -29,6 +29,9 @@ try {
     'single-double-click',
     'single-failure',
     'single-cancel',
+    'single-local',
+    'single-local-search',
+    'single-local-selected',
   ]) {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 1100 },
@@ -166,7 +169,10 @@ try {
               };
             } else if (command === 'search_metadata') {
               const provider = request.payload.providers[0];
-              if (scenario === 'single-cancel')
+              if (
+                scenario === 'single-cancel' ||
+                scenario === 'single-local-search'
+              )
                 await new Promise((resolve) => {
                   window.finishSearch = resolve;
                 });
@@ -187,6 +193,7 @@ try {
                   cached: false,
                 },
               ];
+              if (scenario === 'single-local') data = [];
             } else if (command === 'prepare_import_metadata') {
               if (scenario === 'single-failure' && !window.failedOnce) {
                 window.failedOnce = true;
@@ -265,6 +272,7 @@ try {
     );
     await page.goto(`${base}/__import_workflow_test`);
     if (scenario === 'settings') {
+      await page.locator('.settings-section-toggle').click();
       await page.getByLabel('VNDB API Token').fill('fixture-private-token');
       await page.getByRole('button', { name: '保存并测试 VNDB' }).click();
       await page
@@ -319,6 +327,53 @@ try {
         assert(requests.some((r) => r.command === 'cancel_import_batch'));
         assert(requests.some((r) => r.command === 'cancel_metadata_search'));
         assert(!requests.some((r) => r.command === 'import_prepared_game'));
+        assert.equal(await page.locator('dialog[open]').count(), 0);
+      } else if (scenario.startsWith('single-local')) {
+        if (scenario === 'single-local-search')
+          await page.waitForFunction(
+            () => typeof window.finishSearch === 'function',
+          );
+        else if (scenario === 'single-local-selected') {
+          await single.locator('.single-candidate').first().waitFor();
+          await single.locator('.single-candidate').first().click();
+        } else await single.locator('.manual-empty').waitFor();
+        const direct = single.getByRole('button', {
+          name: '不刮削直接导入',
+          exact: true,
+        });
+        await direct.click();
+        await single
+          .getByRole('alert')
+          .filter({ hasText: '启动入口' })
+          .waitFor();
+        assert(
+          !(await page.evaluate(() =>
+            window.requests.some((r) => r.command === 'import_prepared_game'),
+          )),
+        );
+        await single.getByLabel('单个游戏搜索名称').fill('自定义本地作品');
+        await single
+          .locator('.single-launch select')
+          .selectOption('C:/fixture/game0/game.exe');
+        await single.screenshot({ path: resolve(evidence, `${scenario}.png`) });
+        await direct.click();
+        await single.waitFor({ state: 'hidden' });
+        if (scenario === 'single-local-search') {
+          await page.evaluate(() => window.finishSearch());
+          await page.waitForTimeout(100);
+        }
+        const requests = await page.evaluate(() => window.requests);
+        const imported = requests.filter(
+          (r) => r.command === 'import_prepared_game',
+        );
+        assert.equal(imported.length, 1);
+        assert.equal(imported[0].payload.preparation_id, null);
+        assert.equal(imported[0].payload.title, '自定义本地作品');
+        assert.equal(
+          imported[0].payload.executable_path,
+          'C:/fixture/game0/game.exe',
+        );
+        assert(!requests.some((r) => r.command === 'prepare_import_metadata'));
         assert.equal(await page.locator('dialog[open]').count(), 0);
       } else {
         await single.locator('.single-candidate').first().waitFor();

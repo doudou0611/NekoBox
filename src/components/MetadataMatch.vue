@@ -71,6 +71,7 @@ const busy = ref(false);
 const error = ref('');
 const confirming = ref('');
 const message = ref('');
+const warning = ref('');
 const searched = ref(false);
 let searchVersion = 0;
 let disposed = false;
@@ -111,6 +112,7 @@ async function openSearch() {
   planKey.value += 1;
   candidates.value = [];
   error.value = '';
+  warning.value = '';
   searched.value = false;
   const openedVersion = searchVersion;
   await nextTick();
@@ -135,6 +137,7 @@ async function search() {
 
   busy.value = true;
   error.value = '';
+  warning.value = '';
   searched.value = false;
   candidates.value = [];
   const version = ++searchVersion;
@@ -153,7 +156,8 @@ async function search() {
       gameId === props.gameId &&
       dialog.value?.open
     ) {
-      candidates.value = found;
+      candidates.value = Array.isArray(found) ? found : found.candidates;
+      warning.value = Array.isArray(found) ? '' : found.warnings.join('；');
       searched.value = true;
     }
   } catch (cause) {
@@ -181,9 +185,8 @@ async function confirm(candidate: MetadataCandidate) {
     if (disposed || gameId !== props.gameId) return;
     await loadDetail(gameId);
     if (disposed || gameId !== props.gameId) return;
-    message.value = [match.cover_message, match.supplementation_message]
-      .filter(Boolean)
-      .join('；');
+    message.value = match.cover_message ?? '';
+    warning.value = match.supplementation_message ?? '';
     notify(`已通过 Mixed 更新资料：${candidate.title}。`);
     close();
   } catch (cause) {
@@ -205,6 +208,7 @@ watch(
     query.value = props.title;
     candidates.value = [];
     message.value = '';
+    warning.value = '';
     error.value = '';
   },
 );
@@ -260,6 +264,9 @@ onBeforeUnmount(() => {
     </p>
     <p v-if="message" role="status" class="metadata-disclosure">
       {{ message }}
+    </p>
+    <p v-if="warning && !dialog?.open" role="status" class="metadata-error">
+      {{ warning }}
     </p>
     <Teleport to="body"
       ><dialog
@@ -338,6 +345,7 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="busy" role="status">正在按本次 Mixed 方案搜索…</p>
         <p v-if="error" class="metadata-error" role="alert">{{ error }}</p>
+        <p v-if="warning" class="metadata-error" role="status">{{ warning }}</p>
         <p v-if="searched && !candidates.length">
           本次来源没有找到候选作品，可以调整顺序或关键词。
         </p>

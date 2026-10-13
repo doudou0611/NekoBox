@@ -152,6 +152,16 @@ impl Database {
         )?;
         self.connection.execute("DELETE FROM settings WHERE key LIKE 'backup.uploaded.%' OR key IN ('backup.history','backup.last_auto','backup.last_attempt')",[])?;
         self.recover_interrupted()?;
+        let game_ids = {
+            let mut stmt = self.connection.prepare("SELECT id FROM games")?;
+            let ids = stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            ids
+        };
+        let tx = self.connection.transaction()?;
+        super::hikarifield::restore_hf_links(&tx, &game_ids)?;
+        tx.commit()?;
         Ok(())
     }
     pub fn restore_verified_snapshot(&mut self, source: &Self) -> Result<()> {

@@ -444,6 +444,20 @@ async function confirmSingleImport() {
   if (run === scrape_generation) await confirmReview();
 }
 
+async function importSingleWithoutScraping() {
+  const item = single_item.value;
+  if (!item || isImported(item) || busy.value || review_loading.value) return;
+  if (unresolved_count.value) {
+    error.value = '请先选择这个游戏的启动入口。';
+    return;
+  }
+  cancelManualSearch();
+  resetMatch(item);
+  item.search_name =
+    manual_query.value.trim() || item.preview?.folder_name || item.search_name;
+  await confirmReview();
+}
+
 async function chooseDirectory() {
   error.value = '';
   if (!desktop) {
@@ -1375,6 +1389,19 @@ onUnmounted(() => {
             @click="cancelImport"
           >
             取消
+          </button>
+          <button
+            type="button"
+            class="secondary-button"
+            :disabled="
+              busy ||
+              review_loading ||
+              !single_item ||
+              !!single_item.preview?.existing_game_id
+            "
+            @click="importSingleWithoutScraping"
+          >
+            不刮削直接导入
           </button>
           <button
             type="submit"

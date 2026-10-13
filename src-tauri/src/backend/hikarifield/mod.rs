@@ -82,11 +82,15 @@ pub struct Depot {
 pub struct Ownership {
     pub owners: Vec<u64>,
     pub app: App,
+    #[serde(default)]
+    pub metadata_restored: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LibraryEntry {
     pub app_id: u64,
     pub released: bool,
+    #[serde(default)]
+    pub metadata_restored: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Credential {

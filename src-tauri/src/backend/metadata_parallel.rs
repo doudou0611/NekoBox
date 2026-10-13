@@ -85,8 +85,14 @@ pub(crate) fn merge(
     outcome: Outcome,
 ) -> Result<MatchResult> {
     b.ensure_search_active()?;
+    // Fetch deadlines govern new work, not already completed source snapshots.
+    let snapshot = outcome
+        .backend
+        .db
+        .lock()
+        .map_err(|_| invalid("刮削结果暂时无法读取。"))?;
     b.database()?
-        .merge_metadata_provider(game, provider, &*outcome.backend.database()?)?;
+        .merge_metadata_provider(game, provider, &snapshot)?;
     outcome.result
 }
 
@@ -234,6 +240,43 @@ mod tests {
             .1
             .contains("等待超时"));
         assert!(outputs["vndb"].result.is_ok());
+        merge(&f.b, &f.game, "vndb", outputs.remove("vndb").unwrap()).unwrap();
+        assert_eq!(
+            f.b.database()
+                .unwrap()
+                .get_game(&f.game)
+                .unwrap()
+                .description
+                .as_deref(),
+            Some("vndb summary")
+        );
+    }
+    #[test]
+    fn completed_source_survives_waiting_past_its_deadline_for_another_source() {
+        let f = Fixture::new();
+        let mut config = metadata_sources::get(&f.b).unwrap();
+        config.source_timeouts.insert("bangumi".into(), 1);
+        config.source_timeouts.insert("vndb".into(), 1);
+        metadata_sources::save(&f.b, config).unwrap();
+        let mut outputs = gather(
+            &f.b,
+            &["bangumi".into(), "vndb".into()],
+            |worker, provider| {
+                if provider == "bangumi" {
+                    std::thread::sleep(Duration::from_millis(1100));
+                }
+                (
+                    Some("1".into()),
+                    worker
+                        .ensure_search_active()
+                        .and_then(|_| fetched(worker, &f.game, provider)),
+                )
+            },
+        )
+        .unwrap();
+        assert!(outputs["bangumi"].result.is_err());
+        assert!(outputs["vndb"].result.is_ok());
+        assert!(outputs["vndb"].backend.ensure_search_active().is_err());
         merge(&f.b, &f.game, "vndb", outputs.remove("vndb").unwrap()).unwrap();
         assert_eq!(
             f.b.database()

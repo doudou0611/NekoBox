@@ -178,6 +178,7 @@ try {
   window.saveLocalRates=()=>{local.records['rates-test']={...local.records['rates-test'],favorite:true,status:'completed'};};
   window.stripRatesMetadata=()=>{const {metadata,...summary}=local.records['rates-test']; local.records['rates-test']=summary;};
   window.setRatesMetadata=metadata=>{local.records['rates-test']={...local.records['rates-test'],metadata};};
+  window.setLocalScore=source_rating=>{local.records['rates-test']={...local.records['rates-test'],source_rating,user_rating:9.9};};
   const router=createRouter({history:createMemoryHistory(),routes:[{path:'/games/:game_id',component:Detail}]}); await router.push('/games/rates-test'); await router.isReady();
   createApp(RouterView).use(router).mount('#test-root');
   </script></body></html>`,
@@ -448,12 +449,22 @@ try {
     window.ratesMode = 'unbound';
     window.rebindRates();
   });
-  await wall.getByText(/尚未匹配 Hikarinagi/).waitFor();
-  assert.equal(await wall.locator('.wall-rating').count(), 0);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      'false',
+  );
+  assert.equal(await wall.locator('.wall-rating').count(), 1);
+  assert.equal(await wall.locator('.wall-rating strong').innerText(), '—');
   await page.evaluate(() => (window.ratesMode = 'error'));
   await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await wall.getByRole('alert').waitFor();
-  assert.equal(await wall.locator('.wall-rating').count(), 0);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      'false',
+  );
+  assert.equal(await wall.getByRole('alert').count(), 0);
+  assert.equal(await wall.locator('.wall-rating').count(), 1);
   await page.evaluate(() => {
     window.ratesMode = 'normal';
     window.ratesFixture = {
@@ -483,7 +494,11 @@ try {
     };
   });
   await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await wall.getByText('0 人评分', { exact: true }).waitFor();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      'false',
+  );
   assert.equal(await wall.locator('.wall-rating strong').innerText(), '—');
   assert.equal(
     await wall.locator('.wall-histogram,.wall-statuses,.wall-keywords').count(),
@@ -588,8 +603,36 @@ try {
   await wall.getByText(/来源：VNDB/).waitFor();
   assert.equal(await wall.locator('.wall-rating strong').innerText(), '8.1');
   await page.evaluate(() => window.setRatesMetadata([]));
-  await wall.getByText(/尚未匹配 Hikarinagi/).waitFor();
-  assert.equal(await wall.locator('.wall-rating').count(), 0);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      'false',
+  );
+  assert.equal(await wall.locator('.wall-rating').count(), 1);
+  const extras =
+    '.wall-empty,.wall-error,.wall-rater-count,.wall-histogram,.wall-rating-action,.wall-statuses,.wall-keywords,.wall-source';
+  assert.equal(await wall.locator(extras).count(), 0);
+  const localReadCount = await readCount();
+  await page.evaluate(() => {
+    window.setRatesMetadata([]);
+    window.setLocalScore(8.4);
+  });
+  await page.waitForFunction(
+    () => document.querySelector('.wall-rating strong')?.textContent === '8.4',
+  );
+  assert.equal(await wall.locator('.wall-stars .filled').count(), 8);
+  assert.equal(await wall.locator(extras).count(), 0);
+  assert.equal(await readCount(), localReadCount);
+  await wall.screenshot({ path: resolve(evidence, 'local-score-only.png') });
+  await page.evaluate(() => window.setLocalScore(0));
+  await page.waitForFunction(
+    () => document.querySelector('.wall-rating strong')?.textContent === '0.0',
+  );
+  assert.equal(await wall.locator('.wall-stars .filled').count(), 0);
+  await page.evaluate(() => window.setLocalScore(null));
+  await page.waitForFunction(
+    () => document.querySelector('.wall-rating strong')?.textContent === '—',
+  );
   const requests = await page.evaluate(() => window.ratesRequests);
   assert(
     requests.some(

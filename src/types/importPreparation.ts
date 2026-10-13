@@ -19,6 +19,7 @@ export interface PrepareImportRequest {
   remote_id: string;
 }
 export interface CommitImportRequest {
+  game_id?: string;
   directory: string;
   title: string;
   executable_path: string | null;

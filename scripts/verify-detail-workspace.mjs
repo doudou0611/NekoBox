@@ -176,7 +176,14 @@ try {
           data = { running: false };
         else if (command === 'get_installation')
           data = f.installations.find((item) => item.id === q.install_id);
-        else if (command === 'update_game_metadata') {
+        else if (command === 'replace_game_tags') {
+          if (f.failTags) return failure('隔离测试：标签保存失败');
+          data = f.summary.tags = q.tag_names.map((name) => ({
+            id: `tag-${name}`,
+            name,
+            color: null,
+          }));
+        } else if (command === 'update_game_metadata') {
           if (f.failSave)
             return failure('隔离测试：后台资料已变化，请重新载入后再保存。');
           for (const [key, value] of Object.entries(q.changes)) {
@@ -284,6 +291,75 @@ try {
     (await page.locator('.workspace-source').innerText()).includes('7788'),
   );
   await description.fill('我的未保存简介');
+  const tagInput = page.getByRole('textbox', {
+    name: '输入手动标签',
+    exact: true,
+  });
+  await tagInput.fill('手动收藏');
+  await tagInput.dispatchEvent('keydown', {
+    key: 'Enter',
+    code: 'Enter',
+    isComposing: true,
+  });
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.fixture.commands.filter((c) => c.command === 'replace_game_tags')
+          .length,
+    ),
+    0,
+  );
+  await tagInput.press('Enter');
+  await page
+    .getByRole('button', { name: '删除标签 手动收藏', exact: true })
+    .waitFor();
+  await page.waitForFunction(
+    () => !document.querySelector('.manual-tag-input').disabled,
+  );
+  assert.equal(await tagInput.inputValue(), '');
+  assert.equal(await description.inputValue(), '我的未保存简介');
+  await page
+    .locator('.detail-tags')
+    .getByText('手动收藏', { exact: true })
+    .waitFor();
+  await page
+    .locator('[data-info-section="metadata"]')
+    .screenshot({ path: resolve(evidence, 'manual-tags-dark.png') });
+  await tagInput.fill('手动收藏');
+  await tagInput.press('Enter');
+  await page
+    .getByRole('alert')
+    .filter({ hasText: '这个标签已经添加了' })
+    .waitFor();
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.fixture.commands.filter((c) => c.command === 'replace_game_tags')
+          .length,
+    ),
+    1,
+  );
+  await page.evaluate(() => (window.fixture.failTags = true));
+  await page
+    .getByRole('button', { name: '删除标签 手动收藏', exact: true })
+    .click();
+  await page.getByRole('alert').filter({ hasText: '标签保存失败' }).waitFor();
+  assert.equal(await page.locator('.manual-tag-chip').count(), 1);
+  await page.evaluate(() => (window.fixture.failTags = false));
+  await page
+    .getByRole('button', { name: '删除标签 手动收藏', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: '删除标签 手动收藏', exact: true })
+    .waitFor({ state: 'hidden' });
+  assert.equal(await description.inputValue(), '我的未保存简介');
+  assert.equal(
+    await page
+      .locator('.detail-tags')
+      .getByText('手动收藏', { exact: true })
+      .count(),
+    0,
+  );
   await page.getByText('有未保存的修改', { exact: true }).waitFor();
   await page.evaluate(async () => {
     window.fixture.summary.developer = '新刮削开发商';
@@ -829,6 +905,7 @@ try {
     checks: [
       'ordered tabs/cards',
       'automatic metadata + dirty draft merge',
+      'manual tags add/remove, IME composition, duplicate and failure retention',
       'optimistic payload + failed save preserves text',
       'linked detail title',
       'lock fields and manual scraping, scan independent',

@@ -30,6 +30,11 @@ pub(crate) struct MetadataSnapshot {
     pub fields: Vec<PreparedField>,
     pub aliases: Vec<(String, String, String)>,
 }
+enum ImportTarget<'a> {
+    Automatic,
+    Steam(&'a str),
+    Existing(&'a str),
+}
 impl Database {
     pub(crate) fn prepared_import_target(
         &self,
@@ -95,7 +100,32 @@ impl Database {
         candidates: &[ExecutableCandidate],
         snapshot: Option<&MetadataSnapshot>,
     ) -> Result<GameDetail> {
-        self.import_prepared_with(directory, title, executable, candidates, snapshot, None)
+        self.import_prepared_with(
+            directory,
+            title,
+            executable,
+            candidates,
+            snapshot,
+            ImportTarget::Automatic,
+        )
+    }
+
+    pub(crate) fn add_local_version(
+        &mut self,
+        game_id: &str,
+        directory: &str,
+        executable: Option<&str>,
+        candidates: &[ExecutableCandidate],
+    ) -> Result<GameDetail> {
+        let title = self.get_game(game_id)?.summary.title;
+        self.import_prepared_with(
+            directory,
+            &title,
+            executable,
+            candidates,
+            None,
+            ImportTarget::Existing(game_id),
+        )
     }
 
     pub(crate) fn import_prepared_steam(
@@ -105,7 +135,14 @@ impl Database {
         app_id: &str,
         snapshot: Option<&MetadataSnapshot>,
     ) -> Result<GameDetail> {
-        self.import_prepared_with(directory, title, None, &[], snapshot, Some(app_id))
+        self.import_prepared_with(
+            directory,
+            title,
+            None,
+            &[],
+            snapshot,
+            ImportTarget::Steam(app_id),
+        )
     }
 
     fn import_prepared_with(
@@ -115,8 +152,13 @@ impl Database {
         executable: Option<&str>,
         candidates: &[ExecutableCandidate],
         snapshot: Option<&MetadataSnapshot>,
-        steam_app_id: Option<&str>,
+        identity: ImportTarget<'_>,
     ) -> Result<GameDetail> {
+        let (steam_app_id, explicit_game) = match identity {
+            ImportTarget::Automatic => (None, None),
+            ImportTarget::Steam(id) => (Some(id), None),
+            ImportTarget::Existing(id) => (None, Some(id)),
+        };
         let title = snapshot.map_or(title, |value| value.title.as_str()).trim();
         if title.is_empty() || title.chars().count() > 200 {
             return Err(backend::invalid("作品名称需要 1～200 个字符。"));
@@ -132,7 +174,11 @@ impl Database {
                 "该路径已在游戏库中，请刷新识别列表。",
             ));
         }
-        let target = super::import_identity::target(&tx, title, snapshot, steam_app_id)?;
+        let target = if let Some(id) = explicit_game {
+            Some(id.to_owned())
+        } else {
+            super::import_identity::target(&tx, title, snapshot, steam_app_id)?
+        };
         if existing
             .as_ref()
             .is_some_and(|(_, game, _)| target.as_ref().is_some_and(|id| id != game))
@@ -165,7 +211,7 @@ impl Database {
         };
         if is_new {
             tx.execute("INSERT INTO games(id,title,title_zh,title_ja,title_en,developer,release_date,description,cover_path,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)", params![game_id,title,snapshot.and_then(|s|s.title_zh.as_deref()),snapshot.and_then(|s|s.title_ja.as_deref()),snapshot.and_then(|s|s.title_en.as_deref()),snapshot.and_then(|s|s.developer.as_deref()),snapshot.and_then(|s|s.release_date.as_deref()),snapshot.and_then(|s|s.description.as_deref()),snapshot.map(|s|s.cover_path.as_str()),status])?;
-        } else {
+        } else if explicit_game.is_none() {
             tx.execute("UPDATE games SET status=CASE WHEN status='pending_confirmation' AND ?1<>'pending_confirmation' THEN ?1 ELSE status END WHERE id=?2", params![status,game_id])?;
         }
         let working_directory = executable

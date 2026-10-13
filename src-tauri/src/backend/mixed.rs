@@ -159,10 +159,7 @@ pub struct SearchRequest {
     pub query: String,
     pub field_orders: BTreeMap<String, Vec<String>>,
 }
-pub fn search(
-    b: &Backend,
-    q: SearchRequest,
-) -> Result<Vec<crate::domain::models::MetadataCandidate>> {
+pub fn search(b: &Backend, q: SearchRequest) -> Result<metadata_sources::SearchReport> {
     let mut config = metadata_sources::get(b)?;
     config.scraper = "mixed".into();
     config.field_orders = q.field_orders;
@@ -178,7 +175,7 @@ pub fn search(
     config.validate()?;
     let mut scope = b.clone();
     scope.metadata_snapshot = Some(config);
-    metadata_sources::search(
+    metadata_sources::search_report(
         &scope,
         &crate::domain::requests::SearchMetadataRequest {
             manual: false,

@@ -45,6 +45,7 @@ pub fn import(b: &Backend, q: ImportRequest) -> Result<ImportResult> {
     let game = import_metadata::commit_steam(
         b,
         import_metadata::CommitRequest {
+            game_id: None,
             directory: local.directory,
             title: local.name,
             executable_path: None,

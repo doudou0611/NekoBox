@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   local,
   api,
@@ -7,6 +7,8 @@ import {
   errorText,
   notify,
   loadDetail,
+  applyGameDetail,
+  refreshLibrary,
   launchInstallation,
 } from '../stores/library';
 import InstallationSelect from './InstallationSelect.vue';
@@ -18,7 +20,10 @@ import GameProcessPicker from './GameProcessPicker.vue';
 import PreviewIcon from './preview/PreviewIcon.vue';
 import { launchEnvironment } from '../services/detailWorkspace';
 import type { RunningProcess } from '../types/detailWorkspace';
-import type { InstallationDetails } from '../types/local';
+import type {
+  InstallationDetails,
+  ImportPreviewCandidate,
+} from '../types/local';
 const isSteam = computed(() => detail.value?.source === 'steam');
 // eslint-disable-next-line vue/prop-name-casing -- Existing detail component uses IPC naming.
 const props = defineProps<{ game_id: string }>();
@@ -47,6 +52,12 @@ const error = ref(''),
   processMessage = ref('');
 const removing = ref(false);
 const removeConfirm = ref(false);
+const adding = ref(false);
+const addDialog = ref<HTMLDialogElement>();
+const addPreview = ref<ImportPreviewCandidate | null>(null);
+const addExecutable = ref('');
+const addError = ref('');
+let disposed = false;
 const selectedOption = computed(() =>
   installationOptions(game.value?.installations ?? []).find(
     (item) => item.value === selected.value,
@@ -115,7 +126,92 @@ watch(
   },
   { immediate: true },
 );
-onBeforeUnmount(() => version++);
+onBeforeUnmount(() => {
+  version++;
+  disposed = true;
+  addDialog.value?.close();
+});
+async function chooseVersion() {
+  if (!desktop || adding.value || busy.value || removing.value) return;
+  const gameId = props.game_id;
+  adding.value = true;
+  addError.value = '';
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const path = await open({
+      directory: true,
+      multiple: false,
+      title: '选择要添加的游戏版本文件夹',
+    });
+    if (typeof path !== 'string' || disposed || props.game_id !== gameId)
+      return;
+    const preview = await api('preview_import', {
+      roots: [path],
+      follow_symlinks: false,
+      single_directory: true,
+    });
+    if (disposed || props.game_id !== gameId) return;
+    const item = preview.items[0];
+    if (preview.items.length !== 1 || !item)
+      throw new Error('所选文件夹没有可导入的游戏文件。');
+    if (item.existing_game_id) {
+      addError.value =
+        item.existing_game_id === gameId
+          ? '这个文件夹已是当前游戏的安装版本，无需重复添加。'
+          : '这个文件夹已属于另一部作品，不能重复添加。';
+      return;
+    }
+    addPreview.value = item;
+    addExecutable.value =
+      item.selected_executable ||
+      (item.executables.length === 1 ? item.executables[0]!.path : '');
+    if (item.executables.length > 1) {
+      await nextTick();
+      addDialog.value?.showModal();
+    } else {
+      await commitVersion(gameId);
+    }
+  } catch (cause) {
+    if (!disposed && props.game_id === gameId)
+      addError.value = errorText(cause);
+  } finally {
+    adding.value = false;
+  }
+}
+async function commitVersion(gameId = props.game_id) {
+  const item = addPreview.value;
+  if (!item || disposed || gameId !== props.game_id) return;
+  if (item.executables.length > 1 && !addExecutable.value) {
+    addError.value = '请先选择这个版本的启动程序。';
+    return;
+  }
+  adding.value = true;
+  addError.value = '';
+  try {
+    const result = await api('import_prepared_game', {
+      game_id: gameId,
+      directory: item.directory,
+      title: game.value?.title ?? item.folder_name,
+      executable_path: addExecutable.value || null,
+      preparation_id: null,
+    });
+    if (disposed || gameId !== props.game_id) return;
+    applyGameDetail(result);
+    selected.value =
+      result.installations.find((i) => i.absolute_path === item.directory)
+        ?.id ?? selected.value;
+    addDialog.value?.close();
+    addPreview.value = null;
+    await refreshLibrary();
+    await loadDetail(gameId);
+    notify('游戏版本已添加，作品资料与游玩记录已保留。');
+  } catch (cause) {
+    if (!disposed && gameId === props.game_id)
+      addError.value = errorText(cause);
+  } finally {
+    adding.value = false;
+  }
+}
 async function save() {
   if (!detail.value || busy.value) return;
   const id = selected.value,
@@ -203,17 +299,27 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
       离线原型没有真实安装实例，配置与进程选择仅在桌面版可用。
     </p>
     <section class="workspace-card" data-launch-section="installation">
-      <header class="workspace-card-heading">
+      <header class="workspace-card-heading version-heading">
         <span class="workspace-number">01</span>
         <div>
           <h3>安装版本</h3>
           <p>每个版本保留独立的入口与启动偏好。</p>
         </div>
+        <button
+          type="button"
+          class="secondary-button"
+          :disabled="adding || busy || removing || !desktop"
+          @click="chooseVersion"
+        >
+          <PreviewIcon name="plus" :size="16" />{{
+            adding ? '正在添加…' : '添加游戏版本'
+          }}
+        </button>
       </header>
       <InstallationSelect
         v-model="selected"
         :installations="game?.installations ?? []"
-        :disabled="busy || removing || !desktop"
+        :disabled="busy || adding || removing || !desktop"
       />
       <div v-if="detail" class="installation-actions">
         <p class="workspace-hint">
@@ -226,7 +332,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         <button
           v-if="isLocal"
           class="text-button installation-remove"
-          :disabled="busy || removing"
+          :disabled="busy || adding || removing"
           @click="removeConfirm = !removeConfirm"
         >
           <PreviewIcon name="trash" :size="15" />移除本地版本
@@ -243,11 +349,18 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         尚未导入游戏版本。游戏资料与游玩记录已保留，重新导入同一作品即可继续。
       </p>
       <p v-if="loading" role="status">正在读取此版本的配置…</p>
+      <p
+        v-if="addError && !addDialog?.open"
+        class="workspace-error"
+        role="alert"
+      >
+        {{ addError }}
+      </p>
     </section>
     <fieldset
       v-if="game?.installations.length"
       class="workspace-editable"
-      :disabled="busy || removing || loading || !detail || !desktop"
+      :disabled="busy || adding || removing || loading || !detail || !desktop"
     >
       <section
         v-if="isSteam"
@@ -516,13 +629,15 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
       </div>
       <button
         class="secondary-button"
-        :disabled="busy || removing || (!detail?.executable_path && !isSteam)"
+        :disabled="
+          busy || adding || removing || (!detail?.executable_path && !isSteam)
+        "
         @click="detail && launchInstallation(detail.id)"
       >
         启动此版本</button
       ><button
         class="primary-button"
-        :disabled="busy || removing || !detail"
+        :disabled="busy || adding || removing || !detail"
         @click="save"
       >
         <PreviewIcon name="check" :size="16" />{{
@@ -530,10 +645,70 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         }}
       </button>
     </div>
+    <dialog
+      ref="addDialog"
+      class="ui-dialog add-version-dialog"
+      aria-labelledby="add-version-title"
+      @cancel.prevent="!adding && addDialog?.close()"
+    >
+      <form @submit.prevent="!adding && commitVersion()">
+        <h3 id="add-version-title">选择版本启动程序</h3>
+        <p class="workspace-hint">{{ addPreview?.directory }}</p>
+        <label class="preference-field"
+          >启动程序<select v-model="addExecutable" :disabled="adding">
+            <option value="">请选择启动程序</option>
+            <option
+              v-for="entry in addPreview?.executables ?? []"
+              :key="entry.path"
+              :value="entry.path"
+            >
+              {{ entry.path }}
+            </option>
+          </select></label
+        >
+        <p v-if="addError" class="workspace-error" role="alert">
+          {{ addError }}
+        </p>
+        <footer class="dialog-actions">
+          <button
+            type="button"
+            class="quiet-button"
+            :disabled="adding"
+            @click="addDialog?.close()"
+          >
+            取消
+          </button>
+          <button type="submit" class="primary-button" :disabled="adding">
+            {{ adding ? '正在添加…' : '添加此版本' }}
+          </button>
+        </footer>
+      </form>
+    </dialog>
   </div>
 </template>
 
 <style>
+.version-heading {
+  flex-wrap: wrap;
+}
+.version-heading > div {
+  flex: 1;
+  min-width: 160px;
+}
+.version-heading > button {
+  flex-shrink: 0;
+}
+.add-version-dialog {
+  width: min(560px, calc(100vw - 32px));
+  padding: 28px;
+}
+.add-version-dialog form {
+  display: grid;
+  gap: 20px;
+}
+.add-version-dialog .workspace-hint {
+  overflow-wrap: anywhere;
+}
 .installation-actions {
   display: flex;
   align-items: center;

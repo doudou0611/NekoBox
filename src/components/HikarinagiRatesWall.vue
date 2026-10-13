@@ -52,8 +52,26 @@ const fallback = computed(() =>
     ? metadataSnapshot.value.fallback
     : null,
 );
-const average = computed(
-  () => fallback.value?.average ?? state.wall?.average ?? null,
+const scoreOnly = computed(
+  () =>
+    desktop &&
+    !state.loading &&
+    !fallback.value &&
+    !hasHikarinagiRates(state.wall),
+);
+const localScore = computed(() => {
+  const value = local.records[props.gameId]?.source_rating;
+  return typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 10
+    ? value
+    : null;
+});
+const average = computed(() =>
+  scoreOnly.value
+    ? localScore.value
+    : (fallback.value?.average ?? state.wall?.average ?? null),
 );
 const keywords = computed(() =>
   fallback.value
@@ -177,13 +195,20 @@ const fetchedTime = computed(() => {
     <p v-else-if="!desktop" class="wall-empty">
       浏览器预览不获取社区评分。桌面版会展示已匹配作品的 Hikarinagi 安利墙。
     </p>
-    <p v-else-if="!state.wall && !fallback && !state.error" class="wall-empty">
+    <p
+      v-else-if="!scoreOnly && !state.wall && !fallback && !state.error"
+      class="wall-empty"
+    >
       此作品尚未匹配 Hikarinagi，请先在「资料」中匹配作品。
     </p>
-    <p v-if="state.error && !fallback" class="wall-error" role="alert">
+    <p
+      v-if="state.error && !fallback && !scoreOnly"
+      class="wall-error"
+      role="alert"
+    >
       {{ state.error }}
     </p>
-    <template v-if="state.wall || fallback">
+    <template v-if="state.wall || fallback || scoreOnly">
       <div class="wall-rating">
         <strong>{{ average == null ? '—' : average.toFixed(1) }}</strong
         ><span>/ 10</span>
@@ -207,79 +232,81 @@ const fetchedTime = computed(() => {
           />
         </svg>
       </div>
-      <p v-if="fallback" class="wall-rater-count">
-        Hikarinagi 暂无可用评分与标签，显示 {{ sourceLabel }} 资料。
-      </p>
-      <p v-else-if="state.wall" class="wall-rater-count">
-        {{ state.wall.rated_count }} 人评分
-      </p>
-      <div
-        v-if="!fallback && showHistogram"
-        class="wall-histogram"
-        role="img"
-        :aria-label="`评分分布：${bars.map((bar) => `${bar.score} 分 ${bar.count} 人`).join('，')}`"
-      >
+      <template v-if="!scoreOnly">
+        <p v-if="fallback" class="wall-rater-count">
+          Hikarinagi 暂无可用评分与标签，显示 {{ sourceLabel }} 资料。
+        </p>
+        <p v-else-if="state.wall" class="wall-rater-count">
+          {{ state.wall.rated_count }} 人评分
+        </p>
         <div
-          v-for="bar in bars"
-          :key="bar.score"
-          class="wall-bar-column"
-          :class="{ peak: bar.peak }"
-          :title="`${bar.score} 分 · ${bar.count} 人`"
+          v-if="!fallback && showHistogram"
+          class="wall-histogram"
+          role="img"
+          :aria-label="`评分分布：${bars.map((bar) => `${bar.score} 分 ${bar.count} 人`).join('，')}`"
         >
-          <div class="wall-bar-track">
-            <div class="wall-bar" :style="{ height: `${bar.height}%` }"></div>
+          <div
+            v-for="bar in bars"
+            :key="bar.score"
+            class="wall-bar-column"
+            :class="{ peak: bar.peak }"
+            :title="`${bar.score} 分 · ${bar.count} 人`"
+          >
+            <div class="wall-bar-track">
+              <div class="wall-bar" :style="{ height: `${bar.height}%` }"></div>
+            </div>
+            <span>{{ bar.score }}</span>
           </div>
-          <span>{{ bar.score }}</span>
         </div>
-      </div>
-      <button
-        v-if="!fallback"
-        class="wall-rating-action"
-        title="使用已登录的 Hikarinagi 账号评分与评论"
-        @click="reviewDialog?.open()"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="m12 2.6 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"
-          /></svg
-        >我来评分
-      </button>
-      <dl v-if="!fallback && statuses.length" class="wall-statuses">
-        <div v-for="status in statuses" :key="status.key">
-          <dt>{{ status.label }}</dt>
-          <dd>{{ status.count }}</dd>
-        </div>
-      </dl>
-      <ul
-        v-if="keywords.length"
-        class="wall-keywords"
-        :aria-label="`${sourceLabel} 安利墙热门标签`"
-      >
-        <li v-for="keyword in keywords" :key="keyword.word">
-          <span aria-hidden="true">#</span><span>{{ keyword.word }}</span
-          ><strong v-if="keyword.count != null">{{ keyword.count }}</strong>
-        </li>
-      </ul>
-      <p
-        v-if="!fallback && state.wall?.message"
-        class="wall-error"
-        role="status"
-      >
-        {{ state.wall.message }}
-      </p>
-      <footer class="wall-source">
-        来源：{{ sourceLabel }}<br />
-        <template v-if="fallback"
-          >本地刮削快照<template v-if="fetchedTime">
-            · {{ fetchedTime }}</template
-          ></template
+        <button
+          v-if="!fallback"
+          class="wall-rating-action"
+          title="使用已登录的 Hikarinagi 账号评分与评论"
+          @click="reviewDialog?.open()"
         >
-        <template v-else-if="state.wall"
-          >{{ state.wall.cached ? '缓存于' : '更新于' }} {{ fetchedTime
-          }}{{ state.wall.stale ? ' · 待更新' : '' }}</template
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="m12 2.6 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9Z"
+            /></svg
+          >我来评分
+        </button>
+        <dl v-if="!fallback && statuses.length" class="wall-statuses">
+          <div v-for="status in statuses" :key="status.key">
+            <dt>{{ status.label }}</dt>
+            <dd>{{ status.count }}</dd>
+          </div>
+        </dl>
+        <ul
+          v-if="keywords.length"
+          class="wall-keywords"
+          :aria-label="`${sourceLabel} 安利墙热门标签`"
         >
-        <br /><span>{{ sourceLabel }} 社区评分</span>
-      </footer>
+          <li v-for="keyword in keywords" :key="keyword.word">
+            <span aria-hidden="true">#</span><span>{{ keyword.word }}</span
+            ><strong v-if="keyword.count != null">{{ keyword.count }}</strong>
+          </li>
+        </ul>
+        <p
+          v-if="!fallback && state.wall?.message"
+          class="wall-error"
+          role="status"
+        >
+          {{ state.wall.message }}
+        </p>
+        <footer class="wall-source">
+          来源：{{ sourceLabel }}<br />
+          <template v-if="fallback"
+            >本地刮削快照<template v-if="fetchedTime">
+              · {{ fetchedTime }}</template
+            ></template
+          >
+          <template v-else-if="state.wall"
+            >{{ state.wall.cached ? '缓存于' : '更新于' }} {{ fetchedTime
+            }}{{ state.wall.stale ? ' · 待更新' : '' }}</template
+          >
+          <br /><span>{{ sourceLabel }} 社区评分</span>
+        </footer>
+      </template>
     </template>
   </aside>
   <HikarinagiReviewDialog

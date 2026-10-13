@@ -45,7 +45,11 @@ export interface Tag {
 }
 export interface GameSummary {
   preferred_installation_id?: string | null;
-  hikari_field?: { app_id: number; released: boolean } | null;
+  hikari_field?: {
+    app_id: number;
+    released: boolean;
+    metadata_restored?: boolean;
+  } | null;
   id: string;
   title: string;
   title_zh: string | null;

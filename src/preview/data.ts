@@ -6,7 +6,11 @@ export type PreviewStatus =
   | 'dropped'
   | 'pending_confirmation';
 export interface PreviewGame {
-  hikari_field?: { app_id: number; released: boolean } | null;
+  hikari_field?: {
+    app_id: number;
+    released: boolean;
+    metadata_restored?: boolean;
+  } | null;
   game_id: string;
   title: string;
   subtitle: string;

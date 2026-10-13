@@ -9,7 +9,11 @@ const mocks = vi.hoisted(() => ({
       game_id: string;
       title: string;
       cover_url: string;
-      hikari_field: { app_id: number; released: boolean } | null;
+      hikari_field: {
+        app_id: number;
+        released: boolean;
+        metadata_restored?: boolean;
+      } | null;
     }[],
   },
 }));
@@ -82,6 +86,27 @@ beforeEach(() => {
   });
 });
 describe('owned metadata background workflow', () => {
+  it('does not queue restored games after repeated account synchronization', async () => {
+    mocks.preview.games[0].hikari_field!.metadata_restored = true;
+    queueOwnedMetadata();
+    queueOwnedMetadata();
+    await finished();
+    expect(ownedMetadata.items).toEqual([]);
+    expect(mocks.api).not.toHaveBeenCalled();
+    expect(operations).toEqual([]);
+  });
+  it('checks restored identity again before processing a stale queue entry', async () => {
+    mocks.api.mockResolvedValue({
+      hikari_field: { app_id: 7, released: true, metadata_restored: true },
+      metadata: [],
+    });
+    queueOwnedMetadata();
+    await finished();
+    expect(ownedMetadata.items[0].status).toBe('skipped');
+    expect(mocks.api.mock.calls.map(([command]) => command)).toEqual([
+      'get_game',
+    ]);
+  });
   it('follows enabled source order and preserves settings on automatic confirmation', async () => {
     mocks.api.mockImplementation(
       async (c: string, p: { providers?: string[] }) => {

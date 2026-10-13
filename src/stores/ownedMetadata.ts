@@ -85,6 +85,7 @@ export function queueOwnedMetadata() {
   for (const game of preview.games) {
     if (
       !game.hikari_field ||
+      game.hikari_field.metadata_restored ||
       local.records[game.game_id]?.metadata_status === 'synced' ||
       ownedMetadata.items.some((i) => i.game_id === game.game_id)
     )
@@ -117,6 +118,11 @@ async function processItem(item: OwnedMetadataItem) {
   progress(`${item.title} · ${item.message}`);
   const game = await api('get_game', { game_id: item.game_id });
   if (ownedMetadata.stopping) return;
+  if (game.hikari_field?.metadata_restored) {
+    item.status = 'skipped';
+    item.message = '资料来自备份，保留恢复内容';
+    return;
+  }
   if (game.metadata_locked) {
     item.status = 'skipped';
     item.message = '资料已锁定，保留现有内容';

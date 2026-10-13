@@ -1712,6 +1712,13 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
         key if key.starts_with("metadata.locked.") => {
             serde_json::from_str::<bool>(raw).map_err(|_| invalid("资料冻结状态无效。"))?;
         }
+        key if key.starts_with("hikarifield.game.") => {
+            let ownership: super::hikarifield::Ownership =
+                serde_json::from_str(raw).map_err(|_| invalid("HikariField 游戏关联无效。"))?;
+            if ownership.app.id == 0 || ownership.app.id > i64::MAX as u64 {
+                return Err(invalid("HikariField 游戏标识无效。"));
+            }
+        }
         key if key.starts_with("metadata.priority.") => {
             serde_json::from_str::<Vec<String>>(raw)
                 .map_err(|_| invalid("资料来源优先级无效。"))?;
@@ -2259,6 +2266,87 @@ mod tests {
             assert!(validate_persistent_setting(&key, invalid).is_err());
         }
         drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn hf_package_restores_over_another_machine_before_account_resync() {
+        let root = root();
+        let source = Backend::open(root.join("source")).unwrap();
+        let app: super::super::hikarifield::App = serde_json::from_value(serde_json::json!({
+            "id": 7, "tag": "fixture", "name": "Official title", "have": 1, "released": 1,
+        }))
+        .unwrap();
+        source
+            .database()
+            .unwrap()
+            .import_hf_app(10, &app, None)
+            .unwrap();
+        let game_id = source.database().unwrap().refresh_game_ids().unwrap()[0].clone();
+        source
+            .database()
+            .unwrap()
+            .update_game(&super::super::types::UpdateGameRequest {
+                game_id: game_id.clone(),
+                title: "A custom title".into(),
+                status: crate::domain::protocol::GameStatus::Playing,
+                favorite: true,
+                hidden: false,
+                user_rating: Some(8.5),
+            })
+            .unwrap();
+        let backup = create(
+            &source,
+            CreateRequest {
+                categories: export_categories(),
+                directory: root.to_str().unwrap().into(),
+                password: None,
+            },
+        )
+        .unwrap();
+        let target = Backend::open(root.join("target")).unwrap();
+        target
+            .database()
+            .unwrap()
+            .import_hf_app(10, &app, None)
+            .unwrap();
+        let preview = preview(
+            &target,
+            PreviewRequest {
+                path: backup.path,
+                password: None,
+            },
+        )
+        .unwrap();
+        confirm(
+            &target,
+            ConfirmRequest {
+                preview_id: preview.preview_id,
+                confirmation_token: preview.confirmation_token,
+                confirmed: true,
+                categories: export_categories(),
+                save_destinations: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        drop(target);
+        let target = Backend::open(root.join("target")).unwrap();
+        assert!(!status(&target).unwrap().pending_restore);
+        let mut db = target.database().unwrap();
+        assert_eq!(db.transfer_counts().unwrap().games, 1);
+        assert!(!db.import_hf_app(10, &app, None).unwrap());
+        let game = db.get_game(&game_id).unwrap();
+        assert_eq!(game.summary.title, "A custom title");
+        assert_eq!(
+            game.summary.status,
+            crate::domain::protocol::GameStatus::Playing
+        );
+        assert!(game.summary.favorite);
+        assert_eq!(game.summary.user_rating, Some(8.5));
+        assert!(game.summary.hikari_field.unwrap().metadata_restored);
+        assert_eq!(db.hf_ownership(&game_id).unwrap().owners, vec![10]);
+        drop(db);
+        drop(target);
+        drop(source);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

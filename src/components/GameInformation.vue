@@ -8,6 +8,7 @@ import {
   local,
   notify,
   preview,
+  refreshLibrary,
 } from '../stores/library';
 import {
   changedMetadata,
@@ -49,6 +50,71 @@ const saving = ref(false),
   error = ref('');
 const difference = computed(() => changedMetadata(draft, baseline));
 const dirty = computed(() => Object.keys(difference.value.changes).length > 0);
+const tagInput = ref('');
+const tagBusy = ref(false);
+const tagError = ref('');
+const manualTags = computed(() =>
+  desktop
+    ? (game.value?.tags ?? [])
+    : (shown.value?.tags ?? []).map((name, index) => ({
+        id: `preview-tag-${index}`,
+        name,
+        color: null,
+      })),
+);
+async function writeTags(names: string[]) {
+  if (
+    !desktop ||
+    tagBusy.value ||
+    locked.value ||
+    saving.value ||
+    reloading.value
+  )
+    return false;
+  const id = props.gameId;
+  tagBusy.value = true;
+  tagError.value = '';
+  try {
+    const tags = await api('replace_game_tags', {
+      game_id: id,
+      tag_names: names,
+    });
+    const record = local.records[id];
+    if (record) applyGameDetail({ ...record, tags } as GameDetail);
+    await refreshLibrary();
+    return props.gameId === id;
+  } catch (cause) {
+    if (props.gameId === id) tagError.value = errorText(cause);
+    return false;
+  } finally {
+    tagBusy.value = false;
+  }
+}
+async function addTag(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  const name = tagInput.value.trim();
+  if (!name || tagBusy.value) return;
+  if (
+    manualTags.value.some(
+      (tag) => tag.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+    )
+  ) {
+    tagError.value = '这个标签已经添加了。';
+    return;
+  }
+  if (manualTags.value.length >= 50) {
+    tagError.value = '最多添加 50 个手动标签。';
+    return;
+  }
+  if (await writeTags([...manualTags.value.map((tag) => tag.name), name]))
+    tagInput.value = '';
+}
+async function removeTag(id: string) {
+  await writeTags(
+    manualTags.value.filter((tag) => tag.id !== id).map((tag) => tag.name),
+  );
+}
 let currentId = '';
 watch(
   game,
@@ -59,6 +125,8 @@ watch(
       Object.assign(draft, next);
       Object.assign(baseline, next);
       error.value = '';
+      tagInput.value = '';
+      tagError.value = '';
     } else mergeMetadataDraft(draft, baseline, next);
   },
   { immediate: true },
@@ -306,6 +374,58 @@ async function reload() {
             ><input v-model="draft.release_date" type="date"
           /></label>
         </div>
+        <section class="manual-tag-editor" aria-label="手动 Tag 设置">
+          <header class="manual-tag-heading">
+            <div>
+              <strong>手动 Tag</strong>
+              <p>给故事留下自己的索引，与刮削标签分开保存。</p>
+            </div>
+            <span>{{ manualTags.length }} / 50</span>
+          </header>
+          <div class="manual-tag-surface" :aria-busy="tagBusy">
+            <TransitionGroup
+              name="manual-tag"
+              tag="div"
+              class="manual-tag-list"
+            >
+              <span
+                v-for="tag in manualTags"
+                :key="tag.id"
+                class="manual-tag-chip"
+              >
+                <span>{{ tag.name }}</span>
+                <button
+                  type="button"
+                  :aria-label="`删除标签 ${tag.name}`"
+                  :disabled="tagBusy"
+                  @click="removeTag(tag.id)"
+                >
+                  <PreviewIcon name="close" :size="13" />
+                </button>
+              </span>
+            </TransitionGroup>
+            <input
+              v-model="tagInput"
+              class="manual-tag-input"
+              aria-label="输入手动标签"
+              maxlength="40"
+              :disabled="tagBusy"
+              placeholder="输入标签，按回车添加"
+              @keydown.enter="addTag"
+              @input="tagError = ''"
+            />
+          </div>
+          <p v-if="tagError" class="workspace-error" role="alert">
+            {{ tagError }}
+          </p>
+          <p v-else class="manual-tag-note">
+            {{
+              tagBusy
+                ? '正在保存标签…'
+                : '回车添加 · 点击 × 移除 · 修改自动保存'
+            }}
+          </p>
+        </section>
         <label class="workspace-field"
           ><span
             >简介编辑 <small>{{ provenance('description') }}</small></span
@@ -456,3 +576,120 @@ async function reload() {
     </div>
   </div>
 </template>
+<style scoped>
+.manual-tag-editor {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0;
+}
+.manual-tag-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.manual-tag-heading strong {
+  font-size: var(--type-label);
+  font-weight: 600;
+}
+.manual-tag-heading p,
+.manual-tag-note {
+  color: var(--muted);
+  font-size: var(--type-small);
+  line-height: 1.7;
+}
+.manual-tag-heading p {
+  margin-top: 6px;
+}
+.manual-tag-heading > span {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--type-small);
+  white-space: nowrap;
+}
+.manual-tag-surface {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+  transition: border-color var(--feedback-duration) var(--ease-standard);
+}
+.manual-tag-surface:focus-within {
+  border-color: var(--accent-ink, var(--accent));
+}
+.manual-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.manual-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash);
+  color: var(--accent-ink, var(--accent));
+  font-size: var(--type-small);
+  max-width: 100%;
+}
+.manual-tag-chip > span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.manual-tag-chip button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: inherit;
+  transition: background var(--micro-duration) var(--ease-standard);
+}
+.manual-tag-chip button:hover {
+  background: var(--surface-hover);
+}
+.manual-tag-input {
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 10px 0;
+  font-size: var(--type-label);
+}
+.manual-tag-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.manual-tag-note {
+  margin: 0;
+}
+.manual-tag-enter-active,
+.manual-tag-leave-active,
+.manual-tag-move {
+  transition:
+    opacity var(--feedback-duration) var(--ease-standard),
+    transform var(--feedback-duration) var(--ease-standard);
+}
+.manual-tag-enter-from,
+.manual-tag-leave-to {
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+}
+@media (prefers-reduced-motion: reduce) {
+  .manual-tag-enter-active,
+  .manual-tag-leave-active,
+  .manual-tag-move {
+    transition: none;
+  }
+}
+:global(:root[data-motion='reduced']) .manual-tag-enter-active,
+:global(:root[data-motion='reduced']) .manual-tag-leave-active,
+:global(:root[data-motion='reduced']) .manual-tag-move {
+  transition: none;
+}
+</style>

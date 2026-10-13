@@ -147,12 +147,17 @@ function moveTab(event: KeyboardEvent) {
           </div>
           <div class="detail-tags" aria-label="作品标签">
             <span
-              v-for="tag in desktop ? game.source_tags || [] : game.tags"
+              v-for="tag in [
+                ...new Set([
+                  ...(desktop ? game.source_tags || [] : []),
+                  ...game.tags,
+                ]),
+              ]"
               :key="tag"
               >{{ tag }}</span
             >
             <span
-              v-if="!(desktop ? game.source_tags?.length : game.tags.length)"
+              v-if="!game.tags.length && !(desktop && game.source_tags?.length)"
               >暂无标签</span
             >
           </div>
