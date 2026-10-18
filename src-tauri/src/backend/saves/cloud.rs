@@ -196,7 +196,6 @@ fn name(value: &str) -> String {
                 c
             }
         })
-        .take(80)
         .collect();
     let text = text.trim_matches(['.', ' ']);
     if text.is_empty() {
@@ -215,6 +214,23 @@ fn name(value: &str) -> String {
             text.to_string()
         }
     }
+}
+// Windows resolves paths without case sensitivity. Require the actual directory name
+// to match the complete sanitized game title instead of adopting a similar spelling.
+fn game_target(root: &Path, title: &str) -> Result<PathBuf> {
+    let title = name(title);
+    let target = root.join(&title);
+    if exists(&target) {
+        let exact = fs::read_dir(root).map_err(io)?.any(|entry| {
+            entry.is_ok_and(|entry| entry.file_name() == std::ffi::OsStr::new(&title))
+        });
+        if !exact {
+            return Err(conflict(
+                "同步盘存在名称大小写不同的目录，请确认目录名与游戏名完全一致后重试。",
+            ));
+        }
+    }
+    Ok(target)
 }
 fn shared_source(path: &Path) -> bool {
     #[cfg(windows)]
@@ -568,7 +584,7 @@ impl Backend {
         self.database()?.setting(ROOT_KEY)
     }
     pub fn set_cloud_save_root(&self, q: SetRoot) -> Result<Option<String>> {
-        let result = self.save_operation(|_| {
+        self.save_operation(|_| {
             let root = directory(&q.path)?;
             if root.starts_with(&self.data_directory) || self.data_directory.starts_with(&root) {
                 return Err(conflict("同步盘根目录不能是应用数据目录。"));
@@ -576,114 +592,7 @@ impl Backend {
             let text = path_text(&root)?;
             self.database()?.put_setting(ROOT_KEY, &text)?;
             Ok(Some(text))
-        })?;
-        // Selecting a shared root also adopts matching saves for already imported games.
-        let installations = self.database()?.cloud_installation_ids()?;
-        for install in installations {
-            let _ = self.adopt_cloud_saves_for_install(&install);
-        }
-        Ok(result)
-    }
-    /// A shared game folder is authoritative when the local save location is known.
-    pub fn adopt_existing_cloud_save(&self, profile: &str) -> Result<bool> {
-        if binding(self, profile)?.is_some()
-            || self
-                .database()?
-                .setting::<bool>(&format!("saves.cloud.auto_paused.{profile}"))?
-                .unwrap_or(false)
-        {
-            return Ok(false);
-        }
-        let Some(root) = self.cloud_save_root()? else {
-            return Ok(false);
-        };
-        let p = self.database()?.save_profile(profile)?;
-        if self
-            .database()?
-            .save_profiles(&p.game_id)?
-            .iter()
-            .filter(|v| v.install_id == p.install_id)
-            .count()
-            != 1
-        {
-            return Ok(false);
-        }
-        let game = self.database()?.get_game(&p.game_id)?;
-        let target = Path::new(&root).join(name(&game.summary.title));
-        if !target.is_dir()
-            || self
-                .database()?
-                .cloud_target_in_use(&path_text(&target)?, profile)?
-        {
-            return Ok(false);
-        }
-        // An empty or partially created game directory is not a completed save to adopt.
-        if manifest(&target)?.is_empty() {
-            return Ok(false);
-        }
-        let preview = self.preview_cloud_save(PreviewRequest {
-            profile_id: profile.into(),
-            action: "connect".into(),
-        })?;
-        if Path::new(&preview.target) != target {
-            return Ok(false);
-        }
-        self.confirm_cloud_save(Confirm {
-            preview_id: preview.preview_id,
-            confirmation_token: preview.confirmation_token,
-            choice: "cloud".into(),
-        })?;
-        Ok(true)
-    }
-    pub fn adopt_cloud_saves_for_install(&self, install: &str) -> Result<()> {
-        let Some(root) = self.cloud_save_root()? else {
-            return Ok(());
-        };
-        let installation = self.database()?.installation(install)?;
-        let game = self.database()?.get_game(&installation.game_id)?;
-        let target = Path::new(&root).join(name(&game.summary.title));
-        if !target.is_dir() {
-            return Ok(());
-        }
-        // Validate the shared files before creating a new local configuration.
-        if manifest(&target)?.is_empty() {
-            return Ok(());
-        }
-        let mut profiles: Vec<_> = self
-            .database()?
-            .save_profiles(&installation.game_id)?
-            .into_iter()
-            .filter(|p| p.install_id == install)
-            .collect();
-        if profiles.is_empty() {
-            let candidates = self.detect_save_paths(install)?;
-            if candidates.len() != 1 {
-                return Ok(());
-            }
-            profiles.push(self.configure_save_profile(ConfigureProfile {
-                id: None,
-                install_id: install.into(),
-                source_path: candidates[0].clone(),
-                backup_before_launch: true,
-                backup_after_exit: true,
-                retention_count: 10,
-            })?);
-        }
-        // Multiple unbound paths cannot be guessed to correspond to one shared directory.
-        if profiles.len() != 1 {
-            return Ok(());
-        }
-        let p = &profiles[0];
-        let result = self.adopt_existing_cloud_save(&p.id);
-        super::record_error(self, &p.id, result.as_ref().err())?;
-        result.map(|_| ())
-    }
-    pub fn adopt_cloud_saves_for_game(&self, game: &str) {
-        if let Ok(detail) = self.database().and_then(|db| db.get_game(game)) {
-            for install in detail.summary.installations {
-                let _ = self.adopt_cloud_saves_for_install(&install.id);
-            }
-        }
+        })
     }
     pub fn cloud_save_status(&self, id: &str) -> Result<Status> {
         let p = self.database()?.save_profile(id)?;
@@ -717,24 +626,39 @@ impl Backend {
             } else if q.action == "connect"
                 && old.as_ref().is_some_and(|v| v.mode == SyncMode::Mirror)
             {
-                old.clone().unwrap()
+                let mut v = old.clone().unwrap();
+                let game = self.database()?.get_game(&p.game_id)?;
+                let title = name(&game.summary.title);
+                let root = Path::new(&v.root);
+                let target = game_target(root, &game.summary.title)?;
+                // Repair the exact UUID fallback created by older versions, only through
+                // an explicit preview/confirmation. Keep the old directory as a copy.
+                if Path::new(&v.target) == root.join(format!("{title}-{}", name(&p.id)))
+                    && target.is_dir()
+                    && !self
+                        .database()?
+                        .cloud_target_in_use(&path_text(&target)?, &p.id)?
+                    && !manifest(&target)?.is_empty()
+                {
+                    v.target = path_text(&target)?;
+                }
+                v
             } else if q.action == "connect" && old.is_none() {
                 let root = self
                     .cloud_save_root()?
                     .ok_or_else(|| conflict("请先选择同步盘中的存档根目录。"))?;
                 super::checked_source(self, &p)?;
                 let game = self.database()?.get_game(&p.game_id)?;
-                let title = name(&game.summary.title);
-                let target = Path::new(&root).join(&title);
+                let target = game_target(Path::new(&root), &game.summary.title)?;
                 // Never share one directory between two configured save profiles.
-                let target = if self
+                if self
                     .database()?
                     .cloud_target_in_use(&path_text(&target)?, &p.id)?
                 {
-                    Path::new(&root).join(format!("{title}-{}", name(&p.id)))
-                } else {
-                    target
-                };
+                    return Err(conflict(
+                        "同名存档目录已连接其他存档配置，请先检查并解除原连接，未创建新目录。",
+                    ));
+                }
                 Binding {
                     source: p.source_path.clone(),
                     target: path_text(&target)?,
@@ -772,7 +696,7 @@ impl Backend {
                 action: q.action,
                 source: v.source.clone(),
                 target: v.target.clone(),
-                conflict: old.is_none() && remote.is_some(),
+                conflict: remote.is_some() && old.as_ref().is_none_or(|old| old.target != v.target),
                 local_files: local.len(),
                 cloud_files: remote.as_ref().map_or(0, |m| m.len()),
             };
@@ -819,6 +743,9 @@ impl Backend {
             let mut v = pending.binding;
             validate_paths(self, &p, &v)?;
             let disconnect = pending.preview.action == "disconnect";
+            if !disconnect && self.database()?.cloud_target_in_use(&v.target, &p.id)? {
+                return Err(conflict("同步盘目录已被其他存档配置连接，请重新预览。"));
+            }
             if !disconnect
                 && pending.old_binding.is_none()
                 && self.cloud_save_root()?.as_deref() != Some(v.root.as_str())

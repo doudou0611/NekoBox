@@ -40,18 +40,10 @@ fn snapshot(row: &rusqlite::Row<'_>) -> rusqlite::Result<SaveSnapshot> {
 const PROFILE_SQL: &str = "SELECT id,game_id,install_id,source_path,backup_before_launch,backup_after_exit,retention_count FROM save_profiles";
 const SNAPSHOT_SQL: &str = "SELECT s.id,s.profile_id,p.game_id,p.install_id,s.created_at,s.size_bytes,s.sha256,s.label,s.note,s.file_count,s.creation_reason FROM save_snapshots s JOIN save_profiles p ON p.id=s.profile_id";
 impl Database {
-    pub(crate) fn cloud_installation_ids(&self) -> Result<Vec<String>> {
-        let mut stmt = self
-            .connection
-            .prepare("SELECT id FROM game_installations WHERE scan_status!='ignored'")?;
-        let ids = stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(ids)
-    }
-
     pub(crate) fn cloud_target_in_use(&self, target: &str, profile: &str) -> Result<bool> {
-        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key LIKE 'saves.cloud.binding.%' AND key!=?1 AND lower(json_extract(value_json,'$.target'))=lower(?2))", params![format!("saves.cloud.binding.{profile}"), target], |r| r.get(0))?)
+        // Removed games cascade-delete profiles, but older versions left their settings behind.
+        // Only a binding owned by a live profile reserves a shared directory.
+        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM settings s JOIN save_profiles p ON s.key='saves.cloud.binding.' || p.id WHERE p.id!=?1 AND lower(json_extract(s.value_json,'$.target'))=lower(?2))", params![profile, target], |r| r.get(0))?)
     }
 
     pub(crate) fn commit_cloud_save(

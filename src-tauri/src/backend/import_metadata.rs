@@ -1,5 +1,5 @@
 //! Scrape into an isolated repository first, commit only backend-owned results later.
-use super::*;
+use super::{app_settings::TitleLanguage, *};
 use crate::{
     database::prepared_import::MetadataSnapshot,
     domain::{models::GameDetail, protocol::InstallSource, requests::ConfirmMetadataMatchRequest},
@@ -67,6 +67,73 @@ struct Batch {
     config: metadata_sources::Config,
     cancelled: bool,
     used: HashSet<String>,
+}
+#[derive(Clone, Copy)]
+enum ImportTitle {
+    Japanese,
+    Chinese,
+    English,
+}
+
+impl From<TitleLanguage> for ImportTitle {
+    fn from(value: TitleLanguage) -> Self {
+        match value {
+            TitleLanguage::Japanese => Self::Japanese,
+            TitleLanguage::Chinese => Self::Chinese,
+            TitleLanguage::English => Self::English,
+        }
+    }
+}
+
+fn import_title(snapshot: &MetadataSnapshot, language: ImportTitle) -> Option<String> {
+    let candidates = match language {
+        ImportTitle::Japanese => [
+            snapshot.title_ja.as_deref(),
+            snapshot.title_zh.as_deref(),
+            snapshot.title_en.as_deref(),
+        ],
+        ImportTitle::Chinese => [
+            snapshot.title_zh.as_deref(),
+            snapshot.title_en.as_deref(),
+            snapshot.title_ja.as_deref(),
+        ],
+        ImportTitle::English => [
+            snapshot.title_en.as_deref(),
+            snapshot.title_zh.as_deref(),
+            snapshot.title_ja.as_deref(),
+        ],
+    };
+    candidates
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+fn import_titles(
+    snapshot: &MetadataSnapshot,
+    primary: ImportTitle,
+    secondary: Option<ImportTitle>,
+) -> (String, Option<String>) {
+    let store_title = ["hikarifield", "steam"].into_iter().find_map(|provider| {
+        snapshot
+            .fields
+            .iter()
+            .filter(|field| field.provider == provider && field.field == "title")
+            .find_map(|field| {
+                serde_json::from_str::<String>(&field.value_json)
+                    .ok()
+                    .filter(|title| !title.trim().is_empty())
+            })
+    });
+    let primary_title = store_title
+        .or_else(|| import_title(snapshot, primary))
+        .unwrap_or_else(|| snapshot.title.clone());
+    let subtitle = secondary.and_then(|language| {
+        import_title(snapshot, language).filter(|title| title != &primary_title)
+    });
+    (primary_title, subtitle)
 }
 #[derive(Serialize)]
 pub struct BeginBatch {
@@ -241,10 +308,9 @@ pub(super) fn prepare_with(
     request: PrepareRequest,
     fetch: impl FnOnce(&Backend, &ConfirmMetadataMatchRequest) -> Result<Option<String>>,
 ) -> Result<Preparation> {
-    if !matches!(
-        request.provider.as_str(),
-        "bangumi" | "vndb" | "hikarinagi" | "steam"
-    ) {
+    if request.provider != "steam"
+        && !metadata_sources::PROVIDERS.contains(&request.provider.as_str())
+    {
         return Err(invalid("请选择支持的资料源。"));
     }
     let directory = absolute_directory(&request.directory)?;
@@ -334,18 +400,38 @@ pub(super) fn prepare_with(
     let snapshot = stage.database()?.prepared_metadata(&game_id)?;
     validate_cover(backend, &snapshot.cover_path)?;
     let binding = snapshot
-        .priority
+        .fields
         .iter()
+        .filter(|field| {
+            snapshot
+                .priority
+                .iter()
+                .any(|provider| provider == &field.provider)
+        })
+        .filter(|field| {
+            matches!(
+                field.field.as_str(),
+                "title" | "title_alt" | "title_ja" | "title_zh" | "title_en"
+            )
+        })
+        .map(|field| field.provider.as_str())
+        .chain(snapshot.priority.iter().map(String::as_str))
         .find_map(|provider| {
             snapshot.fields.iter().find(|field| {
                 &field.provider == provider
                     && matches!(
                         field.field.as_str(),
-                        "title" | "title_zh" | "title_en" | "title_ja" | "title_alt"
+                        "title" | "title_alt" | "title_zh" | "title_en" | "title_ja"
                     )
+                    && serde_json::from_str::<String>(&field.value_json)
+                        .is_ok_and(|value| !value.trim().is_empty())
             })
         })
         .ok_or_else(|| invalid("完整资料尚未准备完成，请重试。"))?;
+    let preferences = app_settings::get(backend)?;
+    let primary = ImportTitle::from(preferences.primary_title_language);
+    let secondary = preferences.secondary_title_language.map(ImportTitle::from);
+    let (title, subtitle) = import_titles(&snapshot, primary, secondary);
     let preparation_id = id();
     let target_game_title = backend
         .database()?
@@ -358,8 +444,8 @@ pub(super) fn prepare_with(
     let response = Preparation {
         target_game_title,
         preparation_id: preparation_id.clone(),
-        title: snapshot.title.clone(),
-        subtitle: snapshot.title_ja.clone(),
+        title,
+        subtitle,
         cover_path: snapshot.cover_path.clone(),
         provider: binding.provider.clone(),
         remote_id: binding.remote_id.clone(),
@@ -509,7 +595,6 @@ fn commit_with(
     if let Some(id) = request.preparation_id {
         manager.items.remove(&id);
     }
-    backend.adopt_cloud_saves_for_game(&game.summary.id);
     Ok(game)
 }
 

@@ -61,6 +61,24 @@ macro_rules! command {
 command!(backend_status, EmptyRequest, BackendStatus, |b, _, _| b
     .status());
 command!(
+    add_play_session,
+    backend::playtime::AddSessionRequest,
+    backend::playtime::PlaySession,
+    |b, q, _| b.add_manual_play_session(q)
+);
+command!(
+    preview_relocation,
+    backend::relocation::Request,
+    backend::relocation::Preview,
+    |b, q, _| b.preview_relocation(q)
+);
+command!(
+    confirm_relocation,
+    backend::relocation::ConfirmRequest,
+    usize,
+    |b, q, _| b.confirm_relocation(q)
+);
+command!(
     list_play_sessions,
     backend::playtime::SessionQuery,
     Paginated<backend::playtime::PlaySession>,
@@ -149,16 +167,6 @@ command!(
     UpdateScreenshotRequest,
     Screenshot,
     |b, q, _| b.update_screenshot(&q)
-);
-command!(list_notes, GameIdRequest, Vec<Note>, |b, q, _| b
-    .list_notes(&q.game_id));
-command!(save_note, backend::types::NoteRequest, Note, |b, q, _| b
-    .save_note(&q));
-command!(
-    delete_note,
-    backend::types::DeleteNoteRequest,
-    bool,
-    |b, q, _| b.delete_note(&q.id, q.confirmed)
 );
 command!(
     replace_game_tags,
@@ -401,10 +409,19 @@ command!(delete_collection, RemoveRecordRequest, bool, |b, q, _| {
 command!(
     search_metadata,
     SearchMetadataRequest,
-    Vec<MetadataCandidate>,
+    backend::metadata_sources::SearchReport,
     |b, q, request_id| {
         let scope = backend::metadata_search::begin(&b, request_id)?;
-        backend::metadata_sources::search(&scope.backend, &q)
+        backend::metadata_sources::search_report(&scope.backend, &q)
+    }
+);
+command!(
+    search_import_metadata,
+    SearchMetadataRequest,
+    backend::metadata_sources::SearchReport,
+    |b, q, request_id| {
+        let scope = backend::metadata_search::begin(&b, request_id)?;
+        backend::metadata_sources::search_import_report(&scope.backend, &q)
     }
 );
 command!(
@@ -1028,4 +1045,35 @@ command!(
     backend::saves::cloud::recovery::ArchiveLegacy,
     Vec<crate::domain::models::SaveSnapshot>,
     |b, q, _| b.archive_cloud_recovery_files(q)
+);
+
+command!(
+    nextmoe_account,
+    EmptyRequest,
+    backend::nextmoe_account::Account,
+    |b, _, _| backend::nextmoe_account::account(&b)
+);
+command!(
+    begin_nextmoe_login,
+    EmptyRequest,
+    backend::nextmoe_account::Begin,
+    |b, _, _| backend::nextmoe_account::begin(&b)
+);
+command!(
+    poll_nextmoe_login,
+    backend::nextmoe_account::FlowRequest,
+    backend::nextmoe_account::LoginFlow,
+    |b, q, _| backend::nextmoe_account::poll(&b, q)
+);
+command!(
+    cancel_nextmoe_login,
+    backend::nextmoe_account::FlowRequest,
+    bool,
+    |b, q, _| backend::nextmoe_account::cancel(&b, q)
+);
+command!(
+    logout_nextmoe,
+    EmptyRequest,
+    backend::nextmoe_account::Account,
+    |b, _, _| backend::nextmoe_account::logout(&b)
 );

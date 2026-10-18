@@ -83,6 +83,7 @@ export function createApiClient(adapter: DesktopTransport = transport) {
     if (
       signal &&
       command !== 'search_metadata' &&
+      command !== 'search_import_metadata' &&
       command !== 'search_metadata_selection'
     )
       throw new ApiClientError('INVALID_REQUEST', '该操作不支持搜索取消。');

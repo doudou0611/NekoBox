@@ -1,4 +1,4 @@
-//! At most four source workers fetch independently; only the caller merges their results.
+//! At most five source workers fetch independently; only the caller merges their results.
 use super::*;
 use crate::domain::{models::MatchResult, requests::ConfirmMetadataMatchRequest};
 use std::collections::BTreeMap;
@@ -60,7 +60,31 @@ pub(crate) fn bound(
     game: &str,
     bindings: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, Outcome>> {
-    let providers = metadata_sources::get(b)?
+    let config = metadata_sources::get(b)?;
+    let resolved = if config.scraper == "mixed" && !cfg!(test) {
+        let detail = b.database()?.get_game(game)?;
+        let mut aliases = vec![detail.summary.title];
+        aliases.extend(
+            detail
+                .metadata
+                .iter()
+                .filter(|f| matches!(f.field.as_str(), "title_zh" | "title_en" | "title_ja"))
+                .filter_map(|f| serde_json::from_str::<String>(&f.value).ok()),
+        );
+        let plan = metadata_identity::resolve(b, bindings.clone(), aliases, &config.enabled())?;
+        if let Ok(mut manager) = b.metadata_refresh.lock() {
+            for warning in &plan.warnings {
+                if manager.state.messages.len() < 100 {
+                    manager.state.messages.push(warning.clone());
+                }
+            }
+        }
+        Some(plan)
+    } else {
+        None
+    };
+    let bindings = resolved.as_ref().map(|p| &p.bindings).unwrap_or(bindings);
+    let providers = config
         .enabled()
         .into_iter()
         .filter(|p| bindings.contains_key(p))
@@ -74,7 +98,21 @@ pub(crate) fn bound(
             provider: provider.into(),
             remote_id: remote.clone(),
         };
-        (Some(remote), metadata_sources::apply(worker, &q))
+        let mut worker = worker.clone();
+        if let Some(deadline) = resolved.as_ref().and_then(|p| p.budgets.get(provider)) {
+            let deadline = std::time::Instant::now() + *deadline;
+            worker.metadata_deadline = Some(
+                worker
+                    .metadata_deadline
+                    .map_or(deadline, |d| d.min(deadline)),
+            );
+        }
+        (
+            Some(remote),
+            worker
+                .ensure_search_active()
+                .and_then(|_| metadata_sources::apply(&worker, &q)),
+        )
     })
 }
 

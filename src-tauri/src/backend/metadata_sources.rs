@@ -24,9 +24,9 @@ pub struct Config {
 fn default_scraper() -> String {
     "mixed".into()
 }
-pub const PROVIDERS: [&str; 4] = ["hikarinagi", "bangumi", "vndb", "ymgal"];
+pub const PROVIDERS: [&str; 5] = ["hikarinagi", "bangumi", "vndb", "ymgal", "kun"];
 pub const FIELDS: [&str; 14] = [
-    "title",
+    "title_ja",
     "title_zh",
     "title_en",
     "description",
@@ -42,13 +42,14 @@ pub const FIELDS: [&str; 14] = [
     "staff",
 ];
 pub fn field_group(field: &str) -> &str {
-    let base = field.strip_suffix("_translation").unwrap_or(field);
-    match base {
-        "title_ja" | "title_alt" => "title",
+    match field.strip_suffix("_translation").unwrap_or(field) {
         "description_zh" => "description",
         "cover_path" | "cover_url" => "cover",
         "source_tags" => "tags",
         "source_rating" => "rating",
+        // Legacy alternate titles had no language identity; keep them on the Japanese title lane.
+        "title" | "title_alt" => "title_ja",
+        "title_zh_translation" => "title_zh",
         other => other,
     }
 }
@@ -76,8 +77,11 @@ impl Config {
             .map(|s| s.provider.as_str())
             .collect::<Vec<_>>();
         names.sort_unstable();
-        if (names != ["bangumi", "hikarinagi", "vndb", "ymgal"]
-            && names != ["bangumi", "hikarinagi", "vndb"])
+        let mut expected = PROVIDERS.to_vec();
+        // Direct database projections also validate old three/four-source snapshots.
+        expected.retain(|p| !matches!(*p, "ymgal" | "kun") || names.contains(p));
+        expected.sort_unstable();
+        if names != expected
             || !self.sources.iter().any(|s| s.enabled)
             || (self.scraper != "mixed"
                 && !self
@@ -98,7 +102,7 @@ impl Config {
         }
         for (field, order) in &self.field_orders {
             if !FIELDS.contains(&field.as_str())
-                || order.len() > 4
+                || order.len() > PROVIDERS.len()
                 || order.iter().any(|p| !PROVIDERS.contains(&p.as_str()))
                 || order.iter().collect::<std::collections::HashSet<_>>().len() != order.len()
             {
@@ -108,12 +112,19 @@ impl Config {
         Ok(())
     }
     pub fn normalize(&mut self) {
-        if !self.sources.iter().any(|s| s.provider == "ymgal") {
-            self.sources.push(Source {
-                provider: "ymgal".into(),
-                enabled: false,
-            });
+        for provider in ["ymgal", "kun"] {
+            if !self.sources.iter().any(|s| s.provider == provider) {
+                self.sources.push(Source {
+                    provider: provider.into(),
+                    enabled: false,
+                });
+            }
         }
+        // Upgrade the legacy mixed display-name list to the Japanese title.
+        if let Some(legacy) = self.field_orders.remove("title") {
+            self.field_orders.entry("title_ja".into()).or_insert(legacy);
+        }
+        self.field_orders.remove("title_alt");
     }
     pub fn enabled(&self) -> Vec<String> {
         self.sources
@@ -168,13 +179,14 @@ pub fn save(b: &Backend, mut c: Config) -> Result<Config> {
     b.database()?.put_setting(SETTING, &c)?;
     Ok(c)
 }
-fn search_one(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCandidate>> {
+pub(crate) fn search_one(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCandidate>> {
     let b = source_scope(b, &q.providers[0])?;
     match q.providers[0].as_str() {
         "bangumi" => bangumi::search_metadata(&b, q),
         "vndb" => vndb::search(&b, q),
         "hikarinagi" => hikarinagi::search(&b, q),
         "ymgal" => ymgal::search(&b, q),
+        "kun" => kun::search(&b, q),
         _ => Err(invalid("未知资料来源。")),
     }
 }
@@ -213,10 +225,63 @@ pub struct SearchReport {
     #[serde(skip)]
     failure: Option<ServiceError>,
 }
+/// Import pickers use Catalog for presentation/identity without enabling its fields.
+pub(crate) fn search_import_report(b: &Backend, q: &SearchMetadataRequest) -> Result<SearchReport> {
+    search_import_with(b, q, kun::search, search_report)
+}
+fn search_import_with(
+    b: &Backend,
+    q: &SearchMetadataRequest,
+    catalog: impl FnOnce(&Backend, &SearchMetadataRequest) -> Result<Vec<MetadataCandidate>>,
+    fallback: impl FnOnce(&Backend, &SearchMetadataRequest) -> Result<SearchReport>,
+) -> Result<SearchReport> {
+    b.ensure_search_active()?;
+    let mut snapshot = b.clone();
+    if let Some(batch) = &q.batch_id {
+        snapshot.metadata_snapshot = Some(import_metadata::batch_config(b, batch)?);
+        snapshot.import_batch = Some(batch.clone());
+    }
+    if !q.providers.is_empty() || (!q.manual && get(&snapshot)?.scraper != "mixed") {
+        return fallback(&snapshot, q);
+    }
+    let scope = source_scope(&snapshot, "kun")?;
+    let found = catalog(
+        &scope,
+        &SearchMetadataRequest {
+            manual: false,
+            batch_id: None,
+            query: q.query.clone(),
+            providers: vec!["kun".into()],
+            cache: q.cache,
+        },
+    );
+    b.ensure_search_active()?;
+    if let Some(batch) = &q.batch_id {
+        import_metadata::batch_config(b, batch)?;
+    }
+    let warning = match found {
+        Ok(candidates) if !candidates.is_empty() => {
+            return Ok(SearchReport {
+                candidates,
+                warnings: vec![],
+                failure: None,
+            })
+        }
+        Ok(_) => None,
+        Err(e) if e.0 == ErrorCode::Cancelled => return Err(e),
+        Err(e) => Some(source_warning("kun", &e)),
+    };
+    let mut report = fallback(&snapshot, q)?;
+    if let Some(warning) = warning {
+        report.warnings.insert(0, warning);
+    }
+    Ok(report)
+}
 fn source_warning(provider: &str, error: &ServiceError) -> String {
     let label = match provider {
         "hikarinagi" => "Hikarinagi",
         "ymgal" => "月幕 Galgame",
+        "kun" => "鲲 Galgame",
         "bangumi" => "Bangumi",
         "vndb" => "VNDB",
         _ => provider,
@@ -236,25 +301,42 @@ pub(crate) fn search_report(b: &Backend, q: &SearchMetadataRequest) -> Result<Se
         snapshot.import_batch = Some(id.clone());
     }
     if q.manual {
-        if q.providers.len() != 1 || !PROVIDERS.contains(&q.providers[0].as_str()) {
-            return Err(invalid("手动搜索请选择一个资料源。"));
-        }
         let mut config = get(&snapshot)?;
-        for source in &mut config.sources {
-            source.enabled = source.provider == q.providers[0];
+        config.scraper = "mixed".into();
+        config.field_orders.clear();
+        if q.providers.len() > PROVIDERS.len()
+            || q.providers
+                .iter()
+                .any(|provider| !PROVIDERS.contains(&provider.as_str()))
+            || q.providers
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != q.providers.len()
+        {
+            return Err(invalid("手动搜索请选择有效且不重复的资料源。"));
         }
-        config.scraper = q.providers[0].clone();
+        let selected = q
+            .providers
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        if !selected.is_empty() {
+            for source in &mut config.sources {
+                source.enabled = selected.contains(&source.provider);
+            }
+        }
         snapshot.metadata_snapshot = Some(config);
     }
     let b = &snapshot;
-    if q.providers.len() > 4
+    if q.providers.len() > PROVIDERS.len()
         || q.providers
             .iter()
             .collect::<std::collections::HashSet<_>>()
             .len()
             != q.providers.len()
     {
-        return Err(invalid("最多选择四个不同的资料来源。"));
+        return Err(invalid("最多选择五个不同的资料来源。"));
     }
     let enabled = get(b)?.enabled();
     if q.providers.iter().any(|p| !enabled.contains(p)) {
@@ -329,6 +411,30 @@ fn exact(value: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect()
 }
+
+pub(crate) fn prefer_fresh_fields(
+    orders: &mut std::collections::BTreeMap<String, Vec<String>>,
+    accepted: &[String],
+    previous: &[crate::domain::models::SourcedField],
+    current: &[crate::domain::models::SourcedField],
+) {
+    for (group, order) in orders {
+        let fresh = order.iter().filter(|provider| {
+            accepted.contains(provider) && current.iter().any(|field| {
+                !field.manually_edited
+                    && &field.provider == *provider
+                    && field_group(&field.field) == group
+                    // A refreshed URL does not mean its image downloaded successfully.
+                    && (group != "cover" || field.field == "cover_path")
+                    && serde_json::from_str::<String>(&field.value).is_ok_and(|v| !v.trim().is_empty())
+                    && !previous.iter().any(|old| old.provider == field.provider && old.field == field.field && old.remote_id == field.remote_id && old.value == field.value && old.fetched_at == field.fetched_at)
+            })
+        }).cloned().collect::<Vec<_>>();
+        if !fresh.is_empty() {
+            *order = fresh;
+        }
+    }
+}
 pub(crate) fn needs_cover(b: &Backend, game: &str, provider: &str) -> Result<bool> {
     if !b.metadata_supplement {
         return Ok(true);
@@ -374,6 +480,7 @@ pub(crate) fn apply(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<Matc
         "bangumi" => bangumi::confirm_metadata(b, q),
         "hikarinagi" => hikarinagi::confirm(b, q),
         "ymgal" => ymgal::confirm(b, q),
+        "kun" => kun::confirm(b, q),
         "vndb" => vndb::confirm(b, q),
         _ => Err(invalid("未知资料来源。")),
     }
@@ -442,28 +549,17 @@ fn confirm_erased(
     from_steam: bool,
 ) -> Result<MatchResult> {
     b.database()?.ensure_metadata_unlocked(&q.game_id)?;
-    let mut config = get(b)?;
-    if q.manual {
-        if !PROVIDERS.contains(&q.provider.as_str()) {
-            return Err(invalid("未知资料来源。"));
-        }
-        let index = config
-            .sources
-            .iter()
-            .position(|s| s.provider == q.provider)
-            .unwrap();
-        let mut selected = config.sources.remove(index);
-        selected.enabled = true;
-        config.sources.insert(0, selected);
-        config.scraper = "mixed".into();
-        for order in config.field_orders.values_mut() {
-            order.retain(|p| p != &q.provider);
-            order.insert(0, q.provider.clone());
-        }
+    let config = get(b)?;
+    if q.manual && !PROVIDERS.contains(&q.provider.as_str()) {
+        return Err(invalid("未知资料来源。"));
     }
     let enabled = config.enabled();
     // A Steam import already owns the game's identity, so no source has to be enabled.
-    if !from_steam && !enabled.contains(&q.provider) {
+    if !from_steam
+        && !q.manual
+        && !enabled.contains(&q.provider)
+        && !(config.scraper == "mixed" && q.provider == "kun")
+    {
         return Err(invalid("该资料源已关闭。"));
     }
     let mut staged_db = Database::in_memory()?;
@@ -494,6 +590,13 @@ fn confirm_erased(
             .database()?
             .delete_setting(&format!("metadata.override_groups.{}", q.game_id))?;
     }
+    // Materialize the old policy before replacing the global fallback, so
+    // empty field lists continue to resolve their preserved source records.
+    if config.orders().values().any(Vec::is_empty) {
+        stage
+            .database()?
+            .set_metadata_field_orders(&q.game_id, &original.metadata_field_orders(&q.game_id)?)?;
+    }
     stage
         .database()?
         .set_metadata_priority(&q.game_id, &priority)?;
@@ -523,17 +626,28 @@ fn confirm_erased(
     let mut failure = None;
     let mut warnings = vec![];
     let mut skipped = Vec::<String>::new();
-    let providers = if supplement {
+    let mut providers = if supplement {
         enabled.clone()
     } else {
         vec![q.provider.clone()]
     };
-    let mut parallel = if supplement && !cfg!(test) {
+    // A manual candidate confirms identity, not field precedence. It can be
+    // fetched explicitly even when excluded from the configured field lists.
+    if q.manual && !providers.contains(&q.provider) {
+        providers.insert(0, q.provider.clone());
+    }
+    let mut parallel = if supplement && !cfg!(test) && config.scraper == "mixed" {
         let same_work = previous
             .iter()
-            .filter(|f| is_title(&f.field))
-            .filter_map(|f| serde_json::from_str::<String>(&f.value).ok())
-            .any(|title| aliases.iter().any(|alias| exact(alias) == exact(&title)));
+            .find(|f| f.provider == q.provider && f.remote_id.is_some())
+            .map(|f| f.remote_id.as_deref() == Some(q.remote_id.as_str()))
+            .unwrap_or_else(|| {
+                previous
+                    .iter()
+                    .filter(|f| is_title(&f.field))
+                    .filter_map(|f| serde_json::from_str::<String>(&f.value).ok())
+                    .any(|title| aliases.iter().any(|alias| exact(alias) == exact(&title)))
+            });
         if same_work {
             aliases.extend(
                 previous
@@ -544,67 +658,51 @@ fn confirm_erased(
             aliases.sort();
             aliases.dedup();
         }
+        let mut anchors =
+            std::collections::BTreeMap::from([(q.provider.clone(), q.remote_id.clone())]);
+        if same_work {
+            for field in &previous {
+                if field.provider != q.provider && !field.manually_edited {
+                    if let Some(remote) = &field.remote_id {
+                        anchors
+                            .entry(field.provider.clone())
+                            .or_insert_with(|| remote.clone());
+                    }
+                }
+            }
+        }
+        let plan = metadata_identity::resolve(&stage, anchors, aliases.clone(), &providers)?;
+        warnings.extend(plan.warnings);
+        aliases = plan.aliases;
         Some(metadata_parallel::gather(
             &stage,
             &providers,
             |worker, provider| {
-                let bound = if provider == q.provider {
-                    Some(q.remote_id.clone())
-                } else {
-                    previous
-                        .iter()
-                        .find(|f| same_work && f.provider == provider && f.remote_id.is_some())
-                        .and_then(|f| f.remote_id.clone())
+                let Some(remote) = plan.bindings.get(provider) else {
+                    return (None, Err(missing()));
                 };
-                let selected = (|| -> Result<Option<String>> {
-                    if bound.is_some() {
-                        return Ok(bound);
-                    }
-                    for alias in &aliases {
-                        let candidates = self::search_one(
-                            worker,
-                            &SearchMetadataRequest {
-                                manual: false,
-                                batch_id: None,
-                                query: alias.clone(),
-                                providers: vec![provider.into()],
-                                cache: false,
-                            },
-                        )?;
-                        let mut matches = candidates
-                            .into_iter()
-                            .filter(|c| {
-                                c.confidence >= 0.9
-                                    && aliases.iter().any(|a| {
-                                        exact(a) == exact(&c.title)
-                                            || c.subtitle
-                                                .as_ref()
-                                                .is_some_and(|t| exact(a) == exact(t))
-                                    })
-                            })
-                            .collect::<Vec<_>>();
-                        matches.sort_by(|a, b| a.remote_id.cmp(&b.remote_id));
-                        matches.dedup_by(|a, b| a.remote_id == b.remote_id);
-                        if matches.len() == 1 {
-                            return Ok(Some(matches.remove(0).remote_id));
-                        }
-                    }
-                    Ok(None)
-                })();
-                match selected {
-                    Ok(Some(remote)) => {
-                        let request = ConfirmMetadataMatchRequest {
-                            manual: false,
-                            title_hint: None,
-                            game_id: q.game_id.clone(),
-                            provider: provider.into(),
-                            remote_id: remote.clone(),
-                        };
-                        (Some(remote), self::apply(worker, &request))
-                    }
-                    Ok(None) => (None, Err(missing())),
-                    Err(e) => (None, Err(e)),
+                let request = ConfirmMetadataMatchRequest {
+                    manual: false,
+                    title_hint: None,
+                    game_id: q.game_id.clone(),
+                    provider: provider.into(),
+                    remote_id: remote.clone(),
+                };
+                let mut worker = worker.clone();
+                if let Some(deadline) = plan.budgets.get(provider) {
+                    let deadline = std::time::Instant::now() + *deadline;
+                    worker.metadata_deadline = Some(
+                        worker
+                            .metadata_deadline
+                            .map_or(deadline, |d| d.min(deadline)),
+                    );
                 }
+                (
+                    Some(remote.clone()),
+                    worker
+                        .ensure_search_active()
+                        .and_then(|_| self::apply(&worker, &request)),
+                )
             },
         )?)
     } else {
@@ -772,6 +870,9 @@ fn confirm_erased(
                 continue;
             }
         };
+        if let Some(message) = &fetched.supplementation_message {
+            warnings.push(message.clone());
+        }
         let detail = stage.database()?.get_game(&q.game_id)?;
         let titles = detail
             .metadata
@@ -791,8 +892,7 @@ fn confirm_erased(
                     .filter(|f| {
                         !f.manually_edited
                             && f.provider != provider
-                            && f.provider != "hikarifield"
-                            && !(from_steam && f.provider == "steam")
+                            && !matches!(f.provider.as_str(), "hikarifield" | "steam")
                     })
                     .map(|f| f.provider.clone())
                     .collect::<Vec<_>>();
@@ -833,20 +933,7 @@ fn confirm_erased(
     };
     let refreshed = stage.database()?.get_game(&q.game_id)?;
     let mut final_orders = config.orders();
-    for (field, order) in &mut final_orders {
-        let available = order
-            .iter()
-            .filter(|p| accepted.contains(p))
-            .cloned()
-            .collect::<Vec<_>>();
-        if refreshed.metadata.iter().any(|f| {
-            field_group(&f.field) == field
-                && available.contains(&f.provider)
-                && serde_json::from_str::<String>(&f.value).is_ok_and(|v| !v.trim().is_empty())
-        }) {
-            *order = available;
-        }
-    }
+    prefer_fresh_fields(&mut final_orders, &accepted, &previous, &refreshed.metadata);
     stage
         .database()?
         .set_metadata_field_orders(&q.game_id, &final_orders)?;

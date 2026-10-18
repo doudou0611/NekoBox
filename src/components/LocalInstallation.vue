@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
+import PathInput from './PathInput.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   local,
@@ -12,6 +14,7 @@ import {
   launchInstallation,
 } from '../stores/library';
 import InstallationSelect from './InstallationSelect.vue';
+import PathRepairPanel from './PathRepairPanel.vue';
 import GameRemovalDialog from './GameRemovalDialog.vue';
 import { installationOptions } from '../services/installationVersions';
 import SettingsChoice from './settings/SettingsChoice.vue';
@@ -131,6 +134,20 @@ onBeforeUnmount(() => {
   disposed = true;
   addDialog.value?.close();
 });
+async function reloadRelocatedVersion() {
+  const id = selected.value;
+  try {
+    await refreshLibrary();
+    if (id !== selected.value || disposed) return;
+    const value = await api('get_installation', { install_id: id });
+    if (id === selected.value && !disposed) {
+      assign(value);
+      error.value = '';
+    }
+  } catch (cause) {
+    if (id === selected.value && !disposed) error.value = errorText(cause);
+  }
+}
 async function chooseVersion() {
   if (!desktop || adding.value || busy.value || removing.value) return;
   const gameId = props.game_id;
@@ -357,6 +374,15 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         {{ addError }}
       </p>
     </section>
+    <PathRepairPanel
+      v-if="desktop && selected"
+      :key="selected"
+      :install-id="selected"
+      :source-path="
+        game?.installations.find((i) => i.id === selected)?.absolute_path
+      "
+      @saved="reloadRelocatedVersion"
+    />
     <fieldset
       v-if="game?.installations.length"
       class="workspace-editable"
@@ -399,7 +425,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
                 {{
                   candidate.product_name || candidate.path.split(/[\\/]/).pop()
                 }}
-                · {{ candidate.path }}
+                · {{ formatPath(candidate.path) }}
               </option>
               <option value="__custom__">自定义入口</option>
             </select></label
@@ -413,7 +439,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         </div>
         <label v-if="entryMode === '__custom__'" class="workspace-field"
           ><span>完整 EXE / BAT 路径</span
-          ><input v-model="executable" placeholder="游戏安装目录内的入口"
+          ><PathInput v-model="executable" placeholder="游戏安装目录内的入口"
         /></label>
       </section>
       <section class="workspace-card" data-launch-section="arguments">
@@ -469,9 +495,11 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
         <div class="workspace-path-row">
           <label class="workspace-field"
             ><span>工作目录</span
-            ><input
+            ><PathInput
               v-model="work"
-              :placeholder="detail?.absolute_path || '使用安装目录'" /></label
+              :placeholder="
+                formatPath(detail?.absolute_path) || '使用安装目录'
+              " /></label
           ><button
             class="secondary-button"
             type="button"
@@ -653,7 +681,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
     >
       <form @submit.prevent="!adding && commitVersion()">
         <h3 id="add-version-title">选择版本启动程序</h3>
-        <p class="workspace-hint">{{ addPreview?.directory }}</p>
+        <p class="workspace-hint">{{ formatPath(addPreview?.directory) }}</p>
         <label class="preference-field"
           >启动程序<select v-model="addExecutable" :disabled="adding">
             <option value="">请选择启动程序</option>
@@ -662,7 +690,7 @@ function chosenProcess(process: RunningProcess, applied: boolean) {
               :key="entry.path"
               :value="entry.path"
             >
-              {{ entry.path }}
+              {{ formatPath(entry.path) }}
             </option>
           </select></label
         >

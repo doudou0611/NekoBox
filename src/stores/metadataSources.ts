@@ -10,10 +10,12 @@ export interface MetadataSource {
   enabled: boolean;
 }
 export const metadataSources = reactive<MetadataConfig & { loaded: boolean }>({
-  sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal'].map((provider) => ({
-    provider: provider as MetadataProvider,
-    enabled: provider === 'hikarinagi',
-  })),
+  sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal', 'kun'].map(
+    (provider) => ({
+      provider: provider as MetadataProvider,
+      enabled: provider === 'hikarinagi',
+    }),
+  ),
   scraper: 'mixed',
   field_orders: {},
   source_timeouts: {},
@@ -37,6 +39,7 @@ export function normalizeMetadataConfig(
     'bangumi',
     'vndb',
     'ymgal',
+    'kun',
   ] as MetadataProvider[]) {
     if (!sources.some((s) => s.provider === provider))
       sources.push({ provider, enabled: false });

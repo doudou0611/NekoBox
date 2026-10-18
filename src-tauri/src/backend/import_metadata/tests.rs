@@ -101,6 +101,73 @@ fn fill(stage: &Backend, request: &ConfirmMetadataMatchRequest) -> Result<Option
 }
 
 #[test]
+fn batch_preparation_accepts_legacy_title_source_orders_without_rewriting_settings() {
+    let f = Fixture::new();
+    let mut legacy = metadata_sources::Config::default();
+    for source in &mut legacy.sources {
+        source.enabled = true;
+    }
+    legacy
+        .field_orders
+        .insert("title".into(), vec!["bangumi".into()]);
+    legacy
+        .field_orders
+        .insert("title_alt".into(), vec!["bangumi".into()]);
+    // Simulate settings saved before title lanes were split by language.
+    f.backend
+        .database()
+        .unwrap()
+        .put_setting(metadata_sources::SETTING, &legacy)
+        .unwrap();
+    let original: serde_json::Value = f
+        .backend
+        .database()
+        .unwrap()
+        .setting(metadata_sources::SETTING)
+        .unwrap()
+        .unwrap();
+    let batch = begin_batch(&f.backend).unwrap();
+    assert!(batch.sources.field_orders.contains_key("title_ja"));
+    let mut request = f.request();
+    request.provider = "kun".into();
+    request.remote_id = "517".into();
+    request.title_hint = Some("アマカノ２＋".into());
+    request.batch_id = Some(batch.batch_id.clone());
+    let prepared = prepare_with(&f.backend, request, |stage, request| {
+        // confirm() reads the staged game before assigning its per-game priority.
+        stage.database()?.get_game(&request.game_id)?;
+        fill(stage, request)
+    })
+    .unwrap();
+    assert_eq!(f.count(), 0);
+    assert!(f
+        .backend
+        .prepared_imports
+        .lock()
+        .unwrap()
+        .items
+        .contains_key(&prepared.preparation_id));
+    let imported = commit(&f.backend, f.commit_request(Some(prepared.preparation_id))).unwrap();
+    assert_eq!(f.count(), 1);
+    assert_eq!(imported.summary.title_ja.as_deref(), Some("日本語タイトル"));
+    let unchanged: serde_json::Value = f
+        .backend
+        .database()
+        .unwrap()
+        .setting(metadata_sources::SETTING)
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged, original);
+    cancel_batch(
+        &f.backend,
+        CancelBatch {
+            batch_id: batch.batch_id,
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn scraping_prepares_full_data_and_local_cover_without_writing_formal_library() {
     let f = Fixture::new();
     let fetches = Cell::new(0);
@@ -111,6 +178,7 @@ fn scraping_prepares_full_data_and_local_cover_without_writing_formal_library() 
     .unwrap();
     assert_eq!(f.count(), 0);
     assert_eq!(prepared.title, "日本語タイトル");
+    assert_eq!(prepared.subtitle.as_deref(), Some("中文作品名"));
     assert!(f
         .backend
         .data_directory
@@ -125,6 +193,8 @@ fn scraping_prepares_full_data_and_local_cover_without_writing_formal_library() 
     assert_eq!(f.count(), 1);
     assert_eq!(game.summary.title, "日本語タイトル");
     assert_eq!(game.summary.title_ja.as_deref(), Some("日本語タイトル"));
+    assert_eq!(game.summary.title_zh.as_deref(), Some("中文作品名"));
+    assert_eq!(game.summary.title_en, None);
     assert_eq!(game.summary.publisher.as_deref(), Some("发行商"));
     assert_eq!(game.summary.source_rating, Some(8.1));
     assert_eq!(
@@ -531,7 +601,7 @@ fn batch_settings_are_snapshotted_even_after_global_reordering() {
         batch_config(&f.backend, &started.batch_id)
             .unwrap()
             .enabled(),
-        vec!["hikarinagi", "bangumi", "vndb", "ymgal"]
+        vec!["hikarinagi", "bangumi", "vndb", "ymgal", "kun"]
     );
     assert_eq!(
         metadata_sources::get(&f.backend).unwrap().enabled(),
@@ -674,4 +744,112 @@ fn prepared_hikarinagi_bilingual_intro_commits_chinese_and_preserves_both_source
             .iter()
             .any(|field| field.provider == "hikarinagi" && field.field == name));
     }
+}
+
+#[test]
+fn all_catalog_sources_can_prepare_and_commit_manual_and_automatic_imports() {
+    for provider in metadata_sources::PROVIDERS {
+        for manual in [false, true] {
+            let f = Fixture::new();
+            let original = if manual {
+                metadata_sources::Config::default()
+            } else {
+                metadata_sources::get(&f.backend).unwrap()
+            };
+            metadata_sources::save(&f.backend, original.clone()).unwrap();
+            let batch = begin_batch(&f.backend).unwrap();
+            let mut request = f.request();
+            request.provider = provider.into();
+            request.manual = manual;
+            request.single_source = manual;
+            request.batch_id = Some(batch.batch_id.clone());
+            let fetched = Cell::new(false);
+            let prepared = prepare_with(&f.backend, request, |stage, request| {
+                fetched.set(true);
+                assert_eq!(request.provider, provider);
+                if manual {
+                    assert_eq!(metadata_sources::get(stage)?.enabled(), vec![provider]);
+                }
+                let cover = image(stage);
+                let mut db = stage.database()?;
+                db.set_metadata_priority(&request.game_id, &[provider.into()])?;
+                db.apply_remote_fields(
+                    &request.game_id,
+                    provider,
+                    &request.remote_id,
+                    &[
+                        ("title".into(), "作品资料".into()),
+                        ("description_zh".into(), "完整中文简介".into()),
+                        ("cover_path".into(), cover),
+                    ],
+                    &[],
+                    &now(),
+                    true,
+                )?;
+                Ok(None)
+            })
+            .unwrap_or_else(|error| panic!("{provider}, manual={manual}: {error:?}"));
+            assert!(fetched.get());
+            assert_eq!(f.count(), 0);
+            assert_eq!(prepared.provider, provider);
+            assert_eq!(prepared.remote_id, "123");
+            let detail =
+                commit(&f.backend, f.commit_request(Some(prepared.preparation_id))).unwrap();
+            assert_eq!(f.count(), 1);
+            assert_eq!(detail.summary.title, "作品资料");
+            assert_eq!(detail.description.as_deref(), Some("完整中文简介"));
+            assert!(detail.summary.cover_url.is_some());
+            assert!(detail
+                .metadata
+                .iter()
+                .all(|field| field.provider == provider));
+            assert_eq!(
+                metadata_sources::get(&f.backend).unwrap().enabled(),
+                original.enabled()
+            );
+            assert_eq!(
+                batch_config(&f.backend, &batch.batch_id).unwrap().enabled(),
+                original.enabled()
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_preparation_keeps_batch_field_policy_after_manual_identity_selection() {
+    let f = Fixture::new();
+    let mut config = metadata_sources::get(&f.backend).unwrap();
+    config
+        .field_orders
+        .insert("title".into(), vec!["ymgal".into()]);
+    config
+        .field_orders
+        .insert("cover".into(), vec!["vndb".into()]);
+    config
+        .field_orders
+        .insert("description".into(), vec!["vndb".into()]);
+    metadata_sources::save(&f.backend, config.clone()).unwrap();
+    let batch = begin_batch(&f.backend).unwrap();
+    let mut request = f.request();
+    request.manual = true;
+    request.provider = "ymgal".into();
+    request.batch_id = Some(batch.batch_id.clone());
+    // Changes to global settings cannot alter a task already in progress.
+    metadata_sources::save(&f.backend, metadata_sources::Config::default()).unwrap();
+    let prepared = prepare_with(&f.backend, request, |stage, request| {
+        let actual = metadata_sources::get(stage)?;
+        assert_eq!(actual.scraper, "mixed");
+        assert_eq!(actual.order("title"), vec!["ymgal"]);
+        assert_eq!(actual.order("cover"), vec!["vndb"]);
+        assert_eq!(actual.order("description"), vec!["vndb"]);
+        fill(stage, request)
+    })
+    .unwrap();
+    assert!(!prepared.preparation_id.is_empty());
+    assert_eq!(
+        batch_config(&f.backend, &batch.batch_id)
+            .unwrap()
+            .order("cover"),
+        vec!["vndb"]
+    );
 }

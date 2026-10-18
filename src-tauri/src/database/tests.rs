@@ -61,7 +61,7 @@ fn exists(connection: &Connection, table: &str) -> bool {
 }
 
 #[test]
-fn fresh_database_has_seventeen_empty_domain_tables_and_verified_history() {
+fn fresh_database_has_sixteen_empty_domain_tables_and_verified_history() {
     let database = Database::in_memory().unwrap();
     assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
     for table in DOMAIN_TABLES {
@@ -76,7 +76,7 @@ fn fresh_database_has_seventeen_empty_domain_tables_and_verified_history() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(total, 18);
+    assert_eq!(total, 17);
     let (stored, timestamp): (String, String) = database
         .connection
         .query_row(
@@ -116,7 +116,7 @@ fn migrations_are_idempotent_and_do_not_rewrite_history() {
             database.migrate().unwrap(),
             MigrationReport {
                 changed_versions: vec![],
-                current_version: 1
+                current_version: SCHEMA_VERSION
             }
         );
     }
@@ -186,7 +186,6 @@ fn orphaned_domain_records_are_rejected() {
         "INSERT INTO game_installations (id, game_id, absolute_path, folder_name) VALUES ('bad', 'missing', 'no-game', 'folder')",
         "INSERT INTO aliases (id, game_id, alias) VALUES ('bad', 'missing', 'name')",
         "INSERT INTO metadata_records (id, game_id, provider, field_name, value_json) VALUES ('bad', 'missing', 'vndb', 'title', '\"name\"')",
-        "INSERT INTO notes (id, game_id) VALUES ('bad', 'missing')",
         "INSERT INTO screenshots (id, game_id, absolute_path) VALUES ('bad', 'missing', 'image.png')",
         "INSERT INTO game_tags (id, game_id, tag_id) VALUES ('bad', 'g1', 'missing')",
         "INSERT INTO collection_members (id, collection_id, game_id) VALUES ('bad', 'c1', 'missing')",
@@ -428,7 +427,10 @@ fn multiple_pending_migrations_share_one_atomic_transaction() {
     assert!(migrate_connection(&mut connection, &[MIGRATIONS[0], bad]).is_err());
     assert!(!exists(&connection, "partial"));
     assert_eq!(count(&connection, "games"), 1);
-    assert_eq!(current_version(&connection, MIGRATIONS).unwrap(), 1);
+    assert_eq!(
+        current_version(&connection, MIGRATIONS).unwrap(),
+        SCHEMA_VERSION
+    );
 }
 
 #[test]
@@ -475,18 +477,18 @@ fn future_versions_and_checksum_tampering_are_rejected_without_writes() {
     database
         .connection
         .execute(
-            "INSERT INTO schema_migrations (version, name, checksum) VALUES (2, 'future', ?1)",
+            "INSERT INTO schema_migrations (version, name, checksum) VALUES (3, 'future', ?1)",
             [SHA],
         )
         .unwrap();
     assert!(matches!(
         database.migrate(),
-        Err(DatabaseError::UnknownVersion(2))
+        Err(DatabaseError::UnknownVersion(3))
     ));
-    assert_eq!(count(&database.connection, "schema_migrations"), 2);
+    assert_eq!(count(&database.connection, "schema_migrations"), 3);
     database
         .connection
-        .execute("DELETE FROM schema_migrations WHERE version = 2", [])
+        .execute("DELETE FROM schema_migrations WHERE version = 3", [])
         .unwrap();
     database
         .connection
@@ -503,7 +505,10 @@ fn future_versions_and_checksum_tampering_are_rejected_without_writes() {
         database.rollback_empty(0),
         Err(DatabaseError::ChecksumMismatch { version: 1 })
     ));
-    assert_eq!(count(&database.connection, "schema_migrations"), 1);
+    assert_eq!(
+        count(&database.connection, "schema_migrations"),
+        SCHEMA_VERSION as i64
+    );
     assert!(exists(&database.connection, "games"));
 }
 
@@ -569,7 +574,10 @@ fn omitted_or_duplicate_applied_versions_are_rejected() {
         down: "DROP TABLE second;",
     };
     let known = [MIGRATIONS[0], second];
-    let mut database = Database::in_memory().unwrap();
+    let mut database = Database {
+        connection: Connection::open_in_memory().unwrap(),
+    };
+    configure(&database.connection).unwrap();
     migrate_connection(&mut database.connection, &known).unwrap();
     database
         .connection
@@ -630,7 +638,7 @@ fn existing_orphans_are_detected_instead_of_silently_deleted() {
     database
         .connection
         .execute(
-            "INSERT INTO notes (id, game_id) VALUES ('orphan', 'missing')",
+            "INSERT INTO metadata_records (id,game_id,provider,field_name,value_json) VALUES ('orphan','missing','vndb','title','\"orphan\"')",
             [],
         )
         .unwrap();
@@ -642,23 +650,23 @@ fn existing_orphans_are_detected_instead_of_silently_deleted() {
         database.migrate(),
         Err(DatabaseError::ForeignKeyViolation)
     ));
-    assert_eq!(count(&database.connection, "notes"), 1);
+    assert_eq!(count(&database.connection, "metadata_records"), 1);
 }
 
 #[test]
 fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
     let mut database = Database::in_memory().unwrap();
     assert!(matches!(
-        database.rollback_empty(2),
+        database.rollback_empty(3),
         Err(DatabaseError::InvalidRollbackTarget {
-            target: 2,
-            current: 1
+            target: 3,
+            current: SCHEMA_VERSION
         })
     ));
     assert_eq!(
         database.rollback_empty(0).unwrap(),
         MigrationReport {
-            changed_versions: vec![1],
+            changed_versions: vec![2, 1],
             current_version: 0
         }
     );
@@ -671,8 +679,8 @@ fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
         .unwrap()
         .changed_versions
         .is_empty());
-    assert_eq!(database.migrate().unwrap().changed_versions, vec![1]);
-    assert_eq!(database.schema_version().unwrap(), 1);
+    assert_eq!(database.migrate().unwrap().changed_versions, vec![1, 2]);
+    assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
 }
 
 #[test]
@@ -690,7 +698,7 @@ fn rollback_refuses_even_non_game_domain_records_and_noop_targets() {
         for target in [0, 1] {
             assert!(matches!(database.rollback_empty(target), Err(DatabaseError::NonEmptyDatabase { table: found }) if found == table));
             assert_eq!(count(&database.connection, table), 1);
-            assert_eq!(database.schema_version().unwrap(), 1);
+            assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
         }
     }
 }
@@ -761,14 +769,14 @@ fn file_open_is_persistent_and_rejects_future_history_on_reopen() {
     database
         .connection
         .execute(
-            "INSERT INTO schema_migrations (version, name, checksum) VALUES (2, 'future', ?1)",
+            "INSERT INTO schema_migrations (version, name, checksum) VALUES (3, 'future', ?1)",
             [SHA],
         )
         .unwrap();
     drop(database);
     assert!(matches!(
         Database::open(&path),
-        Err(DatabaseError::UnknownVersion(2))
+        Err(DatabaseError::UnknownVersion(3))
     ));
 }
 
@@ -784,7 +792,7 @@ fn valid_history_does_not_hide_a_dropped_domain_table() {
         .unwrap();
     assert_eq!(
         current_version(&database.connection, MIGRATIONS).unwrap(),
-        1
+        SCHEMA_VERSION
     );
     assert!(
         matches!(database.schema_version(), Err(DatabaseError::MissingDomainTable { table }) if table == "settings")
@@ -798,7 +806,10 @@ fn valid_history_does_not_hide_a_dropped_domain_table() {
         matches!(Database::open(&path), Err(DatabaseError::MissingDomainTable { table }) if table == "settings")
     );
     let connection = Connection::open(&path).unwrap();
-    assert_eq!(current_version(&connection, MIGRATIONS).unwrap(), 1);
+    assert_eq!(
+        current_version(&connection, MIGRATIONS).unwrap(),
+        SCHEMA_VERSION
+    );
     assert!(!exists(&connection, "settings"));
 }
 
@@ -861,4 +872,53 @@ fn application_update_refuses_live_games_and_pending_recovery() {
         database.delete_setting(key).unwrap();
     }
     assert!(database.prepare_application_update().is_ok());
+}
+
+#[test]
+fn legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_records() {
+    let temporary = FixtureDirectory::new();
+    let path = temporary.0.join("legacy.sqlite3");
+    let mut connection = Connection::open(&path).unwrap();
+    configure(&connection).unwrap();
+    migrate_connection(&mut connection, &MIGRATIONS[..1]).unwrap();
+    game(&connection, "g1");
+    install(&connection, "i1", "g1");
+    connection
+        .execute(
+            "INSERT INTO notes(id,game_id,content_markdown) VALUES('legacy','g1','retired')",
+            [],
+        )
+        .unwrap();
+    connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds,end_reason) VALUES('s1','g1','i1','2020-01-01T00:00:00Z','2020-01-01T01:00:00Z',3600,'process_exit')",[]).unwrap();
+    connection
+        .execute("INSERT INTO tags(id,name) VALUES('t1','keep')", [])
+        .unwrap();
+    drop(connection);
+    let checked = Database::verified_snapshot(&path).unwrap();
+    assert_eq!(checked.schema_version().unwrap(), SCHEMA_VERSION);
+    assert!(!exists(&checked.connection, "notes"));
+    assert_eq!(
+        checked
+            .get_game("g1")
+            .unwrap()
+            .summary
+            .total_playtime_seconds,
+        3600
+    );
+    let original = Connection::open(&path).unwrap();
+    assert!(exists(&original, "notes"));
+    assert_eq!(count(&original, "notes"), 1);
+    assert_eq!(count(&original, "schema_migrations"), 1);
+    drop(original);
+    let upgraded = Database::open(&path).unwrap();
+    assert!(!exists(&upgraded.connection, "notes"));
+    assert_eq!(count(&upgraded.connection, "tags"), 1);
+    assert_eq!(
+        upgraded
+            .get_game("g1")
+            .unwrap()
+            .summary
+            .total_playtime_seconds,
+        3600
+    );
 }

@@ -30,6 +30,8 @@ try {
   const bangumiStore = storePath('bangumi');
   const hikariStore = storePath('hikarinagiAccount');
   const fieldStore = storePath('hikariField');
+  const nextmoeStore = storePath('nextmoeAccount');
+  assert(nextmoeStore);
   assert(bangumiStore && hikariStore && fieldStore);
   await page.addInitScript(() => {
     window.isTauri = true;
@@ -45,7 +47,43 @@ try {
           message: '尚未登录。',
         };
         let data;
-        if (['hikarinagi_account', 'hikarifield_account'].includes(command))
+        if (command === 'begin_nextmoe_login')
+          data = {
+            flow_id: 'nextmoe-fixture',
+            authorization_url:
+              'https://account.nextmoe.com/api/v1/oauth/authorize',
+            expires_in_seconds: 180,
+          };
+        else if (command === 'poll_nextmoe_login')
+          data = window.nextmoeComplete
+            ? {
+                flow_id: 'nextmoe-fixture',
+                status: 'completed',
+                message: '登录成功。',
+                account: {
+                  status: 'authenticated',
+                  profile: {
+                    id: '42',
+                    username: 'nextmoe-user',
+                    nickname: 'NextMoe 测试用户',
+                    avatar_url: null,
+                  },
+                  message: '已连接 NextMoe。',
+                },
+              }
+            : {
+                flow_id: 'nextmoe-fixture',
+                status: 'pending',
+                message: '请在系统浏览器完成授权。',
+                account: null,
+              };
+        else if (command === 'cancel_nextmoe_login') data = true;
+        else if (command === 'logout_nextmoe') data = signedOut;
+        else if (command === 'nextmoe_account')
+          data = window.fixtures?.nextmoe.account || signedOut;
+        else if (
+          ['hikarinagi_account', 'hikarifield_account'].includes(command)
+        )
           data = signedOut;
         else if (command === 'get_hikarifield_settings')
           data = { root: null, uuid: '' };
@@ -85,8 +123,9 @@ try {
     import {bangumi} from '${bangumiStore}';
     import {hikariAccount} from '${hikariStore}';
     import {hikariField} from '${fieldStore}';
+    import {nextmoeAccount} from '${nextmoeStore}';
     import '/src/style.css'; import '/src/appearance.css';
-    window.fixtures = {bangumi,hikarinagi:hikariAccount,hikarifield:hikariField};
+    window.fixtures = {bangumi,hikarinagi:hikariAccount,hikarifield:hikariField,nextmoe:nextmoeAccount};
     window.setAccountState = (state) => {
       for (const [provider,store] of Object.entries(window.fixtures)) {
         store.error=''; store.busy=false;
@@ -124,6 +163,7 @@ try {
     bangumi: 'Bangumi',
     hikarinagi: 'Hikarinagi',
     hikarifield: 'HIKARI FIELD',
+    nextmoe: 'NextMoe',
   };
   for (const state of ['signed_out', 'authenticated']) {
     await page.evaluate((state) => window.setAccountState(state), state);
@@ -151,7 +191,7 @@ try {
             }));
           assert.equal(
             logo.src,
-            `/brand/providers/${provider}.${provider === 'hikarifield' ? 'svg' : 'png'}`,
+            `/brand/providers/${provider}.${provider === 'hikarifield' ? 'svg' : provider === 'nextmoe' ? 'webp' : 'png'}`,
           );
           assert.equal(logo.origin, new URL(base).origin);
           assert.equal(logo.alt, `${label} 官方图标`);
@@ -205,6 +245,7 @@ try {
         }
         assert.deepEqual(sharedStyles[0], sharedStyles[1]);
         assert.deepEqual(sharedStyles[1], sharedStyles[2]);
+        assert.deepEqual(sharedStyles[2], sharedStyles[3]);
       }
     }
   }
@@ -371,6 +412,59 @@ try {
       );
     }
   }
+  await page.evaluate(() => window.setAccountState('signed_out'));
+  await page.getByRole('tab', { name: 'NextMoe', exact: true }).click();
+  await settle('nextmoe');
+  await page
+    .getByRole('button', { name: '登录 NextMoe 账户', exact: true })
+    .click();
+  await page.getByText('在浏览器中完成授权', { exact: true }).waitFor();
+  assert.equal(
+    await page.locator('.nextmoe-consent').getAttribute('aria-busy'),
+    'true',
+  );
+  assert.equal(
+    await page
+      .locator('.nextmoe-orbit')
+      .evaluate((node) => getComputedStyle(node).animationName),
+    'none',
+  );
+  await page.getByRole('button', { name: '取消登录', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: '已取消登录。' }).waitFor();
+  assert(
+    await page
+      .getByRole('button', { name: '登录 NextMoe 账户', exact: true })
+      .isEnabled(),
+  );
+  assert(
+    await page.evaluate(() =>
+      window.requests.some((r) => r.command === 'cancel_nextmoe_login'),
+    ),
+  );
+  await page.evaluate(() => (window.nextmoeComplete = true));
+  await page
+    .getByRole('button', { name: '登录 NextMoe 账户', exact: true })
+    .click();
+  await page.getByText('NextMoe 测试用户', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('账户已连接').count(), 1);
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  await page
+    .getByRole('button', { name: '登录 NextMoe 账户', exact: true })
+    .waitFor();
+  await page.getByRole('tab', { name: 'Bangumi', exact: true }).focus();
+  await page.keyboard.press('End');
+  await settle('nextmoe');
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    'account-tab-nextmoe',
+  );
+  assert.equal(await page.locator('.account-sync-card').count(), 0);
+  await page.keyboard.press('ArrowRight');
+  await settle('bangumi');
+  assert.equal(
+    await page.evaluate(() => document.activeElement.id),
+    'account-tab-bangumi',
+  );
   assert.deepEqual(errors, []);
   await writeFile(
     `${evidence}/checks.json`,
@@ -387,6 +481,8 @@ try {
         heightInterpolates: true,
         downloadLogoutLock: true,
         officialLogosLoadOffline: true,
+        nextmoeLoginCancelLogout: true,
+        nextmoeKeyboardNavigation: true,
       },
       null,
       2,

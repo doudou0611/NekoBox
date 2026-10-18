@@ -41,36 +41,31 @@ fn request_json(backend: &Backend, payload: Value) -> Result<Value> {
 }
 
 fn request_json_at(backend: &Backend, api: &str, payload: Value) -> Result<Value> {
+    let _permit = super::source_requests::acquire(backend, "vndb")?;
     let client = super::network::builder()
         .timeout(Duration::from_secs(8))
         .user_agent("GalgameManager/0.1 (local metadata search)")
         .build()
         .map_err(|_| ServiceError(ErrorCode::NetworkUnavailable, "无法初始化 VNDB 网络请求。"))?;
     let token = super::vndb_settings::token(backend).unwrap_or(None);
-    let mut response = super::http_retry::send_checked(
-        || {
-            let request = client
+    let mut response = super::http_retry::send_source(backend, "vndb", || {
+        let request = client
+            .post(api)
+            .timeout(super::metadata_sources::remaining(backend))
+            .json(&payload);
+        if let Some(token) = &token {
+            request.header("Authorization", format!("Token {token}"))
+        } else {
+            request
+        }
+    })?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED && token.is_some() {
+        response = super::http_retry::send_source(backend, "vndb", || {
+            client
                 .post(api)
                 .timeout(super::metadata_sources::remaining(backend))
-                .json(&payload);
-            if let Some(token) = &token {
-                request.header("Authorization", format!("Token {token}"))
-            } else {
-                request
-            }
-        },
-        || backend.ensure_search_active(),
-    )?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED && token.is_some() {
-        response = super::http_retry::send_checked(
-            || {
-                client
-                    .post(api)
-                    .timeout(super::metadata_sources::remaining(backend))
-                    .json(&payload)
-            },
-            || backend.ensure_search_active(),
-        )?;
+                .json(&payload)
+        })?;
     }
     if !response.status().is_success() {
         return Err(network_error(response.status()));
@@ -267,46 +262,90 @@ fn extra_fields(value: &Value) -> Vec<(String, String)> {
     }
     fields
 }
-fn additional_fields(b: &Backend, id: &str) -> Vec<(String, String)> {
+fn additional_field(b: &Backend, id: &str, field: &str) -> Result<Vec<(String, String)>> {
+    if field == "publisher" {
+        return Ok(publisher_for(b, id)?
+            .map(|p| ("publisher".into(), p))
+            .into_iter()
+            .collect());
+    }
     if cfg!(test) {
-        return vec![];
+        return Ok(vec![]);
     }
     let mut fields = vec![];
-    if super::metadata_sources::get(b).is_ok_and(|c| c.order("engine").contains(&"vndb".into())) {
-        if let Ok(data) = request_json_at(
+    if field == "engine" {
+        let data = request_json_at(
             b,
             RELEASE_API,
-            json!({"filters":["and",["vn","=",["id","=",id]],["official","=",true],["patch","=",false],["platform","=","win"],["rtype","=","complete"]],"fields":"engine","results":100,"sort":"released","reverse":true}),
-        ) {
-            if let Some(engine) = data
-                .get("results")
-                .and_then(Value::as_array)
-                .and_then(|r| r.iter().find_map(|v| string_field(v, "engine")))
-            {
-                fields.push(("engine".into(), engine));
-            }
+            json!({"filters":["and",["vn","=",["id","=",id]],["official","=",1],["patch","!=",1],["platform","=","win"],["rtype","=","complete"]],"fields":"engine","results":100,"sort":"released","reverse":true}),
+        )?;
+        if let Some(engine) = data
+            .get("results")
+            .and_then(Value::as_array)
+            .and_then(|r| r.iter().find_map(|v| string_field(v, "engine")))
+        {
+            fields.push(("engine".into(), engine));
         }
-    }
-    if super::metadata_sources::get(b).is_ok_and(|c| c.order("characters").contains(&"vndb".into()))
-    {
-        if let Ok(data) = request_json_at(
+    } else if field == "characters" {
+        let data = request_json_at(
             b,
             "https://api.vndb.org/kana/character",
             json!({"filters":["vn","=",["id","=",id]],"fields":"id,name,original,vns{id,role}","results":100}),
-        ) {
-            if let Some(chars) = data
-                .get("results")
-                .and_then(Value::as_array)
-                .filter(|r| !r.is_empty())
-            {
-                let chars = chars.iter().filter_map(|c| Some(json!({"id": string_field(c,"id"), "name": string_field(c,"original").or_else(|| string_field(c,"name"))?, "role": c.get("vns").and_then(Value::as_array).and_then(|vns| vns.iter().find(|v| v.get("id").and_then(Value::as_str)==Some(id))).and_then(|v| string_field(v,"role"))}))).collect::<Vec<_>>();
-                if !chars.is_empty() {
-                    fields.push(("characters".into(), serde_json::to_string(&chars).unwrap()));
-                }
+        )?;
+        if let Some(chars) = data
+            .get("results")
+            .and_then(Value::as_array)
+            .filter(|r| !r.is_empty())
+        {
+            let chars = chars.iter().filter_map(|c| Some(json!({"id": string_field(c,"id"), "name": string_field(c,"original").or_else(|| string_field(c,"name"))?, "role": c.get("vns").and_then(Value::as_array).and_then(|vns| vns.iter().find(|v| v.get("id").and_then(Value::as_str)==Some(id))).and_then(|v| string_field(v,"role"))}))).collect::<Vec<_>>();
+            if !chars.is_empty() {
+                fields.push(("characters".into(), serde_json::to_string(&chars).unwrap()));
             }
         }
     }
-    fields
+    Ok(fields)
+}
+
+fn supplement_fields(b: &Backend, game: &str, remote: &str) -> Result<()> {
+    let config = super::metadata_sources::get(b)?;
+    let cached_publisher = b
+        .database()?
+        .metadata_cache_response("vndb", &format!("publishers:{remote}"))?
+        .is_some();
+    std::thread::scope(|scope| {
+        let jobs = ["publisher", "engine", "characters"]
+            .into_iter()
+            .filter(|field| {
+                (*field == "publisher" && cached_publisher)
+                    || config.order(field).contains(&"vndb".into())
+            })
+            .map(|field| {
+                scope.spawn(move || -> Result<()> {
+                    let fields = additional_field(b, remote, field)?;
+                    if !fields.is_empty() {
+                        b.database()?.apply_remote_fields(
+                            game,
+                            "vndb",
+                            remote,
+                            &fields,
+                            &[],
+                            &now(),
+                            false,
+                        )?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect::<Vec<_>>();
+        let results = jobs
+            .into_iter()
+            .map(|job| {
+                job.join()
+                    .unwrap_or_else(|_| Err(invalid("VNDB 附加资料任务异常。")))
+            })
+            .collect::<Vec<_>>();
+        results.into_iter().collect()
+    })
 }
 fn parse_entry(value: &Value) -> Result<Entry> {
     let id = string_field(value, "id").ok_or(ServiceError(
@@ -575,6 +614,9 @@ pub fn search(
         .map(|entry| {
             let (confidence, matched_fields, explanation) = confidence(query, &entry);
             Ok(MetadataCandidate {
+                title_ja: entry.alt_title.clone(),
+                title_zh: entry.title_zh.clone(),
+                title_en: entry.title_en.clone(),
                 provider: "vndb".into(),
                 remote_id: entry.id,
                 title: entry
@@ -597,6 +639,47 @@ pub fn search(
             })
         })
         .collect()
+}
+
+// Preserve same-work fields until each independent resource actually refreshes them.
+// apply_remote_fields still clears records automatically when the remote ID changes.
+fn apply_entry(b: &Backend, game: &str, entry: &Entry, fetched: &str) -> Result<MatchResult> {
+    let localized = entry.description.as_deref().map(localized_description);
+    let mut fields = entry.extra_fields.clone();
+    fields.extend(
+        [
+            ("title", Some(entry.title.as_str())),
+            ("title_zh", entry.title_zh.as_deref()),
+            ("title_en", entry.title_en.as_deref()),
+            ("title_alt", entry.alt_title.as_deref()),
+            ("developer", entry.developer.as_deref()),
+            ("release_date", entry.release_date.as_deref()),
+            ("description", localized.as_ref().map(|v| v.0.as_str())),
+            (
+                "description_zh",
+                localized.as_ref().and_then(|v| v.1.as_deref()),
+            ),
+            ("cover_url", entry.cover_url.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(field, value)| value.map(|v| (field.into(), v.into()))),
+    );
+    if let Some(rating) = entry.rating {
+        fields.push(("source_rating".into(), format!("{rating:.2}")));
+    }
+    if !entry.tags.is_empty() {
+        fields.push(("source_tags".into(), entry.tags.join("\n")));
+    }
+    let aliases = [
+        (Some(entry.title.as_str()), "und"),
+        (entry.title_en.as_deref(), "en"),
+        (entry.alt_title.as_deref(), "ja"),
+    ]
+    .into_iter()
+    .filter_map(|(value, lang)| value.map(|v| (v.into(), lang.into())))
+    .collect::<Vec<_>>();
+    b.database()?
+        .apply_remote_fields(game, "vndb", &entry.id, &fields, &aliases, fetched, false)
 }
 
 pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Result<MatchResult> {
@@ -677,65 +760,87 @@ pub fn confirm(backend: &Backend, request: &ConfirmMetadataMatchRequest) -> Resu
             &fetched_at,
         )?;
     }
-    let localized = entry.description.as_deref().map(localized_description);
-    let description = localized.as_ref().map(|value| value.0.as_str());
-    let description_zh = localized.as_ref().and_then(|value| value.1.as_deref());
-    // Publisher enrichment is optional: an unavailable release endpoint must
-    // not discard a valid title match or overwrite a hand-edited publisher.
-    let publisher = publisher_for(backend, &entry.id).ok().flatten();
-    let mut db = backend.database()?;
-    let result = db.apply_vndb_match_with_details(
-        &request.game_id,
-        &entry.id,
-        &entry.title,
-        entry.title_zh.as_deref(),
-        entry.title_en.as_deref(),
-        entry.alt_title.as_deref(),
-        entry.developer.as_deref(),
-        publisher.as_deref(),
-        entry.release_date.as_deref(),
-        entry.rating,
-        &entry.tags,
-        description,
-        description_zh,
-        &fetched_at,
-    )?;
-    db.delete_setting(&format!("metadata.candidates.{}", request.game_id))?;
-    drop(db);
-    let mut extra = entry.extra_fields.clone();
-    extra.extend(additional_fields(backend, &entry.id));
-    if !extra.is_empty() {
-        backend.database()?.apply_remote_fields(
-            &request.game_id,
-            "vndb",
-            &entry.id,
-            &extra,
-            &[],
-            &fetched_at,
-            false,
-        )?;
-    }
-    if !cfg!(test) && super::metadata_sources::needs_cover(backend, &request.game_id, "vndb")? {
-        if let Some(url) = entry.cover_url.as_deref() {
-            let path = crate::backend::bangumi::cache_image_for(backend, "vndb", url)?;
-            backend.database()?.apply_remote_fields(
+    let result = apply_entry(backend, &request.game_id, &entry, &fetched_at)?;
+    super::metadata_fetch::finish(
+        backend,
+        result,
+        || supplement_fields(backend, &request.game_id, &entry.id),
+        |cover| {
+            if cfg!(test) {
+                return Ok(());
+            }
+            super::metadata_fetch::cover(
+                cover,
                 &request.game_id,
                 "vndb",
                 &entry.id,
-                &[("cover_path".into(), path)],
-                &[],
-                &fetched_at,
-                false,
-            )?;
-        }
-    }
-
-    Ok(result)
+                entry.cover_url.as_deref(),
+            )
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_refresh_preserves_missing_resources_only_for_the_same_work() {
+        let root = std::env::temp_dir().join(format!("neko-vndb-partial-{}", id()));
+        let b = Backend::open(root.clone()).unwrap();
+        let game = b
+            .database()
+            .unwrap()
+            .import_installation(
+                "/fixture/vndb-partial",
+                "fixture",
+                None,
+                crate::domain::protocol::InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        b.database()
+            .unwrap()
+            .apply_remote_fields(
+                &game,
+                "vndb",
+                "v17",
+                &[
+                    ("publisher".into(), "Old Publisher".into()),
+                    ("cover_path".into(), "covers/old.png".into()),
+                    ("characters".into(), "Old Characters".into()),
+                ],
+                &[],
+                &now(),
+                false,
+            )
+            .unwrap();
+        let mut entry =
+            parse_entry(&json!({"id":"v17", "title":"New Title", "description":"New summary"}))
+                .unwrap();
+        let matched = apply_entry(&b, &game, &entry, &now()).unwrap();
+        super::super::metadata_fetch::finish(
+            &b,
+            matched,
+            || Err(ServiceError(ErrorCode::NetworkUnavailable, "发行商超时")),
+            |_| Err(ServiceError(ErrorCode::NetworkUnavailable, "封面超时")),
+        )
+        .unwrap();
+        let detail = b.database().unwrap().get_game(&game).unwrap();
+        assert_eq!(detail.summary.title, "New Title");
+        for field in ["publisher", "characters", "cover_path"] {
+            assert!(detail.metadata.iter().any(|f| f.field == field));
+        }
+        entry.id = "v18".into();
+        apply_entry(&b, &game, &entry, &now()).unwrap();
+        let detail = b.database().unwrap().get_game(&game).unwrap();
+        assert!(!detail
+            .metadata
+            .iter()
+            .any(|f| ["publisher", "characters", "cover_path"].contains(&f.field.as_str())));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn publishers_only_include_explicit_publishers_of_official_complete_releases() {

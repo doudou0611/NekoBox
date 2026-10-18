@@ -7,6 +7,12 @@ Unmodified MPL-2.0 crate source archives are included in licenses/sources/. Extr
 The MPL-2.0 license text is included in licenses/MPL-2.0.txt.
 
 ==============================================================================
+Data: PotatoDBMapper exact ID mappings (modified subset)
+Source: https://github.com/GoldenPotato137/PotatoDBMapper
+Only positive external IDs with similarity exactly 1.0 are retained.
+License: Apache-2.0; licenses/PotatoDBMapper-Apache-2.0.txt
+
+==============================================================================
 Rust: adler2 2.0.1
 License: 0BSD OR MIT OR Apache-2.0
 Authors: Jonas Schievink <jonasschievink@gmail.com>; oyvindln <oyvindln@users.noreply.github.com>

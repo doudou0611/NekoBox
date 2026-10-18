@@ -4,7 +4,7 @@ use crate::backend::{self, Result};
 use rusqlite::{
     params_from_iter,
     types::{Value as SqlValue, ValueRef},
-    Connection,
+    Connection, OptionalExtension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,7 +38,7 @@ fn table_categories(table: &str) -> &[&str] {
         "metadata_records" | "aliases" => &["metadata", "covers"],
         "play_sessions" => &["playtime"],
         "smart_filters" | "collections" | "collection_members" => &["groups"],
-        "notes" | "tags" | "game_tags" | "recommendation_preferences" => &["personal"],
+        "tags" | "game_tags" | "recommendation_preferences" => &["personal"],
         "save_profiles" => &["save_archives", "current_saves", "settings"],
         "save_snapshots" => &["save_archives"],
         "screenshots" => &["screenshots"],
@@ -46,7 +46,7 @@ fn table_categories(table: &str) -> &[&str] {
         _ => &["invalid"],
     }
 }
-const TABLES: [&str; 16] = [
+const TABLES: [&str; 15] = [
     "games",
     "game_installations",
     "metadata_records",
@@ -57,7 +57,6 @@ const TABLES: [&str; 16] = [
     "collection_members",
     "tags",
     "game_tags",
-    "notes",
     "recommendation_preferences",
     "save_profiles",
     "save_snapshots",
@@ -228,6 +227,9 @@ impl Database {
         // Validate against the actual released schema and the chosen category policy.
         let reference = Database::in_memory()?;
         for (table, records) in &data.tables {
+            if table == "notes" {
+                continue;
+            }
             if !TABLES.contains(&table.as_str()) || !allowed(table, categories) {
                 return Err(backend::invalid("备份含未批准的数据类别。"));
             }
@@ -460,6 +462,45 @@ impl Database {
         }
         let new = super::metadata::sourced(&tx, game, None)?;
         super::metadata::merge(&tx, game, &before, &old, &new, automatic)?;
+        if !super::metadata::manual_title(&tx, game)? {
+            let language: Option<String> = tx
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key=?",
+                    [crate::backend::app_settings::KEY],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let language: crate::backend::app_settings::TitleLanguage = language
+                .and_then(|raw| {
+                    serde_json::from_str::<crate::backend::app_settings::Settings>(&raw).ok()
+                })
+                .map_or_default(|settings| settings.primary_title_language);
+            let (title, title_ja, title_zh, title_en) = tx.query_row(
+                "SELECT title,title_ja,title_zh,title_en FROM games WHERE id=?",
+                [game],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )?;
+            let projected = super::metadata::display_title(
+                language,
+                &title,
+                title_ja.as_deref(),
+                title_zh.as_deref(),
+                title_en.as_deref(),
+            );
+            if projected != title {
+                tx.execute(
+                    "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3",
+                    rusqlite::params![projected, backend::now(), game],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -586,7 +627,15 @@ mod tests {
         db.connection.execute("INSERT INTO games(id,title,description,cover_path,is_favorite) VALUES('g','Original','Private metadata','covers/private.png',1)",[]).unwrap();
         db.connection.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,environment_json) VALUES('i','g','C:/missing/game','Game','{\"SECRET\":\"private\"}')",[]).unwrap();
         db.connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds) VALUES('s','g','i','2026-10-01T00:00:00Z','2026-10-01T00:01:00Z',60)",[]).unwrap();
-        db.connection.execute("INSERT INTO notes(id,game_id,title,content_markdown) VALUES('n','g','Personal','Private notes')",[]).unwrap();
+        db.connection
+            .execute("INSERT INTO tags(id,name) VALUES('t','Private tag')", [])
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO game_tags(id,game_id,tag_id) VALUES('n','g','t')",
+                [],
+            )
+            .unwrap();
         db
     }
     fn hf_app() -> crate::backend::hikarifield::App {
@@ -658,10 +707,10 @@ mod tests {
         assert_eq!(
             target
                 .connection
-                .query_row("SELECT content_markdown FROM notes WHERE id='n'", [], |r| r
+                .query_row("SELECT name FROM tags WHERE id='t'", [], |r| r
                     .get::<_, String>(0))
                 .unwrap(),
-            "Private notes"
+            "Private tag"
         );
         assert_eq!(
             target
@@ -778,7 +827,7 @@ mod tests {
         let data = db.export_application_data(&chosen).unwrap();
         let json = serde_json::to_string(&data).unwrap();
         assert!(!json.contains("Private metadata"));
-        assert!(!json.contains("Private notes"));
+        assert!(!json.contains("Private tag"));
         assert!(!json.contains("private.png"));
         assert!(!json.contains("SECRET"));
         assert!(!json.contains("foreign recovery"));
@@ -816,11 +865,11 @@ mod tests {
         assert_eq!(detail.summary.title, "New manual name");
         assert_eq!(detail.description.as_deref(), Some("New metadata"));
         assert_eq!(detail.summary.total_playtime_seconds, 60);
-        let note: String = current
+        let tag: String = current
             .connection
-            .query_row("SELECT content_markdown FROM notes", [], |r| r.get(0))
+            .query_row("SELECT name FROM tags", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(note, "Private notes");
+        assert_eq!(tag, "Private tag");
     }
     #[test]
     fn personal_restore_preserves_current_title_and_creates_missing_base_rows() {
@@ -899,21 +948,55 @@ mod tests {
         );
     }
     #[test]
+    fn legacy_retired_rows_are_ignored_without_affecting_other_backup_categories() {
+        let source = fixture();
+        let chosen = CATEGORIES.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let mut data = source.export_application_data(&chosen).unwrap();
+        assert!(!data.tables.contains_key("notes"));
+        data.tables.insert(
+            "notes".into(),
+            vec![Row::from([
+                ("id".into(), Value::String("legacy".into())),
+                ("game_id".into(), Value::String("g".into())),
+                ("content_markdown".into(), Value::String("retired".into())),
+            ])],
+        );
+        assert!(!data.subset(&chosen).tables.contains_key("notes"));
+        let mut target = Database::in_memory().unwrap();
+        target.restore_application_data(&data, &chosen).unwrap();
+        assert_eq!(
+            target.get_game("g").unwrap().summary.total_playtime_seconds,
+            60
+        );
+        assert_eq!(
+            target.get_game("g").unwrap().summary.tags[0].name,
+            "Private tag"
+        );
+        assert!(!target
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='notes')",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
+    }
+    #[test]
     fn invalid_rows_roll_back_every_selected_category() {
         let mut current = fixture();
         let chosen = vec!["personal".into()];
         let mut data = current.export_application_data(&chosen).unwrap();
-        data.tables.get_mut("notes").unwrap()[0]
+        data.tables.get_mut("game_tags").unwrap()[0]
             .insert("game_id".into(), Value::String("missing".into()));
         assert!(current.restore_application_data(&data, &chosen).is_err());
         assert_eq!(
             current
                 .connection
-                .query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))
+                .query_row("SELECT count(*) FROM game_tags", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
             1
         );
-        data.tables.get_mut("notes").unwrap()[0]
+        data.tables.get_mut("game_tags").unwrap()[0]
             .insert("evil_column); DROP TABLE games;--".into(), Value::Null);
         assert!(current.restore_application_data(&data, &chosen).is_err());
         assert!(current.get_game("g").is_ok());

@@ -430,7 +430,7 @@ fn previous_two_level_binding_remains_readable() {
 }
 
 #[test]
-fn second_computer_adopts_existing_shared_save_in_both_setup_orders() {
+fn second_computer_requires_explicit_choice_in_both_setup_orders() {
     for root_first in [false, true] {
         let a = Fixture::new();
         a.confirm(a.preview("connect"), "local").unwrap();
@@ -472,6 +472,39 @@ fn second_computer_adopts_existing_shared_save_in_both_setup_orders() {
             .unwrap();
         }
         assert_ne!(game.summary.id, a.profile.game_id);
+        assert!(b.list_save_profiles(&game.summary.id).unwrap().is_empty());
+        let profile = b
+            .configure_save_profile(ConfigureProfile {
+                id: None,
+                install_id: game.summary.installations[0].id.clone(),
+                source_path: path_text(&local_b).unwrap(),
+                backup_before_launch: true,
+                backup_after_exit: true,
+                retention_count: 10,
+            })
+            .unwrap();
+        assert!(b.cloud_save_status(&profile.id).unwrap().binding.is_none());
+        let preview = b
+            .preview_cloud_save(PreviewRequest {
+                profile_id: profile.id.clone(),
+                action: "connect".into(),
+            })
+            .unwrap();
+        assert!(preview.conflict);
+        assert_eq!(
+            fs::read(local_b.join("slot.dat")).unwrap(),
+            b"older progress from B"
+        );
+        assert_eq!(
+            fs::read(shared.join("星空 _ 故事/slot.dat")).unwrap(),
+            b"latest progress from A"
+        );
+        b.confirm_cloud_save(Confirm {
+            preview_id: preview.preview_id,
+            confirmation_token: preview.confirmation_token,
+            choice: "cloud".into(),
+        })
+        .unwrap();
         let profiles = b.list_save_profiles(&game.summary.id).unwrap();
         assert_eq!(profiles.len(), 1);
         assert_ne!(profiles[0].id, a.profile.id);
@@ -530,8 +563,10 @@ fn second_computer_adopts_existing_shared_save_in_both_setup_orders() {
             fs::read(a.source.join("slot.dat")).unwrap(),
             b"new progress from B"
         );
-        let install = game.summary.installations[0].id.clone();
-        b.adopt_cloud_saves_for_install(&install).unwrap();
+        b.set_cloud_save_root(SetRoot {
+            path: path_text(&shared).unwrap(),
+        })
+        .unwrap();
         assert_eq!(
             fs::read_dir(&game_b)
                 .unwrap()
@@ -551,8 +586,10 @@ fn explicit_disconnect_is_not_automatically_reconnected() {
     let f = Fixture::new();
     f.confirm(f.preview("connect"), "local").unwrap();
     f.confirm(f.preview("disconnect"), "local").unwrap();
-    f.b.adopt_cloud_saves_for_install(&f.profile.install_id)
-        .unwrap();
+    f.b.set_cloud_save_root(SetRoot {
+        path: path_text(&f.root.join("sync")).unwrap(),
+    })
+    .unwrap();
     assert!(f
         .b
         .cloud_save_status(&f.profile.id)
@@ -604,6 +641,170 @@ fn connect_mirror(f: &Fixture) {
         .binding
         .mode = SyncMode::Mirror;
     f.confirm(preview, "local").unwrap();
+}
+
+#[test]
+fn removed_profile_binding_does_not_hide_existing_cloud_progress() {
+    let f = Fixture::new();
+    let target = f.root.join("sync/星空 _ 故事");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("slot.dat"), b"existing cloud progress").unwrap();
+    let orphan = Binding {
+        source: path_text(&f.source).unwrap(),
+        target: path_text(&target).unwrap(),
+        root: path_text(&f.root.join("sync")).unwrap(),
+        mode: SyncMode::Mirror,
+        baseline: None,
+    };
+    f.b.database()
+        .unwrap()
+        .put_setting(&key("removed-profile"), &orphan)
+        .unwrap();
+    f.b.set_cloud_save_root(SetRoot {
+        path: path_text(&f.root.join("sync")).unwrap(),
+    })
+    .unwrap();
+    assert!(f
+        .b
+        .cloud_save_status(&f.profile.id)
+        .unwrap()
+        .binding
+        .is_none());
+    let preview = f.preview("connect");
+    assert!(preview.conflict);
+    assert_eq!(Path::new(&preview.target), target);
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"local progress"
+    );
+    let status = f.confirm(preview, "cloud").unwrap();
+    assert_eq!(Path::new(&status.binding.unwrap().target), target);
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"existing cloud progress"
+    );
+    assert!(!f
+        .root
+        .join(format!("sync/星空 _ 故事-{}", f.profile.id))
+        .exists());
+    assert!(recovery_contains(
+        &f.b,
+        &f.profile,
+        "slot.dat",
+        b"local progress"
+    ));
+}
+
+#[test]
+fn live_profile_collision_requires_resolution_without_creating_uuid_folder() {
+    let f = Fixture::new();
+    let other_source = f.root.join("game/other-save");
+    fs::create_dir(&other_source).unwrap();
+    let mut other = f.profile.clone();
+    other.id = super::super::id();
+    other.source_path = path_text(&other_source).unwrap();
+    f.b.database().unwrap().store_save_profile(&other).unwrap();
+    let preview = f.preview("connect");
+    let owner = Binding {
+        source: other.source_path,
+        target: preview.target.clone(),
+        root: path_text(&f.root.join("sync")).unwrap(),
+        mode: SyncMode::Mirror,
+        baseline: None,
+    };
+    f.b.database()
+        .unwrap()
+        .commit_cloud_save(&other.id, Some(&owner))
+        .unwrap();
+    // Also reject ownership changes between preview and confirmation.
+    assert!(f.confirm(preview, "local").is_err());
+    assert!(f
+        .b
+        .preview_cloud_save(PreviewRequest {
+            profile_id: f.profile.id.clone(),
+            action: "connect".into(),
+        })
+        .is_err());
+    assert_eq!(fs::read_dir(f.root.join("sync")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"local progress"
+    );
+}
+
+#[test]
+fn similar_game_folder_is_not_adopted_and_complete_title_is_used() {
+    let f = Fixture::new();
+    let title = format!("{}完整标题", "星".repeat(85));
+    // Names beyond the previous 80-character cutoff must remain distinct.
+    assert_eq!(name(&title), title);
+    let similar = f.root.join("sync/星空 _ 故事-其他版本");
+    fs::create_dir(&similar).unwrap();
+    fs::write(similar.join("slot.dat"), b"unrelated progress").unwrap();
+    let preview = f.preview("connect");
+    assert!(!preview.conflict);
+    assert_eq!(Path::new(&preview.target), f.root.join("sync/星空 _ 故事"));
+    f.confirm(preview, "local").unwrap();
+    assert_eq!(
+        fs::read(similar.join("slot.dat")).unwrap(),
+        b"unrelated progress"
+    );
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"local progress"
+    );
+}
+
+#[test]
+fn explicit_mirror_reconcile_repairs_uuid_target_and_retains_both_copies() {
+    let f = Fixture::new();
+    connect_mirror(&f);
+    let mut old =
+        f.b.cloud_save_status(&f.profile.id)
+            .unwrap()
+            .binding
+            .unwrap();
+    let original_target = PathBuf::from(&old.target);
+    let fallback = f.root.join(format!("sync/星空 _ 故事-{}", f.profile.id));
+    fs::rename(&original_target, &fallback).unwrap();
+    old.target = path_text(&fallback).unwrap();
+    f.b.database()
+        .unwrap()
+        .commit_cloud_save(&f.profile.id, Some(&old))
+        .unwrap();
+    fs::create_dir(&original_target).unwrap();
+    fs::write(original_target.join("slot.dat"), b"real cloud progress").unwrap();
+    let preview = f.preview("connect");
+    assert_eq!(Path::new(&preview.target), original_target);
+    assert!(preview.conflict);
+    // Preview itself never changes a binding or either version.
+    assert_eq!(
+        f.b.cloud_save_status(&f.profile.id)
+            .unwrap()
+            .binding
+            .unwrap(),
+        old
+    );
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"local progress"
+    );
+    let status = f.confirm(preview, "cloud").unwrap();
+    assert_eq!(Path::new(&status.binding.unwrap().target), original_target);
+    assert_eq!(
+        fs::read(f.source.join("slot.dat")).unwrap(),
+        b"real cloud progress"
+    );
+    assert_eq!(
+        fs::read(fallback.join("slot.dat")).unwrap(),
+        b"local progress"
+    );
+    assert!(recovery_contains(
+        &f.b,
+        &f.profile,
+        "slot.dat",
+        b"local progress"
+    ));
 }
 #[test]
 fn mirror_mode_pulls_pushes_exact_files_and_keeps_both_sides_on_conflict() {

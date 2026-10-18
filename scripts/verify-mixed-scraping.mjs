@@ -28,16 +28,26 @@ try {
     window.isTauri = true;
     window.calls = [];
     window.savedConfig = {
-      sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal'].map((provider) => ({
-        provider,
-        enabled: true,
-      })),
+      sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal', 'kun'].map(
+        (provider) => ({
+          provider,
+          enabled: true,
+        }),
+      ),
       scraper: 'mixed',
       field_orders: {
         description: ['ymgal', 'bangumi', 'vndb', 'hikarinagi'],
-        title: ['bangumi', 'vndb', 'ymgal', 'hikarinagi'],
+        title_ja: ['bangumi'],
+        title_zh: ['vndb'],
+        title_en: ['hikarinagi'],
       },
-      source_timeouts: { hikarinagi: 8, bangumi: 10, vndb: 15, ymgal: 12 },
+      source_timeouts: {
+        hikarinagi: 8,
+        bangumi: 10,
+        vndb: 15,
+        ymgal: 12,
+        kun: 15,
+      },
     };
     window.delaySearch = false;
     window.__TAURI_INTERNALS__ = {
@@ -131,6 +141,15 @@ try {
   await page.getByRole('heading', { name: '刮削器与混合策略' }).waitFor();
   const settings = page.locator('#metadata-settings');
   await page.locator('.settings-section-toggle').click();
+  await settings.getByLabel('默认刮削器', { exact: true }).selectOption('kun');
+  await page.waitForFunction(() => window.savedConfig.scraper === 'kun');
+  await settings
+    .getByText('鲲 Galgame 使用 NextMoe 公共目录', { exact: false })
+    .waitFor();
+  await settings
+    .getByLabel('默认刮削器', { exact: true })
+    .selectOption('mixed');
+  await page.waitForFunction(() => window.savedConfig.scraper === 'mixed');
   assert.equal(await settings.locator('.provider-card').count(), 0);
   await settings
     .getByLabel('每个来源最长等待', { exact: true })
@@ -177,6 +196,24 @@ try {
           ?.textContent.trim() === '已保存',
     );
   }
+  await settings
+    .getByRole('button', { name: '＋ 鲲 Galgame', exact: true })
+    .click();
+  await page.waitForFunction(() =>
+    window.savedConfig.field_orders.description.includes('kun'),
+  );
+  await settings
+    .getByRole('button', { name: '简介：鲲 Galgame 上移', exact: true })
+    .click();
+  await page.waitForFunction(
+    () => window.savedConfig.field_orders.description.at(-2) === 'kun',
+  );
+  await settings
+    .getByRole('button', { name: '简介：移除 鲲 Galgame', exact: true })
+    .click();
+  await page.waitForFunction(
+    () => !window.savedConfig.field_orders.description.includes('kun'),
+  );
   assert.equal(await settings.locator('.dormant').count(), 0);
   await page.screenshot({
     path: `${folder}/settings-wide.png`,
@@ -302,6 +339,7 @@ try {
     JSON.stringify(
       {
         passed: [
+          'Kun single-source selection and Mixed add/reorder/remove',
           'timeout persistence',
           'global field reordering',
           'one Mixed entry',

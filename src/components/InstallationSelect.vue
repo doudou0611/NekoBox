@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed } from 'vue';
 import {
   SelectRoot,
@@ -37,7 +38,7 @@ const current = computed(() =>
       <span class="installation-copy"
         ><strong>{{ current?.label ?? '尚无安装版本' }}</strong
         ><small aria-hidden="true">{{
-          current?.path ?? '导入后在这里选择启动版本'
+          formatPath(current?.path) || '导入后在这里选择启动版本'
         }}</small></span
       >
       <PreviewIcon
@@ -83,8 +84,8 @@ const current = computed(() =>
                 ><span
                   class="installation-path"
                   aria-hidden="true"
-                  :title="option.path"
-                  >{{ option.path }}</span
+                  :title="formatPath(option.path)"
+                  >{{ formatPath(option.path) }}</span
                 ></span
               >
               <SelectItemIndicator class="installation-check"
@@ -118,7 +119,7 @@ const current = computed(() =>
     box-shadow var(--feedback-duration) var(--ease-standard);
 }
 .installation-trigger:hover,
-.installation-trigger[data-state="open"] {
+.installation-trigger[data-state='open'] {
   border-color: var(--accent-ink, var(--accent));
   background: var(--accent-wash);
 }
@@ -164,7 +165,7 @@ const current = computed(() =>
   flex-shrink: 0;
   transition: transform var(--feedback-duration) var(--ease-standard);
 }
-.installation-trigger[data-state="open"] .installation-chevron {
+.installation-trigger[data-state='open'] .installation-chevron {
   transform: rotate(180deg);
 }
 .installation-menu {
@@ -202,7 +203,7 @@ const current = computed(() =>
 .installation-option[data-highlighted] {
   background: var(--surface-hover);
 }
-.installation-option[data-state="checked"] {
+.installation-option[data-state='checked'] {
   background: var(--accent-wash);
 }
 .installation-check {
@@ -210,10 +211,10 @@ const current = computed(() =>
   width: 18px;
   flex-shrink: 0;
 }
-.installation-menu[data-state="open"] {
+.installation-menu[data-state='open'] {
   animation: installation-menu-in var(--feedback-duration) var(--ease-standard);
 }
-.installation-menu[data-state="closed"] {
+.installation-menu[data-state='closed'] {
   animation: installation-menu-out var(--micro-duration) var(--ease-exit);
 }
 @keyframes installation-menu-in {
@@ -232,12 +233,12 @@ const current = computed(() =>
     transform: translateY(-3px) scale(0.99);
   }
 }
-:root[data-motion="reduced"] .installation-menu {
+:root[data-motion='reduced'] .installation-menu {
   animation: none;
 }
-:root[data-motion="reduced"] .installation-trigger,
-:root[data-motion="reduced"] .installation-chevron,
-:root[data-motion="reduced"] .installation-option {
+:root[data-motion='reduced'] .installation-trigger,
+:root[data-motion='reduced'] .installation-chevron,
+:root[data-motion='reduced'] .installation-option {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {

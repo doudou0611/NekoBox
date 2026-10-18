@@ -65,7 +65,10 @@ pub const EVENTS: [(&str, &str); 6] = [
     ("download_progress", "download:progress"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 146] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 152] = [
+    "add_play_session",
+    "preview_relocation",
+    "confirm_relocation",
     "hikarifield_account",
     "login_hikarifield",
     "logout_hikarifield",
@@ -106,6 +109,11 @@ pub const IMPLEMENTED_COMMANDS: [&str; 146] = [
     "resolve_window_close",
     "save_app_settings",
     "cancel_metadata_search",
+    "nextmoe_account",
+    "begin_nextmoe_login",
+    "poll_nextmoe_login",
+    "cancel_nextmoe_login",
+    "logout_nextmoe",
     "hikarinagi_account",
     "begin_hikarinagi_login",
     "poll_hikarinagi_login",
@@ -158,6 +166,7 @@ pub const IMPLEMENTED_COMMANDS: [&str; 146] = [
     "get_collection",
     "delete_collection",
     "search_metadata",
+    "search_import_metadata",
     "confirm_metadata_match",
     "begin_import_batch",
     "cancel_import_batch",
@@ -205,9 +214,6 @@ pub const IMPLEMENTED_COMMANDS: [&str; 146] = [
     "scan_screenshots",
     "list_screenshots",
     "update_screenshot",
-    "list_notes",
-    "save_note",
-    "delete_note",
     "replace_game_tags",
     "list_external_sources",
     "bind_external_source",

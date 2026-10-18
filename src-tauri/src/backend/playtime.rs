@@ -4,6 +4,24 @@ use serde::{Deserialize, Serialize};
 pub const MAX_DURATION: u64 = 315_360_000;
 
 #[derive(Debug, Deserialize)]
+pub struct AddSessionRequest {
+    pub entry_id: String,
+    pub game_id: String,
+    pub started_at: String,
+    pub duration_minutes: u64,
+}
+
+impl super::Backend {
+    pub fn add_manual_play_session(&self, request: AddSessionRequest) -> Result<PlaySession> {
+        let _launch = self
+            .launch_lock
+            .lock()
+            .map_err(|_| invalid("启动服务不可用。"))?;
+        self.database()?.add_manual_play_session(&request)
+    }
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SessionQuery {
     pub game_id: Option<String>,
     pub page: u32,
@@ -14,7 +32,7 @@ pub struct PlaySession {
     pub id: String,
     pub game_id: String,
     pub game_title: String,
-    pub install_id: String,
+    pub install_id: Option<String>,
     pub started_at: String,
     pub ended_at: Option<String>,
     pub duration_seconds: u64,

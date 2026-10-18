@@ -24,6 +24,7 @@ import AppUpdates from '../components/settings/AppUpdates.vue';
 import GalleryColumns from '../components/settings/GalleryColumns.vue';
 import FontSettings from '../components/settings/FontSettings.vue';
 import CloudSaveSettings from '../components/settings/CloudSaveSettings.vue';
+import TitleLanguageSettings from '../components/settings/TitleLanguageSettings.vue';
 
 const route = useRoute();
 const chapters = [
@@ -59,6 +60,17 @@ watch(
   () => appSettings.value.close_behavior,
   (value) => {
     draft.close_behavior = value;
+  },
+);
+watch(
+  () =>
+    [
+      appSettings.value.primary_title_language,
+      appSettings.value.secondary_title_language,
+    ] as const,
+  ([primary, secondary]) => {
+    draft.primary_title_language = primary;
+    draft.secondary_title_language = secondary;
   },
 );
 const busy = ref(false);
@@ -278,6 +290,31 @@ onUnmounted(() => {
             </button>
           </div>
         </div>
+      </SettingsSection>
+      <SettingsSection
+        title="标题语言"
+        description="选择作品在馆藏、首页与详情中首要呈现的名字。"
+      >
+        <form
+          class="settings-card"
+          @submit.prevent="
+            save(['primary_title_language', 'secondary_title_language'])
+          "
+        >
+          <TitleLanguageSettings
+            v-model:primary="draft.primary_title_language"
+            v-model:secondary="draft.secondary_title_language"
+            :disabled="busy || !appSettings.loaded"
+          />
+          <div class="preference-actions">
+            <button
+              class="secondary-button"
+              :disabled="busy || !appSettings.loaded"
+            >
+              保存标题语言
+            </button>
+          </div>
+        </form>
       </SettingsSection>
       <SettingsSection
         title="打开时的风景"

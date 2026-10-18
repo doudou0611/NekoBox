@@ -63,7 +63,7 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
     drop(manager);
     let mut b = b.clone();
     b.metadata_snapshot = Some(config.clone());
-    b.app_settings_snapshot = Some(prefs);
+    b.app_settings_snapshot = Some(prefs.clone());
     b.translation_snapshot = Some(translation.clone());
     std::thread::spawn(move || {
         for game in ids {
@@ -115,19 +115,27 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                     }
                     let mut order = vec!["steam".to_owned()];
                     order.extend(config.enabled());
-                    b.database()?.commit_metadata_refresh(
+                    let mut database = b.database()?;
+                    database.commit_metadata_refresh(
                         &game,
                         &expected,
                         &*stage.database()?,
                         &order,
                     )?;
+                    if prefs.primary_title_language != app_settings::get(&b)?.primary_title_language
+                    {
+                        database.project_title(&game, prefs.primary_title_language)?;
+                    }
                     return Ok(true);
                 }
                 let bindings = b
                     .database()?
                     .list_external_sources(&game)?
                     .into_iter()
-                    .filter(|s| config.enabled().contains(&s.provider))
+                    .filter(|s| {
+                        metadata_sources::PROVIDERS.contains(&s.provider.as_str())
+                            || s.provider == "steam"
+                    })
                     .filter_map(|s| Some((s.provider, s.remote_id?)))
                     .collect::<std::collections::BTreeMap<_, _>>();
                 if bindings.is_empty() {
@@ -158,7 +166,10 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                     if cancelled.load(Ordering::Relaxed) {
                         return Err(ServiceError(ErrorCode::Cancelled, "更新已取消。"));
                     }
-                    let Some(remote) = bindings.get(&provider) else {
+                    let Some(remote) = fetched_sources
+                        .get(&provider)
+                        .and_then(|o| o.remote.clone())
+                    else {
                         continue;
                     };
                     let q = ConfirmMetadataMatchRequest {
@@ -166,7 +177,7 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                         title_hint: None,
                         game_id: game.clone(),
                         provider: provider.clone(),
-                        remote_id: remote.clone(),
+                        remote_id: remote,
                     };
                     let mut task_orders = config.orders();
                     for order in task_orders.values_mut() {
@@ -183,6 +194,16 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                     );
                     match fetched {
                         Ok(matched) => {
+                            if let Some(message) = &matched.supplementation_message {
+                                if let Ok(mut manager) = b.metadata_refresh.lock() {
+                                    if manager.state.messages.len() < 100 {
+                                        manager
+                                            .state
+                                            .messages
+                                            .push(format!("{}：{message}", detail.summary.title));
+                                    }
+                                }
+                            }
                             accepted.push(provider.clone());
                             last = Some((q, matched));
                         }
@@ -207,21 +228,12 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                 }
                 let refreshed = stage.database()?.get_game(&game)?;
                 let mut orders = config.orders();
-                for (field, order) in &mut orders {
-                    let available = order
-                        .iter()
-                        .filter(|p| accepted.contains(p))
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if refreshed.metadata.iter().any(|f| {
-                        metadata_sources::field_group(&f.field) == field
-                            && available.contains(&f.provider)
-                            && serde_json::from_str::<String>(&f.value)
-                                .is_ok_and(|v| !v.trim().is_empty())
-                    }) {
-                        *order = available;
-                    }
-                }
+                metadata_sources::prefer_fresh_fields(
+                    &mut orders,
+                    &accepted,
+                    &detail.metadata,
+                    &refreshed.metadata,
+                );
                 stage
                     .database()?
                     .delete_setting(&format!("metadata.override_groups.{game}"))?;
@@ -256,12 +268,16 @@ pub fn start(b: &Backend, q: Request) -> Result<Status> {
                 if cancelled.load(Ordering::Relaxed) {
                     return Err(ServiceError(ErrorCode::Cancelled, "更新已取消。"));
                 }
-                b.database()?.commit_metadata_refresh(
+                let mut database = b.database()?;
+                database.commit_metadata_refresh(
                     &game,
                     &expected,
                     &*stage.database()?,
                     &config.enabled(),
                 )?;
+                if prefs.primary_title_language != app_settings::get(&b)?.primary_title_language {
+                    database.project_title(&game, prefs.primary_title_language)?;
+                }
                 Ok(true)
             })();
             if let Ok(mut m) = b.metadata_refresh.lock() {

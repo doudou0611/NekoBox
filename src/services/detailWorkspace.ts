@@ -1,18 +1,26 @@
 import type { GameDetail } from '../types/domain';
-import type { MetadataChanges, MetadataValues } from '../types/detailWorkspace';
-export const metadataKeys = [
-  'title',
+import {
+  LOCALIZED_TITLE_KEYS,
+  type MetadataChanges,
+  type MetadataValues,
+} from '../types/detailWorkspace';
+export const metadataEditableKeys = [
+  ...LOCALIZED_TITLE_KEYS,
   'cover_path',
   'developer',
   'source_rating',
   'release_date',
   'description',
 ] as const;
+export const metadataKeys = ['title', ...metadataEditableKeys] as const;
 export function metadataValues(
   game: Partial<GameDetail> | undefined,
 ): MetadataValues {
   return {
     title: game?.title ?? '',
+    title_ja: game?.title_ja ?? null,
+    title_zh: game?.title_zh ?? null,
+    title_en: game?.title_en ?? null,
     cover_path: game?.cover_url ?? null,
     developer: game?.developer ?? null,
     source_rating: game?.source_rating ?? null,
@@ -26,11 +34,11 @@ export function changedMetadata(
 ) {
   const changes: MetadataChanges = {},
     expected: MetadataChanges = {};
-  for (const field of metadataKeys) {
+  for (const field of metadataEditableKeys) {
     const raw = draft[field];
     const value =
       typeof raw === 'string'
-        ? raw.trim() || (field === 'title' ? '' : null)
+        ? raw.trim() || null
         : raw;
     if (value !== baseline[field]) {
       Object.assign(changes, { [field]: value });

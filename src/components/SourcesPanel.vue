@@ -1,102 +1,173 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { api, desktop, errorText, loadDetail, notify } from '../stores/library';
-import type { ExternalSource } from '../types/domain';
-const props = defineProps<{ gameId: string; locked?: boolean }>();
+import type { ExternalSource, GameDetail } from '../types/domain';
+import MetadataSourceCards from './MetadataSourceCards.vue';
+const props = defineProps<{
+  gameId: string;
+  game?: Partial<GameDetail>;
+  locked?: boolean;
+}>();
 const items = ref<ExternalSource[]>([]);
 const error = ref('');
 const busy = ref(false);
 const value = ref('');
+const opening = ref('');
+let generation = 0;
 async function bind() {
-  if (props.locked) return;
+  if (props.locked || busy.value) return;
+  const gameId = props.gameId;
+  const submitted = value.value;
+  const owner = ++generation;
   busy.value = true;
   error.value = '';
   try {
-    items.value = await api('bind_external_source', {
-      game_id: props.gameId,
+    const result = await api('bind_external_source', {
+      game_id: gameId,
       install_id: null,
       provider: 'dlsite',
-      value: value.value,
+      value: submitted,
     });
-    await loadDetail(props.gameId);
-    notify(value.value.trim() ? '官方来源已绑定。' : '手动来源绑定已清除。');
+    if (owner !== generation || gameId !== props.gameId) return;
+    items.value = result;
+    await loadDetail(gameId);
+    if (gameId === props.gameId)
+      notify(submitted.trim() ? '官方来源已绑定。' : '手动来源绑定已清除。');
   } catch (e) {
-    error.value = errorText(e);
+    if (owner === generation) error.value = errorText(e);
   } finally {
-    busy.value = false;
+    if (owner === generation) busy.value = false;
   }
 }
 async function open(item: ExternalSource) {
+  const gameId = props.gameId;
+  opening.value = item.url;
+  error.value = '';
   try {
-    await api('open_external_source', { game_id: props.gameId, url: item.url });
+    await api('open_external_source', { game_id: gameId, url: item.url });
   } catch (e) {
-    error.value = errorText(e);
+    if (gameId === props.gameId) error.value = errorText(e);
+  } finally {
+    if (opening.value === item.url) opening.value = '';
   }
 }
-async function refresh() {
+async function refresh(includeDetail = false) {
   if (!desktop) return;
+  const gameId = props.gameId;
+  const owner = ++generation;
   busy.value = true;
   error.value = '';
   try {
-    items.value = await api('list_external_sources', { game_id: props.gameId });
+    const [result] = await Promise.all([
+      api('list_external_sources', { game_id: gameId }),
+      ...(includeDetail ? [loadDetail(gameId)] : []),
+    ]);
+    if (owner === generation && gameId === props.gameId) items.value = result;
   } catch (e) {
-    error.value = errorText(e);
+    if (owner === generation) error.value = errorText(e);
   } finally {
-    busy.value = false;
+    if (owner === generation) busy.value = false;
   }
 }
-watch(() => props.gameId, refresh, { immediate: true });
+watch(
+  [
+    () => props.gameId,
+    () =>
+      [
+        ...new Set(
+          (props.game?.metadata ?? []).map(
+            (field) => `${field.provider}:${field.remote_id ?? ''}`,
+          ),
+        ),
+      ]
+        .sort()
+        .join('|'),
+  ],
+  (current, previous) => {
+    items.value = [];
+    if (current[0] !== previous?.[0]) {
+      value.value = '';
+      opening.value = '';
+    }
+    void refresh();
+  },
+  { immediate: true },
+);
 </script>
 <template>
-  <section v-if="desktop" class="sources-panel personal-panel">
+  <section class="sources-panel">
     <header class="personal-heading">
-      <div>
-        <p class="eyebrow">OFFICIAL SOURCES</p>
-        <h3>官方来源</h3>
-      </div>
-      <button class="quiet-button" :disabled="busy" @click="refresh">
-        刷新
+      <slot name="heading"><h3>数据来源与链接</h3></slot>
+      <button
+        v-if="desktop"
+        type="button"
+        class="quiet-button"
+        :disabled="busy"
+        @click="refresh(true)"
+      >
+        {{ busy ? '刷新中…' : '刷新' }}
       </button>
     </header>
     <p v-if="error" class="personal-error" role="alert">{{ error }}</p>
-    <p v-else-if="!items.length && !busy" class="muted">
-      暂无已绑定的官方来源。可绑定 DLsite，或先完成 资料匹配。
-    </p>
-    <ul v-if="items.length" class="source-list">
-      <li v-for="item in items" :key="item.url">
-        <span class="source-badge">{{ item.kind.toUpperCase() }}</span>
-        <div>
-          <strong>{{ item.label }}</strong
-          ><small>{{ item.remote_id || '官方页面' }}</small>
-        </div>
-        <button class="quiet-button" @click="open(item)">打开</button>
-      </li>
-    </ul>
-    <form class="binding-form" @submit.prevent="bind">
-      <label
-        >DLsite 商品链接<input
-          v-model="value"
-          placeholder="https://www.dlsite.com/.../product_id/RJ….html"
-          maxlength="2048"
-          :disabled="locked"
-      /></label>
-      <button class="secondary-button" :disabled="busy || locked">
-        保存绑定
-      </button>
-      <small class="muted"
-        >留空保存会清除该手动绑定。链接在系统浏览器中打开。</small
-      >
-    </form>
-  </section>
-  <section v-else class="save-empty">
-    <h3>版本与来源</h3>
-    <p>浏览器预览不读取正式数据库来源。</p>
+    <MetadataSourceCards
+      :game="game"
+      :links="items"
+      :opening="opening"
+      @open="open"
+    />
+    <details v-if="desktop" class="source-binding">
+      <summary>手动绑定 DLsite 商品链接</summary>
+      <form class="binding-form" @submit.prevent="bind">
+        <label
+          >DLsite 商品链接<input
+            v-model="value"
+            placeholder="https://www.dlsite.com/.../product_id/RJ….html"
+            maxlength="2048"
+            :disabled="locked || busy"
+        /></label>
+        <button class="secondary-button" :disabled="busy || locked">
+          保存绑定
+        </button>
+        <small class="muted"
+          >留空保存会清除该手动绑定。链接在系统浏览器中打开。</small
+        >
+      </form>
+    </details>
   </section>
 </template>
 <style scoped>
 .binding-form {
   display: grid;
   gap: 12px;
+  padding-top: 14px;
+}
+.binding-form label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.binding-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+.binding-form button {
+  justify-self: start;
+}
+.source-binding {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.source-binding summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--type-caption);
 }
 .sources-panel {
   display: grid;
@@ -104,50 +175,17 @@ watch(() => props.gameId, refresh, { immediate: true });
 }
 .personal-heading {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
 }
 .personal-heading h3 {
   margin: 4px 0 0;
 }
+.personal-heading > button {
+  flex-shrink: 0;
+}
 .personal-error {
   color: var(--danger);
-}
-.source-list {
-  display: grid;
-  gap: 10px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.source-list li {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.source-list strong,
-.source-list small {
-  display: block;
-}
-.source-list small {
-  color: var(--muted);
-  margin-top: 3px;
-}
-.source-list a {
-  color: var(--accent-ink, var(--accent));
-}
-.source-badge {
-  padding: 4px 7px;
-  border-radius: 999px;
-  background: var(--accent-wash);
-  color: var(--accent-ink, var(--accent));
-  font-size: var(--type-caption);
-  letter-spacing: 0.08em;
 }
 </style>

@@ -488,7 +488,8 @@ impl Database {
                     .map(|f| (name.to_owned(), f.clone()))
             })
             .collect();
-        Ok(GameDetail {
+        let mut detail = GameDetail {
+            metadata_origins: Default::default(),
             extra_metadata,
             metadata_locked: self.metadata_locked(id)?,
             summary: GameSummary {
@@ -496,6 +497,7 @@ impl Database {
                 preferred_installation_id: self.setting(&format!("launch.preferred.{id}"))?,
                 id: id.into(),
                 title: row.0,
+                manual_title: super::metadata::manual_title(&self.connection, id)?,
                 title_zh: row.1,
                 title_ja: row.2,
                 title_en: row.3,
@@ -523,7 +525,77 @@ impl Database {
             },
             description: row.11,
             metadata,
-        })
+        };
+        // Use the actual displayed values and active records, rather than
+        // attributing every fetched field to the source currently in use.
+        for (key, value) in [
+            ("title_ja", detail.summary.title_ja.as_deref()),
+            ("title_zh", detail.summary.title_zh.as_deref()),
+            ("title_en", detail.summary.title_en.as_deref()),
+            ("description", detail.description.as_deref()),
+            ("cover", detail.summary.cover_url.as_deref()),
+            ("developer", detail.summary.developer.as_deref()),
+            ("publisher", detail.summary.publisher.as_deref()),
+            ("release_date", detail.summary.release_date.as_deref()),
+        ] {
+            let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
+                continue;
+            };
+            let order_key = key;
+            let candidates = &active_metadata;
+            if let Some(field) = candidates
+                .iter()
+                .filter(|field| {
+                    let group = backend::metadata_sources::field_group(&field.field);
+                    (group == key)
+                        && (field.manually_edited
+                            || field.provider == "manual"
+                            || orders
+                                .get(order_key)
+                                .is_some_and(|order| order.contains(&field.provider)))
+                        && serde_json::from_str::<String>(&field.value)
+                            .is_ok_and(|text| text == value)
+                })
+                .min_by_key(|field| {
+                    (
+                        !field.manually_edited,
+                        if field.provider == "manual" {
+                            0
+                        } else {
+                            orders
+                                .get(order_key)
+                                .and_then(|order| order.iter().position(|p| p == &field.provider))
+                                .unwrap_or(99)
+                                + 1
+                        },
+                        if field.field == "title_zh_translation" {
+                            0
+                        } else {
+                            2
+                        },
+                    )
+                })
+            {
+                detail.metadata_origins.insert(key.into(), field.clone());
+            }
+        }
+        for (key, name) in [("tags", "source_tags"), ("rating", "source_rating")] {
+            if let Some(field) = active_metadata.iter().find(|field| {
+                backend::metadata_sources::field_group(&field.field) == key
+                    && serde_json::from_str::<String>(&field.value)
+                        .is_ok_and(|text| !text.trim().is_empty())
+                    && (name != "source_rating"
+                        || (detail.summary.source_rating.is_some()
+                            && metadata_rating(std::slice::from_ref(field))
+                                == detail.summary.source_rating))
+            }) {
+                detail.metadata_origins.insert(key.into(), field.clone());
+            }
+        }
+        detail
+            .metadata_origins
+            .extend(detail.extra_metadata.clone());
+        Ok(detail)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -844,15 +916,26 @@ impl Database {
             return Err(backend::invalid("评分需要在 0～10 之间。"));
         }
         let tx = self.connection.unchecked_transaction()?;
-        let (display, stored): (String, String) = tx
+        let language = tx
             .query_row(
-                &format!("SELECT {DISPLAY_TITLE_SQL},g.title FROM games g WHERE g.id=?"),
+                "SELECT value_json FROM settings WHERE key=?",
+                [crate::backend::app_settings::KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|settings| {
+                serde_json::from_str::<crate::backend::app_settings::Settings>(&settings).ok()
+            })
+            .map_or_default(|settings| settings.primary_title_language);
+        let stored: String = tx
+            .query_row(
+                &format!("SELECT {DISPLAY_TITLE_SQL} FROM games g WHERE g.id=?"),
                 [&r.game_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .optional()?
             .ok_or_else(backend::missing)?;
-        let renamed = r.title.trim() != display.trim();
+        let renamed = r.title.trim() != stored.trim();
         if renamed {
             self.ensure_metadata_unlocked(&r.game_id)?;
         }
@@ -864,7 +947,12 @@ impl Database {
         } else {
             stored.as_str()
         };
-        tx.execute("UPDATE games SET title=?1,status=?2,is_favorite=?3,is_hidden=?4,user_rating=?5,updated_at=?6 WHERE id=?7",params![title,backend::enum_text(&r.status),r.favorite,r.hidden,r.user_rating,backend::now(),r.game_id])?;
+        let projected = if renamed {
+            title.to_owned()
+        } else {
+            super::metadata::projected_title(&tx, &r.game_id, language)?
+        };
+        tx.execute("UPDATE games SET title=?1,status=?2,is_favorite=?3,is_hidden=?4,user_rating=?5,updated_at=?6 WHERE id=?7",params![projected,backend::enum_text(&r.status),r.favorite,r.hidden,r.user_rating,backend::now(),r.game_id])?;
         if renamed {
             tx.execute("INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited,fetched_at) VALUES(?1,?2,'manual','title',?3,1,?4) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET value_json=excluded.value_json,is_user_edited=1,fetched_at=excluded.fetched_at",params![backend::id(),r.game_id,encode(&title)?,backend::now()])?;
         }

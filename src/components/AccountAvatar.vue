@@ -2,9 +2,14 @@
 import { computed } from 'vue';
 import { bangumi } from '../stores/bangumi';
 import { hikariAccount } from '../stores/hikarinagiAccount';
+import { nextmoeAccount } from '../stores/nextmoeAccount';
 import { hikariField } from '../stores/hikariField';
 const account = computed(() =>
-  bangumi.account.profile ? bangumi : hikariAccount,
+  bangumi.account.profile
+    ? bangumi
+    : hikariAccount.account.profile
+      ? hikariAccount
+      : nextmoeAccount,
 );
 </script>
 <template>

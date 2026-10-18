@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { open } from '@tauri-apps/plugin-dialog';
 import PreviewIcon from './preview/PreviewIcon.vue';
@@ -306,8 +307,9 @@ onBeforeUnmount(() => {
                     :size="22" /></span
                 ><span class="steam-copy"
                   ><strong>{{ row.preparation?.title ?? row.name }}</strong
-                  ><small :title="row.directory"
-                    >AppID {{ row.app_id }} · {{ row.directory }}</small
+                  ><small :title="formatPath(row.directory)"
+                    >AppID {{ row.app_id }} ·
+                    {{ formatPath(row.directory) }}</small
                   ><span v-if="!row.failure" class="steam-status">{{
                     row.existing_game_id
                       ? '已在游戏库'
@@ -513,7 +515,7 @@ onBeforeUnmount(() => {
   align-items: center;
   cursor: pointer;
 }
-input[type="checkbox"] {
+input[type='checkbox'] {
   accent-color: var(--accent);
   width: 16px;
   height: 16px;
@@ -578,7 +580,7 @@ input[type="checkbox"] {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  content: "";
+  content: '';
 }
 .steam-row-actions {
   display: flex;
@@ -735,11 +737,11 @@ input[type="checkbox"] {
     animation: none;
   }
 }
-:global([data-motion="reduced"]) .steam-orbit {
+:global([data-motion='reduced']) .steam-orbit {
   animation: none;
 }
-:global([data-motion="reduced"]) .steam-stage-enter-active,
-:global([data-motion="reduced"]) .steam-stage-leave-active {
+:global([data-motion='reduced']) .steam-stage-enter-active,
+:global([data-motion='reduced']) .steam-stage-leave-active {
   transition: none;
 }
 </style>

@@ -2,7 +2,7 @@ export interface PlaySession {
   id: string;
   game_id: string;
   game_title: string;
-  install_id: string;
+  install_id: string | null;
   started_at: string;
   ended_at: string | null;
   duration_seconds: number;

@@ -23,6 +23,8 @@ it('loads legacy preferences with an empty sidebar order', async () => {
   expect(store.appSettings.value.close_behavior).toBe('ask');
   expect(store.appSettings.value.typography.text_scale).toBe(100);
   expect(store.appSettings.value.typography.body_font_id).toBeNull();
+  expect(store.appSettings.value.primary_title_language).toBe('japanese');
+  expect(store.appSettings.value.secondary_title_language).toBe('chinese');
 });
 it('queued order and theme writes retain each other and survive reloading settings', async () => {
   let saved = structuredClone(DEFAULT_SETTINGS);

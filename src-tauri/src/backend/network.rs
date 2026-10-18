@@ -77,6 +77,10 @@ pub fn cache_image(b: &super::Backend, q: ImageRequest) -> super::Result<String>
         "vndb"
     } else if super::hikarinagi::trusted_image(&q.url) {
         "hikarinagi"
+    } else if q.avatar && super::nextmoe_account::trusted_avatar(&q.url) {
+        "nextmoe"
+    } else if super::kun::trusted_image(&q.url) {
+        "kun"
     } else if super::ymgal::trusted_image(&q.url) {
         "ymgal"
     } else if super::steam::trusted_steam_image(&q.url) {

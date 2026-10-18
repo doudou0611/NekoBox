@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AddPlaySession from './AddPlaySession.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import {
@@ -230,6 +231,64 @@ onBeforeUnmount(() => {
             }}</strong></RouterLink
           >
         </div>
+        <div v-if="!sessions.length" class="playtime-empty">
+          还没有游玩记录。通过软件启动游戏后，这里会记录每次会话。
+        </div>
+        <ol v-else class="playtime-sessions">
+          <li v-for="session in sessions" :key="session.id">
+            <div>
+              <RouterLink
+                v-if="!gameId"
+                :to="{
+                  name: 'game-detail',
+                  params: { game_id: session.game_id },
+                }"
+                >{{ session.game_title }}</RouterLink
+              ><strong v-else>{{ session.game_title }}</strong>
+              <p>
+                {{ dateText(session.started_at) }} →
+                {{ session.ended_at ? dateText(session.ended_at) : '进行中' }}
+              </p>
+              <span
+                >{{ sessionReason(session.end_reason)
+                }}<template v-if="session.process_name">
+                  · {{ session.process_name }}</template
+                ></span
+              >
+              <p v-if="session.corrected" class="playtime-hint">
+                手动修正：{{ session.correction_reason }}
+              </p>
+            </div>
+            <div class="playtime-session-actions">
+              <strong>{{ durationText(session.duration_seconds) }}</strong
+              ><button
+                v-if="session.ended_at"
+                class="quiet-button"
+                :disabled="saving"
+                @click="edit(session)"
+              >
+                修正时长</button
+              ><span v-else class="mini-badge">计时中</span>
+            </div>
+          </li>
+        </ol>
+        <div v-if="total > 20" class="playtime-pagination">
+          <button
+            class="quiet-button"
+            :disabled="page === 1 || loading"
+            @click="page--"
+          >
+            上一页</button
+          ><span
+            >{{ page }} / {{ Math.ceil(total / 20) }} · {{ total }} 条记录</span
+          ><button
+            class="quiet-button"
+            :disabled="page * 20 >= total || loading"
+            @click="page++"
+          >
+            下一页
+          </button>
+        </div>
         <section
           v-if="editing"
           class="playtime-editor"
@@ -308,64 +367,15 @@ onBeforeUnmount(() => {
             </div>
           </form>
         </section>
-        <div v-if="!sessions.length" class="playtime-empty">
-          还没有游玩记录。通过软件启动游戏后，这里会记录每次会话。
-        </div>
-        <ol v-else class="playtime-sessions">
-          <li v-for="session in sessions" :key="session.id">
-            <div>
-              <RouterLink
-                v-if="!gameId"
-                :to="{
-                  name: 'game-detail',
-                  params: { game_id: session.game_id },
-                }"
-                >{{ session.game_title }}</RouterLink
-              ><strong v-else>{{ session.game_title }}</strong>
-              <p>
-                {{ dateText(session.started_at) }} →
-                {{ session.ended_at ? dateText(session.ended_at) : '进行中' }}
-              </p>
-              <span
-                >{{ sessionReason(session.end_reason)
-                }}<template v-if="session.process_name">
-                  · {{ session.process_name }}</template
-                ></span
-              >
-              <p v-if="session.corrected" class="playtime-hint">
-                手动修正：{{ session.correction_reason }}
-              </p>
-            </div>
-            <div class="playtime-session-actions">
-              <strong>{{ durationText(session.duration_seconds) }}</strong
-              ><button
-                v-if="session.ended_at"
-                class="quiet-button"
-                :disabled="saving"
-                @click="edit(session)"
-              >
-                修正时长</button
-              ><span v-else class="mini-badge">计时中</span>
-            </div>
-          </li>
-        </ol>
-        <div v-if="total > 20" class="playtime-pagination">
-          <button
-            class="quiet-button"
-            :disabled="page === 1 || loading"
-            @click="page--"
-          >
-            上一页</button
-          ><span
-            >{{ page }} / {{ Math.ceil(total / 20) }} · {{ total }} 条记录</span
-          ><button
-            class="quiet-button"
-            :disabled="page * 20 >= total || loading"
-            @click="page++"
-          >
-            下一页
-          </button>
-        </div>
+        <AddPlaySession
+          v-if="gameId"
+          :game-id="gameId"
+          :running="Boolean(stats.active_session_count)"
+          @saved="
+            page = 1;
+            load();
+          "
+        />
       </template>
       <p v-else-if="loading" role="status">正在读取游玩记录…</p>
     </template>
@@ -386,7 +396,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .playtime-toolbar select,
-input:not([type="checkbox"]) {
+input:not([type='checkbox']) {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);

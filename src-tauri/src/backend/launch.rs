@@ -164,8 +164,6 @@ impl Backend {
         if !r.options.user_initiated {
             return Err(invalid("必须由用户主动启动。"));
         }
-        #[cfg(windows)]
-        self.adopt_cloud_saves_for_install(&r.install_id)?;
         let _guard = self
             .launch_lock
             .lock()

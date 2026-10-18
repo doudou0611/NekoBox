@@ -167,6 +167,19 @@ fn prepared(b: &Backend, directory: &str, batch: &str) -> import_metadata::Prepa
                 &now(),
                 true,
             )?;
+            stage.database()?.apply_remote_fields(
+                &q.game_id,
+                "hikarinagi",
+                "456",
+                &[
+                    ("title_ja".into(), "日本語の作品名".into()),
+                    ("title_zh".into(), "其他中文译名".into()),
+                    ("title_en".into(), "English Scraped Title".into()),
+                ],
+                &[],
+                &now(),
+                true,
+            )?;
             bind_community(stage, &q.game_id, "456")?;
             Ok(Some("已关联安利墙".into()))
         },
@@ -176,8 +189,12 @@ fn prepared(b: &Backend, directory: &str, batch: &str) -> import_metadata::Prepa
 #[test]
 fn steam_preparation_is_isolated_and_commit_preserves_primary_metadata_and_identity() {
     let (root, b, directory) = fixture();
+    let mut settings = crate::backend::app_settings::get(&b).unwrap();
+    settings.primary_title_language = crate::backend::app_settings::TitleLanguage::English;
+    crate::backend::app_settings::save(&b, settings).unwrap();
     let batch = import_metadata::begin_batch(&b).unwrap().batch_id;
     let prep = prepared(&b, &directory, &batch);
+    assert_eq!(prep.title, "Steam 中文作品");
     assert_eq!(b.database().unwrap().home_summary().unwrap().game_count, 0);
     assert!(import_metadata::commit(
         &b,

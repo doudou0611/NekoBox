@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -22,13 +23,17 @@ import { createOperation, updateOperation } from '../stores/operations';
 import {
   isPrepared,
   isImported,
+  isLocalImport,
   importReviewStats,
   needsScrape,
   prepareReview,
   selectReviewMatch,
 } from '../services/importReview';
 import type { ImportPreparation } from '../types/importPreparation';
-import { providerLabels } from '../services/metadataPolicy';
+import {
+  manualSourceOptions,
+  type ManualSourceChoice,
+} from '../services/metadataPolicy';
 import { refreshHikarinagi } from '../stores/hikarinagi';
 import {
   metadataSources,
@@ -38,10 +43,13 @@ import {
   automaticCandidate,
   type MetadataProvider,
 } from '../services/metadataScraper';
+import ManualSourceSelect from './ManualSourceSelect.vue';
+import { metadataCandidateTitle } from '../services/titlePreferences';
 
 type ImportStage = 'choice' | 'review';
 type ImportKind = 'single' | 'directory';
 interface ReviewItem {
+  import_mode: 'scrape' | 'local';
   install_path: string;
   selected_executable: string;
   search_name: string;
@@ -58,6 +66,7 @@ interface ReviewItem {
     | 'failed';
   scrape_message: string;
   match: MetadataCandidate | null;
+  cover_ready_url: string;
   preparation: ImportPreparation | null;
   manual_match: boolean;
 }
@@ -68,6 +77,7 @@ interface NativeDropPayload {
 const dialog = ref<HTMLDialogElement>();
 const manual_dialog = ref<HTMLDialogElement>();
 const single_dialog = ref<HTMLDialogElement>();
+let expected_review_close_events = 0;
 const single_item = computed(() => review_items.value[0]);
 const single_import = computed(
   () => kind.value === 'single' && stage.value === 'review',
@@ -88,8 +98,10 @@ const batch_ids = new Set<string>();
 const cancelling = ref(false);
 let scrape_generation = 0;
 let taskProviders: MetadataProvider[] = [];
+let taskScraper = 'mixed';
 const manual_item = ref<ReviewItem | null>(null);
-const manual_provider = ref<MetadataProvider>('bangumi');
+const manual_provider = ref<ManualSourceChoice>('mixed');
+const manual_warnings = ref<string[]>([]);
 const manual_query = ref('');
 const manual_candidates = ref<MetadataCandidate[]>([]);
 const manual_loading = ref(false);
@@ -99,6 +111,11 @@ let disposed = false;
 let native_drop_unlisten: UnlistenFn | undefined;
 let manual_search_sequence = 0;
 let manual_search_controller: AbortController | null = null;
+let preview_search_controller: AbortController | null = null;
+function cancelPreviewSearch() {
+  preview_search_controller?.abort();
+  preview_search_controller = null;
+}
 function cancelManualSearch() {
   manual_search_sequence++;
   manual_search_controller?.abort();
@@ -110,12 +127,15 @@ const review_stats = computed(() => importReviewStats(review_items.value));
 const scraped_count = computed(() => review_stats.value.scraped);
 const pending_count = computed(() => review_stats.value.pending);
 const selected_count = computed(() => review_stats.value.selected);
+const has_scrape_work = computed(() => review_items.value.some(needsScrape));
 const review_progress = computed(() => {
   const selected = review_items.value.filter(
     (item) => item.selected && !isImported(item),
   );
-  const processed = selected.filter((item) =>
-    ['scraped', 'manual', 'failed', 'no_match'].includes(item.scrape_status),
+  const processed = selected.filter(
+    (item) =>
+      isLocalImport(item) ||
+      ['scraped', 'manual', 'failed', 'no_match'].includes(item.scrape_status),
   ).length;
   return {
     processed,
@@ -125,6 +145,9 @@ const review_progress = computed(() => {
       : 0,
   };
 });
+const manual_source_options = computed(() =>
+  manualSourceOptions(metadataSources.sources),
+);
 const current_scrape = computed(() =>
   review_items.value.find(
     (item) => !isImported(item) && item.scrape_status === 'scraping',
@@ -143,6 +166,7 @@ const unresolved_count = computed(
 );
 
 function resetReview() {
+  cancelPreviewSearch();
   cancelManualSearch();
   discardPreparations(review_items.value);
   batch_id.value = '';
@@ -179,6 +203,7 @@ async function cancelImport() {
   const cancelledBatches = [...batch_ids];
   cancelling.value = true;
   cancelManualSearch();
+  cancelPreviewSearch();
   scrape_generation += 1;
   scrape_running.value = false;
   updateOperation(scrape_operation.value, {
@@ -219,10 +244,43 @@ function resetMatch(item: ReviewItem) {
   discardPreparations([item]);
   item.edited_name = true;
   item.match = null;
+  item.cover_ready_url = '';
   item.preparation = null;
   item.manual_match = false;
   item.scrape_status = 'pending';
-  item.scrape_message = '';
+  item.scrape_message = isLocalImport(item)
+    ? '按填写的名称直接导入，不获取资料与封面。'
+    : '';
+}
+async function editReviewName(item: ReviewItem) {
+  if (busy.value || isImported(item)) return;
+  resetMatch(item);
+  await nextTick();
+  const input = [
+    ...(dialog.value?.querySelectorAll<HTMLInputElement>(
+      '[data-search-path]',
+    ) ?? []),
+  ].find((element) => element.dataset.searchPath === item.install_path);
+  input?.focus();
+  input?.select();
+}
+function setImportMode(item: ReviewItem, mode: ReviewItem['import_mode']) {
+  if (busy.value || isImported(item) || item.import_mode === mode) return;
+  if (single_import.value) cancelManualSearch();
+  resetMatch(item);
+  item.import_mode = mode;
+  error.value = '';
+  if (isLocalImport(item)) {
+    item.scrape_message = '按填写的名称直接导入，不获取资料与封面。';
+  } else if (single_import.value) {
+    void searchManual();
+  }
+}
+function changeImportMode(item: ReviewItem, event: Event) {
+  setImportMode(
+    item,
+    (event.target as HTMLSelectElement).value as ReviewItem['import_mode'],
+  );
 }
 watch(
   () => local.import_open,
@@ -237,18 +295,43 @@ watch(
         if (!single_import.value && dialog.value && !dialog.value.open)
           dialog.value.showModal();
       });
-    } else if (dialog.value?.open) dialog.value.close();
+    } else {
+      cancelPreviewSearch();
+      if (dialog.value?.open) dialog.value.close();
+    }
   },
 );
 
+function suspendReviewDialogForManualMatch() {
+  if (!dialog.value?.open) return;
+  expected_review_close_events++;
+  dialog.value.close();
+}
+function handleReviewDialogClose() {
+  if (expected_review_close_events > 0) {
+    expected_review_close_events--;
+    return;
+  }
+  if (!single_import.value) local.import_open = false;
+}
 watch(manual_item, (item) => {
-  if (!item) cancelManualSearch();
-  if (item && !single_import.value)
+  if (!item) {
+    cancelManualSearch();
+    if (manual_dialog.value?.open) manual_dialog.value.close();
+    if (local.import_open && !single_import.value)
+      void nextTick(() => {
+        if (!manual_item.value && local.import_open && !dialog.value?.open)
+          dialog.value?.showModal();
+      });
+    return;
+  }
+  if (!single_import.value)
     void nextTick(() => {
-      if (manual_dialog.value && !manual_dialog.value.open && manual_item.value)
+      if (manual_item.value !== item) return;
+      suspendReviewDialogForManualMatch();
+      if (manual_dialog.value && !manual_dialog.value.open)
         manual_dialog.value.showModal();
     });
-  else if (manual_dialog.value?.open) manual_dialog.value.close();
 });
 
 watch(
@@ -285,6 +368,7 @@ function isScraped(item: ReviewItem) {
 }
 function makePreviewItem(candidate: ImportPreviewCandidate): ReviewItem {
   return {
+    import_mode: 'scrape',
     install_path: candidate.directory,
     selected_executable: candidate.selected_executable ?? '',
     search_name: candidate.search_name,
@@ -294,6 +378,7 @@ function makePreviewItem(candidate: ImportPreviewCandidate): ReviewItem {
     scrape_status: 'pending',
     scrape_message: '',
     match: null,
+    cover_ready_url: '',
     preparation: null,
     manual_match: false,
   };
@@ -303,6 +388,7 @@ function executableCandidates(item: ReviewItem): ExecutableCandidate[] {
 }
 
 async function startDirectoryImport(selected_roots: string[]) {
+  cancelPreviewSearch();
   discardPreparations(review_items.value);
   stage.value = 'review';
   kind.value = 'directory';
@@ -326,10 +412,59 @@ async function startDirectoryImport(selected_roots: string[]) {
         `目录预览完成：发现 ${preview.items.length} 个候选，${preview.issue_count} 个读取问题。`,
       );
     review_loading.value = false;
+    void loadReviewPreviews();
   } catch (cause) {
     review_loading.value = false;
     error.value = errorText(cause);
   }
+}
+
+/** Lightweight identities only; full details are fetched after the user starts scraping. */
+async function loadReviewPreviews() {
+  if (metadataSources.scraper !== 'mixed') return;
+  const controller = new AbortController();
+  preview_search_controller = controller;
+  for (const item of [...review_items.value]) {
+    if (controller.signal.aborted || busy.value || !local.import_open) break;
+    if (isImported(item) || isLocalImport(item) || item.match) continue;
+    const query = item.search_name.trim();
+    try {
+      const found = await api(
+        'search_import_metadata',
+        {
+          query,
+          providers: [],
+          cache: true,
+        },
+        { signal: controller.signal },
+      );
+      if (
+        controller.signal.aborted ||
+        busy.value ||
+        !review_items.value.includes(item)
+      )
+        break;
+      if (
+        item.search_name.trim() !== query ||
+        item.match ||
+        isLocalImport(item)
+      )
+        continue;
+      const match = automaticCandidate(
+        Array.isArray(found) ? found : found.candidates,
+      );
+      if (match) {
+        item.match = match;
+        item.scrape_status = 'matched';
+        item.scrape_message = '已匹配展示资料，点击“开始刮削”获取完整资料。';
+      }
+    } catch {
+      // Optional preview failure leaves the editable folder name and manual matching available.
+      if (controller.signal.aborted) break;
+    }
+  }
+  if (preview_search_controller === controller)
+    preview_search_controller = null;
 }
 
 async function startSingleImport(directory: string, executable_path?: string) {
@@ -342,8 +477,7 @@ async function startSingleImport(directory: string, executable_path?: string) {
   try {
     await loadMetadataSources();
     if (run !== scrape_generation || !local.import_open) return;
-    manual_provider.value =
-      metadataSources.sources[0]?.provider ?? 'hikarinagi';
+    manual_provider.value = metadataSources.scraper;
     const preview = await api('preview_import', {
       roots: [directory],
       follow_symlinks: false,
@@ -395,7 +529,7 @@ async function chooseSingleDirectory() {
 }
 function chooseSingleMatch(candidate: MetadataCandidate) {
   const item = single_item.value;
-  if (!item || busy.value) return;
+  if (!item || busy.value || isLocalImport(item)) return;
   if (
     item.match?.provider === candidate.provider &&
     item.match?.remote_id === candidate.remote_id
@@ -409,14 +543,20 @@ async function scrapeSingleMatch(candidate: MetadataCandidate) {
   chooseSingleMatch(candidate);
   await confirmSingleImport();
 }
-async function changeSingleSource() {
+async function changeSingleSource(source: string) {
+  manual_provider.value = source as ManualSourceChoice;
   cancelManualSearch();
   if (single_item.value) resetMatch(single_item.value);
   manual_candidates.value = [];
+  manual_warnings.value = [];
   await searchManual();
 }
 async function confirmSingleImport() {
   const item = single_item.value;
+  if (item && isLocalImport(item)) {
+    await importSingleWithoutScraping();
+    return;
+  }
   if (
     !item ||
     !item.match ||
@@ -452,9 +592,7 @@ async function importSingleWithoutScraping() {
     return;
   }
   cancelManualSearch();
-  resetMatch(item);
-  item.search_name =
-    manual_query.value.trim() || item.preview?.folder_name || item.search_name;
+  if (!isLocalImport(item)) setImportMode(item, 'local');
   await confirmReview();
 }
 
@@ -485,7 +623,7 @@ async function scrapeItem(item: ReviewItem, run: number) {
   };
   item.scrape_status = 'scraping';
   item.scrape_message = '';
-  const pinned = item.manual_match ? item.match : null;
+  const pinned = item.match;
   let last_error: unknown = null;
   if (pinned) {
     check();
@@ -498,6 +636,31 @@ async function scrapeItem(item: ReviewItem, run: number) {
       last_error = cause;
     }
   }
+  if (!pinned && taskScraper === 'mixed') {
+    check();
+    try {
+      item.scrape_message = '正在从 Catalog 匹配作品';
+      const found = await api('search_import_metadata', {
+        query: item.search_name.trim(),
+        providers: [],
+        cache: true,
+        batch_id: batch_id.value,
+      });
+      check();
+      const match = automaticCandidate(
+        Array.isArray(found) ? found : found.candidates,
+      );
+      if (match) {
+        item.match = match;
+        await prepareItem(item, run);
+        check();
+        return;
+      }
+    } catch (cause) {
+      check();
+      last_error = cause;
+    }
+  }
   for (const provider of taskProviders.filter((p) => p !== pinned?.provider)) {
     check();
     try {
@@ -505,12 +668,15 @@ async function scrapeItem(item: ReviewItem, run: number) {
       updateOperation(scrape_operation.value, {
         message: `${item.search_name} · ${item.scrape_message}`,
       });
-      const candidates = await api('search_metadata', {
+      const search_result = await api('search_metadata', {
         query: pinned?.title ?? item.search_name.trim(),
         providers: [provider],
         cache: false,
         batch_id: batch_id.value,
       });
+      const candidates = Array.isArray(search_result)
+        ? search_result
+        : search_result.candidates;
       check();
       const match = automaticCandidate(candidates);
       if (!match) continue;
@@ -544,7 +710,7 @@ async function prepareItem(item: ReviewItem, run: number) {
         provider: match.provider,
         remote_id: match.remote_id,
         manual: item.manual_match,
-        single_source: kind.value === 'single',
+        single_source: single_import.value && manual_provider.value !== 'mixed',
         title_hint: match.title,
         batch_id: current_batch,
       });
@@ -568,9 +734,10 @@ async function prepareItem(item: ReviewItem, run: number) {
 }
 async function startScrape(background = false) {
   if (busy.value || review_loading.value || !review_items.value.length) return;
+  cancelPreviewSearch();
   const items = review_items.value.filter(needsScrape);
   if (!items.length) {
-    notify('选中的作品均已刮削完成，无需重复刮削。');
+    notify('选中的作品无需刮削，可直接确认导入。');
     return;
   }
   error.value = '';
@@ -603,8 +770,13 @@ async function startScrape(background = false) {
       }
       batch_id.value = started.batch_id;
       batch_ids.add(started.batch_id);
+      taskScraper = started.sources.scraper ?? 'mixed';
       taskProviders = started.sources.sources
-        .filter((s) => s.enabled)
+        .filter(
+          (s) =>
+            s.enabled &&
+            (taskScraper === 'mixed' || s.provider === taskScraper),
+        )
         .map((s) => s.provider as MetadataProvider);
     }
   } catch (cause) {
@@ -657,13 +829,15 @@ function runInBackground() {
 function openManual(item: ReviewItem) {
   cancelManualSearch();
   manual_item.value = item;
-  manual_provider.value = 'hikarinagi';
+  manual_provider.value = metadataSources.scraper;
   manual_query.value = item.search_name;
   manual_candidates.value = [];
+  manual_warnings.value = [];
   error.value = '';
 }
 async function searchManual() {
   if (!manual_item.value || !manual_query.value.trim() || busy.value) return;
+  if (isLocalImport(manual_item.value)) return;
   cancelManualSearch();
   const controller = new AbortController();
   manual_search_controller = controller;
@@ -672,21 +846,33 @@ async function searchManual() {
   const item = manual_item.value;
   if (single_import.value) resetMatch(item);
   manual_candidates.value = [];
+  manual_warnings.value = [];
   error.value = '';
   try {
+    const selected_providers =
+      manual_provider.value === 'mixed'
+        ? []
+        : [manual_provider.value as MetadataProvider];
     const candidates = await api(
-      'search_metadata',
+      manual_provider.value === 'mixed'
+        ? 'search_import_metadata'
+        : 'search_metadata',
       {
         query: manual_query.value.trim(),
-        providers: [manual_provider.value],
+        providers: selected_providers,
         manual: true,
         cache: false,
         ...(single_import.value ? { batch_id: batch_id.value } : {}),
       },
       { signal: controller.signal },
     );
-    if (sequence === manual_search_sequence && manual_item.value === item)
-      manual_candidates.value = candidates;
+    const result = Array.isArray(candidates)
+      ? { candidates, warnings: [] }
+      : candidates;
+    if (sequence === manual_search_sequence && manual_item.value === item) {
+      manual_candidates.value = result.candidates;
+      manual_warnings.value = result.warnings;
+    }
   } catch (cause) {
     if (sequence === manual_search_sequence && manual_item.value === item)
       error.value = errorText(cause);
@@ -712,13 +898,22 @@ async function confirmReview() {
   const selected = review_items.value.filter(
     (item) => item.selected && !item.preview?.existing_game_id,
   );
-  if (selected.some((item) => item.manual_match && !isPrepared(item))) {
+  if (selected.some((item) => !isLocalImport(item) && !isPrepared(item))) {
     error.value =
-      '手动匹配的作品尚未刮削完成，请先点击“开始刮削”；如需本地导入，可修改搜索名清除匹配。';
+      '部分游戏尚未刮削，请先点击“开始刮削”，或将这些游戏切换为“不刮削直接导入”。';
     return;
   }
   if (!selected.length) {
     error.value = '没有选择需要导入的作品。';
+    return;
+  }
+  if (
+    selected.some(
+      (item) =>
+        !item.search_name.trim() || item.search_name.trim().length > 200,
+    )
+  ) {
+    error.value = '请为每个游戏填写 1～200 个字符的名称。';
     return;
   }
   busy.value = true;
@@ -737,9 +932,11 @@ async function confirmReview() {
     try {
       const game = await api('import_prepared_game', {
         directory: item.install_path,
-        title: item.search_name,
+        title: item.search_name.trim(),
         executable_path: item.selected_executable || null,
-        preparation_id: item.preparation?.preparation_id ?? null,
+        preparation_id: isLocalImport(item)
+          ? null
+          : (item.preparation?.preparation_id ?? null),
       });
       item.preparation = null;
       imported += 1;
@@ -854,6 +1051,7 @@ onMounted(() => {
   }
 });
 onUnmounted(() => {
+  cancelPreviewSearch();
   disposed = true;
   cancelManualSearch();
   scrape_generation++;
@@ -919,7 +1117,7 @@ onUnmounted(() => {
         {{ local.scan.truncated ? '· 扫描范围已截断' : '' }}
       </summary>
       <p v-for="(issue, index) in local.scan.issues" :key="index">
-        {{ issue.path }}：{{ issue.reason }}
+        {{ formatPath(issue.path) }}：{{ issue.reason }}
       </p>
       <p v-if="local.scan.issue_count > 100">仅展示前 100 条问题。</p>
     </details>
@@ -943,7 +1141,7 @@ onUnmounted(() => {
         },
       ]"
       aria-labelledby="import-title"
-      @close="!single_import && (local.import_open = false)"
+      @close="handleReviewDialogClose"
       @cancel.prevent="cancelImport()"
     >
       <form @submit.prevent="confirmReview">
@@ -978,7 +1176,7 @@ onUnmounted(() => {
               /></span>
               <span>
                 <strong>导入单个游戏</strong>
-                <small>选择游戏文件夹，手动选择单一刮削源和作品</small>
+                <small>选择游戏文件夹，刮削资料或自行填写后直接导入</small>
               </span>
               <PreviewIcon name="arrow" :size="18" />
             </button>
@@ -1039,7 +1237,7 @@ onUnmounted(() => {
             }}</span>
           </div>
           <ul v-if="roots.length" class="review-roots" aria-label="已选择目录">
-            <li v-for="root in roots" :key="root">{{ root }}</li>
+            <li v-for="root in roots" :key="root">{{ formatPath(root) }}</li>
           </ul>
           <section class="review-progress-panel" aria-label="批量导入进度">
             <div class="review-progress-heading">
@@ -1083,7 +1281,7 @@ onUnmounted(() => {
                 >
                   · 待刮削
                   <b class="review-pending-count">{{ pending_count }}</b>
-                  部</span
+                  部 · 直接导入 <b>{{ review_stats.local }}</b> 部</span
                 ></span
               >
             </div>
@@ -1113,6 +1311,7 @@ onUnmounted(() => {
               class="review-card"
               :data-selected="item.selected"
               :data-scraped="isScraped(item)"
+              :data-local="isLocalImport(item)"
               :data-imported="isImported(item)"
               :data-failed="
                 !isImported(item) && item.scrape_status === 'failed'
@@ -1138,13 +1337,83 @@ onUnmounted(() => {
                     ><PreviewIcon name="check" :size="14"
                   /></span>
                 </label>
-                <label class="review-search-name">
-                  <span>搜索名称</span>
-                  <input
-                    v-model="item.search_name"
+                <div class="review-identity">
+                  <Transition name="review-identity-swap">
+                    <div
+                      v-if="item.match && !isLocalImport(item)"
+                      v-show="
+                        !!item.match.cover_url &&
+                        item.cover_ready_url === item.match.cover_url
+                      "
+                      key="matched"
+                      class="review-candidate-preview"
+                    >
+                      <PreviewCover
+                        :cover_url="item.match.cover_url || ''"
+                        :title="metadataCandidateTitle(item.match)"
+                        loading="eager"
+                        @ready="item.cover_ready_url = $event"
+                      />
+                      <div class="review-candidate-copy">
+                        <strong :title="metadataCandidateTitle(item.match)">{{
+                          metadataCandidateTitle(item.match)
+                        }}</strong>
+                        <small
+                          >{{
+                            item.match.provider === 'kun'
+                              ? 'Catalog'
+                              : item.match.provider
+                          }}
+                          · {{ item.match.remote_id }}</small
+                        >
+                      </div>
+                      <button
+                        type="button"
+                        class="review-edit-name"
+                        :aria-label="`修改${metadataCandidateTitle(item.match)}的搜索名称`"
+                        :disabled="busy || isImported(item)"
+                        @click="editReviewName(item)"
+                      >
+                        修改
+                      </button>
+                    </div>
+                  </Transition>
+                  <Transition name="review-identity-swap">
+                    <label
+                      v-if="
+                        !item.match ||
+                        isLocalImport(item) ||
+                        !item.match.cover_url ||
+                        item.cover_ready_url !== item.match.cover_url
+                      "
+                      key="search"
+                      class="review-search-name"
+                    >
+                      <span>{{
+                        isLocalImport(item) ? '导入名称' : '搜索名称'
+                      }}</span>
+                      <input
+                        v-model="item.search_name"
+                        :data-search-path="item.install_path"
+                        maxlength="200"
+                        :aria-label="`${item.preview?.folder_name || '游戏'}的${isLocalImport(item) ? '导入名称' : '搜索名称'}`"
+                        :disabled="busy || isImported(item)"
+                        @input="resetMatch(item)"
+                      />
+                    </label>
+                  </Transition>
+                </div>
+                <label class="review-mode">
+                  <span>导入方式</span>
+                  <select
+                    :value="item.import_mode"
+                    :aria-label="`${item.preview?.folder_name || '游戏'}的导入方式`"
                     :disabled="busy || isImported(item)"
-                    @input="resetMatch(item)"
-                  />
+                    @change="changeImportMode(item, $event)"
+                  >
+                    <option value="scrape">刮削资料</option>
+                    <option value="local">不刮削直接导入</option>
+                  </select>
                 </label>
                 <label class="review-executable review-executable-inline">
                   <span>EXE</span>
@@ -1159,20 +1428,28 @@ onUnmounted(() => {
                       :key="candidate.path"
                       :value="candidate.path"
                     >
-                      {{ candidate.path }}
+                      {{ formatPath(candidate.path) }}
                     </option>
                   </select>
                   <input
                     v-else
-                    :value="item.selected_executable || '未识别到 EXE'"
+                    :value="
+                      formatPath(item.selected_executable) || '未识别到 EXE'
+                    "
                     readonly
-                    :aria-label="item.selected_executable || '未识别到 EXE'"
+                    :aria-label="
+                      formatPath(item.selected_executable) || '未识别到 EXE'
+                    "
                   />
                 </label>
                 <span
                   class="review-status"
                   :data-status="
-                    isImported(item) ? 'imported' : item.scrape_status
+                    isImported(item)
+                      ? 'imported'
+                      : isLocalImport(item) && item.scrape_status !== 'failed'
+                        ? 'local'
+                        : item.scrape_status
                   "
                   :title="
                     isImported(item)
@@ -1196,18 +1473,39 @@ onUnmounted(() => {
                   {{
                     isImported(item)
                       ? '已导入'
-                      : metadataLabel(item.scrape_status)
+                      : isLocalImport(item) && item.scrape_status !== 'failed'
+                        ? '无需刮削 · 直接导入'
+                        : item.scrape_status === 'failed' &&
+                            (isLocalImport(item) || item.preparation)
+                          ? '导入失败'
+                          : metadataLabel(item.scrape_status)
                   }}
                 </span>
                 <button
                   type="button"
                   class="quiet-button"
-                  :disabled="busy || isImported(item) || !item.selected"
+                  :disabled="
+                    busy ||
+                    isImported(item) ||
+                    !item.selected ||
+                    isLocalImport(item)
+                  "
                   @click="openManual(item)"
                 >
                   手动匹配
                 </button>
               </div>
+              <p
+                v-if="
+                  item.scrape_status === 'failed' &&
+                  item.scrape_message &&
+                  !isImported(item)
+                "
+                class="review-failure"
+                role="alert"
+              >
+                {{ item.scrape_message }}
+              </p>
             </article>
           </div>
 
@@ -1228,7 +1526,9 @@ onUnmounted(() => {
                 type="button"
                 class="secondary-button"
                 :disabled="
-                  review_loading || !selected_count || (busy && !scrape_running)
+                  review_loading ||
+                  !has_scrape_work ||
+                  (busy && !scrape_running)
                 "
                 @click="runInBackground"
               >
@@ -1237,7 +1537,7 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="secondary-button"
-                :disabled="busy || review_loading || !selected_count"
+                :disabled="busy || review_loading || !has_scrape_work"
                 @click="startScrape(false)"
               >
                 开始刮削
@@ -1290,94 +1590,156 @@ onUnmounted(() => {
           </button>
         </header>
         <p class="import-lead">
-          单击选中作品，双击直接刮削并导入；也可以使用下方的确认按钮。
+          选择刮削资料，或自行填写名称直接导入；其他资料可稍后在详情页补充。
         </p>
-        <p v-if="roots[0]" class="single-folder">{{ roots[0] }}</p>
+        <p v-if="roots[0]" class="single-folder">{{ formatPath(roots[0]) }}</p>
         <p v-if="review_loading" role="status">正在读取游戏文件夹…</p>
         <template
           v-else-if="single_item && !single_item.preview?.existing_game_id"
         >
-          <div class="manual-match-toolbar">
-            <input
-              v-model="manual_query"
-              aria-label="单个游戏搜索名称"
-              :disabled="busy"
-              placeholder="游戏名称或远程 ID"
-              @keydown.enter.prevent="searchManual"
-            />
-            <select
-              v-model="manual_provider"
-              aria-label="单个游戏刮削源"
-              :disabled="busy"
-              @change="changeSingleSource"
-            >
-              <option
-                v-for="source in metadataSources.sources"
-                :key="source.provider"
-                :value="source.provider"
-              >
-                {{ providerLabels[source.provider] }}
-              </option>
-            </select>
-            <button
-              type="button"
-              class="secondary-button"
-              :disabled="manual_loading || busy || !manual_query.trim()"
-              @click="searchManual"
-            >
-              {{ manual_loading ? '搜索中…' : '搜索' }}
-            </button>
-          </div>
-          <p v-if="manual_loading" role="status">正在获取候选作品…</p>
-          <div v-else class="single-candidates" aria-label="单个游戏候选作品">
-            <button
-              v-for="candidate in manual_candidates"
-              :key="`${candidate.provider}:${candidate.remote_id}`"
-              type="button"
-              class="single-candidate"
-              :aria-pressed="
-                single_item.match?.remote_id === candidate.remote_id &&
-                single_item.match?.provider === candidate.provider
-              "
-              :disabled="busy"
-              @click="chooseSingleMatch(candidate)"
-              @dblclick="scrapeSingleMatch(candidate)"
-            >
-              <PreviewCover
-                :cover_url="candidate.cover_url ?? ''"
-                :title="candidate.title"
-              />
-              <strong>{{ candidate.title }}</strong
-              ><span v-if="candidate.subtitle">{{ candidate.subtitle }}</span
-              ><small
-                >{{ candidate.provider }} · {{ candidate.remote_id }}</small
-              >
-            </button>
-          </div>
-          <p
-            v-if="!manual_loading && !manual_candidates.length && !error"
-            class="manual-empty"
+          <div
+            class="import-mode-switch"
+            role="group"
+            aria-label="单个游戏导入方式"
           >
-            没有找到候选，请修改名称或切换刮削源后搜索。
-          </p>
+            <button
+              type="button"
+              :aria-pressed="!isLocalImport(single_item)"
+              :disabled="busy"
+              @click="setImportMode(single_item, 'scrape')"
+            >
+              <PreviewIcon name="search" :size="16" />刮削资料
+            </button>
+            <button
+              type="button"
+              :aria-pressed="isLocalImport(single_item)"
+              :disabled="busy"
+              @click="setImportMode(single_item, 'local')"
+            >
+              <PreviewIcon name="list" :size="16" />不刮削直接导入
+            </button>
+          </div>
+          <Transition name="import-mode" mode="out-in">
+            <section
+              v-if="isLocalImport(single_item)"
+              key="local"
+              class="single-local-fields"
+              aria-label="自行填写游戏信息"
+            >
+              <label
+                >游戏名称<input
+                  v-model="single_item.search_name"
+                  aria-label="直接导入游戏名称"
+                  maxlength="200"
+                  required
+                  placeholder="填写在游戏库中显示的名称"
+                  :disabled="busy"
+                  @input="resetMatch(single_item)"
+              /></label>
+              <p>
+                只保存名称和本地启动入口，不获取在线资料。封面、简介等可在详情页自行补充。
+              </p>
+            </section>
+            <div v-else key="scrape" class="single-scrape-panel">
+              <div class="manual-match-toolbar">
+                <input
+                  v-model="manual_query"
+                  aria-label="单个游戏搜索名称"
+                  :disabled="busy"
+                  placeholder="游戏名称或远程 ID"
+                  @keydown.enter.prevent="searchManual"
+                />
+                <ManualSourceSelect
+                  v-model="manual_provider"
+                  :options="manual_source_options"
+                  :disabled="busy"
+                  :portal-target="single_dialog"
+                  @update:model-value="changeSingleSource"
+                />
+                <button
+                  type="button"
+                  class="secondary-button"
+                  :disabled="manual_loading || busy || !manual_query.trim()"
+                  @click="searchManual"
+                >
+                  {{ manual_loading ? '搜索中…' : '搜索' }}
+                </button>
+              </div>
+              <p v-if="manual_loading" role="status">正在获取候选作品…</p>
+              <template v-else>
+                <p
+                  v-if="manual_warnings.length"
+                  class="manual-source-warnings"
+                  role="status"
+                >
+                  {{ manual_warnings.join('；') }}
+                </p>
+                <div class="single-candidates" aria-label="单个游戏候选作品">
+                  <button
+                    v-for="candidate in manual_candidates"
+                    :key="`${candidate.provider}:${candidate.remote_id}`"
+                    type="button"
+                    class="single-candidate"
+                    :aria-pressed="
+                      single_item.match?.remote_id === candidate.remote_id &&
+                      single_item.match?.provider === candidate.provider
+                    "
+                    :disabled="busy"
+                    @click="chooseSingleMatch(candidate)"
+                    @dblclick="scrapeSingleMatch(candidate)"
+                  >
+                    <PreviewCover
+                      :cover_url="candidate.cover_url ?? ''"
+                      :title="metadataCandidateTitle(candidate)"
+                    />
+                    <strong>{{ metadataCandidateTitle(candidate) }}</strong
+                    ><span v-if="candidate.subtitle">{{
+                      candidate.subtitle
+                    }}</span
+                    ><small
+                      >{{ candidate.provider }} ·
+                      {{ candidate.remote_id }}</small
+                    >
+                  </button>
+                </div>
+                <p
+                  v-if="!manual_candidates.length && !error"
+                  class="manual-empty"
+                >
+                  没有找到候选，请修改名称或切换刮削源后搜索。
+                </p>
+              </template>
+            </div>
+          </Transition>
           <label
             v-if="executableCandidates(single_item).length > 1"
             class="single-launch"
             >启动入口
-            <select v-model="single_item.selected_executable" :disabled="busy">
+            <select
+              v-model="single_item.selected_executable"
+              :disabled="busy"
+              @change="error = ''"
+            >
               <option value="">请选择启动程序</option>
               <option
                 v-for="entry in executableCandidates(single_item)"
                 :key="entry.path"
                 :value="entry.path"
               >
-                {{ entry.path }}
+                {{ formatPath(entry.path) }}
               </option>
             </select>
           </label>
-          <p v-if="single_item.match" class="import-hint">
-            已选择：{{ single_item.match.title }} ·
-            {{ single_item.match.provider }}。确认后获取该来源的资料与封面。
+          <p
+            v-if="!isLocalImport(single_item) && single_item.match"
+            class="import-hint"
+          >
+            已选择：{{ metadataCandidateTitle(single_item.match) }} ·
+            {{ single_item.match.provider }}。{{
+              manual_provider === 'mixed'
+                ? '确认后按 Mixed 字段顺序获取资料与封面。'
+                : '确认后获取所选单源的资料与封面。'
+            }}
           </p>
         </template>
         <p v-if="error" role="alert" class="import-error">{{ error }}</p>
@@ -1391,30 +1753,26 @@ onUnmounted(() => {
             取消
           </button>
           <button
-            type="button"
-            class="secondary-button"
-            :disabled="
-              busy ||
-              review_loading ||
-              !single_item ||
-              !!single_item.preview?.existing_game_id
-            "
-            @click="importSingleWithoutScraping"
-          >
-            不刮削直接导入
-          </button>
-          <button
             type="submit"
             class="primary-button"
             :disabled="
               busy ||
               review_loading ||
-              manual_loading ||
-              !single_item?.match ||
+              !single_item ||
+              (single_item.import_mode === 'scrape' &&
+                (manual_loading || !single_item.match)) ||
+              (single_item.import_mode === 'local' &&
+                !single_item.search_name.trim()) ||
               !!single_item.preview?.existing_game_id
             "
           >
-            {{ busy ? '正在刮削并导入…' : '确认刮削并导入' }}
+            {{
+              busy
+                ? '正在导入…'
+                : single_item?.import_mode === 'local'
+                  ? '确认直接导入'
+                  : '确认刮削并导入'
+            }}
           </button>
         </footer>
       </form>
@@ -1448,16 +1806,12 @@ onUnmounted(() => {
             placeholder="输入中文名、日文名或远程 ID"
             @keyup.enter="searchManual"
           />
-          <select v-model="manual_provider" :disabled="manual_loading">
-            <option
-              v-for="source in metadataSources.sources"
-              :key="source.provider"
-              :value="source.provider"
-            >
-              {{ providerLabels[source.provider]
-              }}{{ source.enabled ? '' : '（已关闭）' }}
-            </option>
-          </select>
+          <ManualSourceSelect
+            v-model="manual_provider"
+            :options="manual_source_options"
+            :disabled="manual_loading"
+            :portal-target="manual_dialog"
+          />
           <button
             type="button"
             class="secondary-button"
@@ -1467,13 +1821,20 @@ onUnmounted(() => {
             {{ manual_loading ? '搜索中…' : '搜索' }}
           </button>
         </div>
+        <p
+          v-if="manual_warnings.length"
+          class="manual-source-warnings"
+          role="status"
+        >
+          {{ manual_warnings.join('；') }}
+        </p>
         <ul class="manual-results">
           <li
             v-for="candidate in manual_candidates"
             :key="`${candidate.provider}:${candidate.remote_id}`"
           >
             <div>
-              <strong>{{ candidate.title }}</strong
+              <strong>{{ metadataCandidateTitle(candidate) }}</strong
               ><span v-if="candidate.subtitle">{{ candidate.subtitle }}</span
               ><small
                 >{{ candidate.provider }} · {{ candidate.remote_id }} ·
@@ -1484,7 +1845,7 @@ onUnmounted(() => {
               v-if="candidate.cover_url"
               class="manual-result-cover"
               :cover_url="candidate.cover_url"
-              :title="candidate.title"
+              :title="metadataCandidateTitle(candidate)"
             />
             <button
               type="button"
@@ -1556,6 +1917,20 @@ onUnmounted(() => {
   transition: none;
   transform: none;
 }
+:global([data-motion='reduced']) .manual-match-dialog .manual-match-panel,
+:global([data-motion='reduced']) .manual-results li {
+  animation: none;
+  transition: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .manual-match-dialog .manual-match-panel,
+  .manual-results li {
+    animation: none;
+    transition: none;
+    transform: none;
+  }
+}
 .local-import.single-import-dialog {
   width: min(820px, calc(100vw - 32px));
 }
@@ -1567,7 +1942,15 @@ onUnmounted(() => {
 .single-import-dialog .manual-match-toolbar {
   display: flex;
   gap: 12px;
-  flex-wrap: wrap;
+  align-items: center;
+  flex-wrap: nowrap;
+}
+.single-import-dialog .manual-match-toolbar > input {
+  flex: 1 1 280px;
+}
+.single-import-dialog .manual-match-toolbar > :deep(.source-select-trigger),
+.single-import-dialog .manual-match-toolbar > .secondary-button {
+  flex: 0 0 auto;
 }
 .single-candidates {
   display: grid;
@@ -1611,15 +1994,141 @@ onUnmounted(() => {
   width: 100%;
   min-width: 0;
 }
+.import-mode-switch {
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  margin: 0 0 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+}
+.import-mode-switch button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: 1;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--type-small);
+  transition:
+    background var(--micro-duration) var(--ease-standard),
+    color var(--micro-duration) var(--ease-standard),
+    border-color var(--micro-duration) var(--ease-standard);
+}
+.import-mode-switch button[aria-pressed='true'] {
+  color: var(--accent-ink, var(--accent));
+  background: var(--accent-wash);
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+}
+.import-mode-switch button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.single-local-fields {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+}
+.single-local-fields label {
+  display: grid;
+  gap: 9px;
+  color: var(--text);
+  font-size: var(--type-small);
+}
+.single-local-fields input {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+.single-local-fields p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  line-height: 1.7;
+}
+.single-import-dialog .dialog-actions {
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+.single-import-dialog .dialog-actions > .quiet-button {
+  margin-right: auto;
+}
+.import-mode-enter-active,
+.import-mode-leave-active {
+  transition:
+    opacity var(--micro-duration) var(--ease-standard),
+    transform var(--micro-duration) var(--ease-standard);
+}
+.import-mode-enter-from,
+.import-mode-leave-to {
+  opacity: 0;
+  transform: translateY(5px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .import-mode-switch button,
+  .import-mode-enter-active,
+  .import-mode-leave-active {
+    transition: none;
+  }
+}
+:global(:root[data-motion='reduced'] .import-mode-switch button),
+:global(:root[data-motion='reduced'] .import-mode-enter-active),
+:global(:root[data-motion='reduced'] .import-mode-leave-active) {
+  transition: none;
+}
 
 .manual-match-dialog {
   width: min(920px, calc(100vw - 40px));
   max-height: calc(100dvh - 64px);
+  padding: 26px 28px;
+}
+.manual-match-dialog:has(.source-select-menu),
+.single-import-dialog:has(.source-select-menu) {
+  overflow: visible;
 }
 .manual-match-dialog .manual-match-panel {
-  border: 0;
   margin: 0;
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: manual-panel-enter var(--feedback-duration) var(--ease-standard)
+    both;
+}
+.manual-match-dialog .manual-match-panel header {
+  margin-bottom: 18px;
+}
+.manual-match-dialog .manual-match-panel header strong {
+  font-family: var(--font-display);
+  min-width: 0;
+  flex: 1;
+  font-size: calc(20px * var(--font-scale, 1));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@keyframes manual-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .local-task {
   display: flex;
@@ -1926,6 +2435,14 @@ onUnmounted(() => {
     background-color var(--feedback-duration) var(--ease-standard),
     box-shadow var(--feedback-duration) var(--ease-standard);
 }
+.review-failure {
+  margin: 0;
+  color: var(--danger, #b24b5b);
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .review-card[data-scraped='true'],
 .review-card[data-imported='true'] {
   border-color: var(--success);
@@ -2154,10 +2671,101 @@ onUnmounted(() => {
   display: block;
   padding: var(--space-8) var(--space-12);
 }
+.review-identity {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  min-height: 56px;
+}
+.review-identity > * {
+  grid-area: 1 / 1;
+}
+.review-identity-swap-enter-active,
+.review-identity-swap-leave-active {
+  transition:
+    opacity 220ms ease,
+    transform 280ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    filter 220ms ease;
+}
+.review-identity-swap-leave-active {
+  position: absolute;
+  width: 100%;
+  pointer-events: none;
+}
+.review-identity-swap-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+  filter: blur(3px);
+}
+.review-identity-swap-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+  filter: blur(2px);
+}
+.review-edit-name {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  border-radius: 5px;
+  transition:
+    color 160ms ease,
+    background 160ms ease;
+}
+.review-edit-name:hover:not(:disabled),
+.review-edit-name:focus-visible {
+  color: var(--accent-ink, var(--accent));
+  background: var(--accent-wash);
+}
+:global([data-motion='reduced']) .review-identity-swap-enter-active,
+:global([data-motion='reduced']) .review-identity-swap-leave-active {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-identity-swap-enter-active,
+  .review-identity-swap-leave-active {
+    transition: none;
+  }
+}
+.review-candidate-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  min-height: 56px;
+  min-width: 0;
+}
+.review-candidate-preview > .preview-cover {
+  width: 42px;
+  height: 56px;
+  flex: 0 0 42px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.review-candidate-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.review-candidate-preview strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.review-candidate-preview small {
+  color: var(--muted);
+  font-size: 11px;
+}
 .review-row {
   display: grid;
   grid-template-columns:
-    auto minmax(160px, 0.9fr) minmax(220px, 1.5fr)
+    auto minmax(130px, 0.9fr) calc(140px * var(--font-scale, 1)) minmax(
+      180px,
+      1.2fr
+    )
     auto auto;
   align-items: center;
   gap: var(--space-8);
@@ -2168,19 +2776,22 @@ onUnmounted(() => {
   justify-content: center;
 }
 .review-row .review-search-name,
+.review-row .review-mode,
 .review-row .review-executable-inline {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   margin: 0;
   min-width: 0;
 }
 .review-row .review-search-name span,
+.review-row .review-mode span,
 .review-row .review-executable-inline span {
   white-space: nowrap;
 }
 .review-row .review-search-name input,
+.review-row .review-mode select,
 .review-row .review-executable-inline input,
 .review-row .review-executable-inline select {
   width: 100%;
@@ -2190,6 +2801,49 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.review-mode {
+  width: min(100%, calc(140px * var(--font-scale, 1)));
+  color: var(--muted);
+  font-size: calc(11px * var(--font-scale, 1));
+}
+.review-mode select {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+}
+.review-card[data-local='true']:not([data-imported='true']) {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+}
+.review-status[data-status='local'] {
+  color: var(--accent-ink, var(--accent));
+  background: var(--accent-wash);
+}
+@media (max-width: 900px) {
+  .review-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .review-row .review-identity,
+  .review-row .review-search-name,
+  .review-row .review-mode,
+  .review-row .review-executable-inline {
+    grid-column: 2 / -1;
+  }
+  .review-row .review-status {
+    grid-column: 2;
+  }
+  .review-row > .quiet-button {
+    grid-column: 3;
+  }
+  .dialog-actions {
+    flex-wrap: wrap;
+  }
+  .dialog-actions-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
+  }
 }
 .review-row .review-executable-inline {
   margin: 0;
@@ -2212,11 +2866,12 @@ onUnmounted(() => {
 .manual-match-panel {
   display: grid;
   gap: var(--space-12);
-  margin: var(--space-16) 0;
-  padding: var(--space-16);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-md);
-  background: var(--accent-wash);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .manual-match-panel header,
 .manual-match-toolbar,
@@ -2225,39 +2880,64 @@ onUnmounted(() => {
   align-items: center;
   gap: var(--space-8);
 }
+.manual-match-toolbar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
 .manual-match-panel header {
   justify-content: space-between;
 }
 .manual-match-toolbar input {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 240px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
 }
-.manual-match-toolbar select {
-  padding: 8px;
-  border: 1px solid var(--border);
+.manual-source-warnings {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger, #b24b5b) 38%, transparent);
   border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--text);
+  background: color-mix(in srgb, var(--danger, #b24b5b) 12%, transparent);
+  color: var(--danger, #b24b5b);
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 .manual-results {
   display: grid;
   gap: 6px;
-  max-height: 220px;
+  max-height: min(46vh, 320px);
   overflow: auto;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.manual-results li {
+.manual-match-dialog .manual-results li {
+  transition:
+    border-color var(--micro-duration) var(--ease-standard),
+    background var(--micro-duration) var(--ease-standard);
+}
+.manual-match-dialog .manual-results li:hover {
+  border-color: var(--accent-ink, var(--accent));
+  background: var(--accent-wash);
+}
+.manual-match-dialog .manual-results li {
   padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+}
+.manual-match-dialog .manual-results li.manual-empty {
+  justify-content: center;
+  padding: 14px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
 }
 .manual-results li > div:not(.manual-result-cover) {
   display: grid;
@@ -2326,6 +3006,22 @@ onUnmounted(() => {
 @media (max-width: 620px) {
   .local-import {
     padding: var(--space-20);
+  }
+  .manual-match-dialog {
+    width: calc(100vw - 24px);
+    padding: 20px;
+  }
+  .manual-match-dialog .manual-match-toolbar {
+    flex-wrap: wrap;
+  }
+  .manual-match-dialog .manual-match-toolbar input {
+    flex-basis: 100%;
+  }
+  .single-import-dialog .manual-match-toolbar {
+    flex-wrap: wrap;
+  }
+  .single-import-dialog .manual-match-toolbar > input {
+    flex-basis: 100%;
   }
 }
 </style>

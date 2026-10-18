@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../../services/pathDisplay';
 import SettingsSection from './SettingsSection.vue';
 import { desktop } from '../../stores/library';
 import { hikariField, changeHikariFolder } from '../../stores/hikariField';
@@ -11,7 +12,7 @@ import { hikariField, changeHikariFolder } from '../../stores/hikariField';
     <div class="settings-card hf-settings">
       <label
         >游戏下载目录<output>{{
-          hikariField.settings.root || '尚未设置 · 首次下载时选择'
+          formatPath(hikariField.settings.root) || '尚未设置 · 首次下载时选择'
         }}</output></label
       >
       <div class="hf-settings-footer">

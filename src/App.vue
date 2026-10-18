@@ -10,6 +10,7 @@ import {
   local,
   notify,
   refreshLibrary,
+  refreshDisplayedTitles,
 } from './stores/library';
 import LocalImport from './components/LocalImport.vue';
 import SteamImport from './components/SteamImport.vue';
@@ -53,6 +54,7 @@ import {
   loadAppSettings,
   saveAppSettings,
 } from './stores/settings';
+import { titlePreferences } from './services/titlePreferences';
 import { global_glass_enabled } from './composables/useDesktopMaterial';
 import { startBackupPolling, stopBackupPolling } from './stores/backupTasks';
 import { pollMetadataRefresh } from './stores/metadataRefresh';
@@ -78,6 +80,10 @@ function setPlaytimeTimer() {
   }, appSettings.value.ui_refresh_seconds * 1000);
 }
 watch(() => appSettings.value.ui_refresh_seconds, setPlaytimeTimer);
+watch(titlePreferences, () => {
+  if (desktop) void refreshLibrary();
+  else refreshDisplayedTitles();
+});
 watch(
   [
     () => preview.theme,

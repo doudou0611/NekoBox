@@ -76,20 +76,6 @@ pub struct UpdateScreenshotRequest {
     pub is_spoiler: bool,
 }
 #[derive(Debug, Deserialize)]
-pub struct NoteRequest {
-    pub id: Option<String>,
-    pub game_id: String,
-    pub title: String,
-    pub content_markdown: String,
-    pub is_spoiler: bool,
-}
-#[derive(Debug, Deserialize)]
-pub struct DeleteNoteRequest {
-    pub id: String,
-    #[serde(deserialize_with = "crate::domain::requests::require_true")]
-    pub confirmed: bool,
-}
-#[derive(Debug, Deserialize)]
 pub struct ReplaceGameTagsRequest {
     pub game_id: String,
     pub tag_names: Vec<String>,

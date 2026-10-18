@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
+import PathInput from './PathInput.vue';
 import SettingsSection from './settings/SettingsSection.vue';
 import PreviewIcon from './preview/PreviewIcon.vue';
 import DatabaseTransfer from './DatabaseTransfer.vue';
@@ -174,7 +176,7 @@ async function create() {
     }),
   );
   if (result) {
-    resultMessage.value = `导出已保存：${result.path}`;
+    resultMessage.value = `导出已保存：${formatPath(result.path)}`;
     history.value = await api('list_application_backups', {});
   }
 }
@@ -246,7 +248,7 @@ function deleteBackup(item: Backup) {
   if (disabled.value || restore.value || state.value?.pending_restore) return;
   preview.dialog = {
     title: '删除这份本地备份？',
-    description: `备份时间：${date(item.created_at)}。本地文件：${item.path}。确认后将备份包移入该目录的 .trash 回收目录，并从列表移除。云端副本、游戏文件及当前存档保留。`,
+    description: `备份时间：${date(item.created_at)}。本地文件：${formatPath(item.path)}。确认后将备份包移入该目录的 .trash 回收目录，并从列表移除。云端副本、游戏文件及当前存档保留。`,
     confirm_label: '确认删除备份',
     action: () => {
       if (disabled.value || restore.value || state.value?.pending_restore)
@@ -258,7 +260,7 @@ function deleteBackup(item: Backup) {
           confirmed: true,
         });
         history.value = history.value.filter((v) => v.path !== item.path);
-        resultMessage.value = `备份已移入回收目录：${result.trash_path}`;
+        resultMessage.value = `备份已移入回收目录：${formatPath(result.trash_path)}`;
         notify('本地备份已删除，文件保留在回收目录。');
         return result;
       });
@@ -272,7 +274,7 @@ async function download(file_name: string) {
     }),
   );
   if (result) {
-    resultMessage.value = `云备份已下载：${result.path}`;
+    resultMessage.value = `云备份已下载：${formatPath(result.path)}`;
     history.value = await api('list_application_backups', {});
     await openRestore(result.path);
   }
@@ -300,7 +302,7 @@ async function download(file_name: string) {
         <label class="preference-field"
           >导出保存目录
           <div class="preference-path">
-            <input
+            <PathInput
               v-model="config.directory"
               placeholder="留空使用软件 data/application-backups"
               :disabled="busy"
@@ -456,9 +458,9 @@ async function download(file_name: string) {
             v-for="(path, id) in restore!.save_paths"
             :key="id"
             class="preference-field"
-            >实际存档恢复目录<input
+            >实际存档恢复目录<PathInput
               v-model="destinations[id]"
-              :placeholder="path"
+              :placeholder="formatPath(path)"
             /><small
               >逐项确认目录。目标目录必须存在，不能选择整个游戏目录。</small
             ></label
@@ -515,7 +517,7 @@ async function download(file_name: string) {
                 class="preference-field"
                 >自动备份目录
                 <div class="preference-path">
-                  <input
+                  <PathInput
                     v-model="config.automatic_directory"
                     :disabled="disabled"
                     placeholder="留空使用导出保存目录"
@@ -538,7 +540,7 @@ async function download(file_name: string) {
                 <p>
                   {{
                     cloudSaveRoot
-                      ? `${cloudSaveRoot.replace(/[\\/]+$/, '')}/Backup`
+                      ? `${formatPath(cloudSaveRoot).replace(/[\\/]+$/, '')}/Backup`
                       : '请先在上方同步盘设置中选择根目录'
                   }}
                 </p>
@@ -604,7 +606,7 @@ async function download(file_name: string) {
               autocomplete="off"
           /></label>
           <label class="preference-field"
-            >云端相对目录<input
+            >云端相对目录<PathInput
               v-model="config.webdav_directory"
               placeholder="NekoBox/backups"
             /><small>不会自动删除云端备份。</small></label

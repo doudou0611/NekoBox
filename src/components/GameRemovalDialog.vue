@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import {
@@ -186,7 +187,7 @@ onBeforeUnmount(() => {
             /></span>
             <span class="removal-version-copy"
               ><strong>{{ option.label }}</strong
-              ><small>{{ option.path }}</small></span
+              ><small>{{ formatPath(option.path) }}</small></span
             >
           </label>
         </fieldset>
@@ -377,7 +378,7 @@ onBeforeUnmount(() => {
     transition: none;
   }
 }
-:root[data-motion="reduced"] .removal-version {
+:root[data-motion='reduced'] .removal-version {
   transition: none;
 }
 </style>

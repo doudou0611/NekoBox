@@ -80,41 +80,46 @@ describe('API boundary', () => {
     });
     expect(call).not.toHaveBeenCalled();
   });
-  it('cancels the original search once and rejects locally before its response arrives', async () => {
-    let finish!: (value: unknown) => void;
-    let sequence = 0;
-    const call = vi.fn((command: string) =>
-      command === 'search_metadata'
-        ? new Promise<unknown>((resolve) => {
-            finish = resolve;
-          })
-        : Promise.resolve({ ...good, request_id: 'request-2', data: true }),
-    );
-    const client = createApiClient({
-      available: () => true,
-      invoke: call,
-      requestId: () => `request-${++sequence}`,
-    });
-    const controller = new AbortController();
-    const work = client(
-      'search_metadata',
-      { query: '作品', providers: ['bangumi'] },
-      { signal: controller.signal },
-    );
-    const rejected = expect(work).rejects.toMatchObject({ code: 'CANCELLED' });
-    controller.abort();
-    controller.abort();
-    await rejected;
-    expect(call).toHaveBeenCalledTimes(2);
-    expect(call).toHaveBeenLastCalledWith('cancel_metadata_search', {
-      request: {
-        request_id: 'request-2',
-        payload: { search_request_id: 'request-1' },
-      },
-    });
-    finish({ ...good, data: [] });
-    await Promise.resolve();
-  });
+  it.each(['search_metadata', 'search_import_metadata'] as const)(
+    'cancels %s once before its response arrives',
+    async (searchCommand) => {
+      let finish!: (value: unknown) => void;
+      let sequence = 0;
+      const call = vi.fn((command: string) =>
+        command === searchCommand
+          ? new Promise<unknown>((resolve) => {
+              finish = resolve;
+            })
+          : Promise.resolve({ ...good, request_id: 'request-2', data: true }),
+      );
+      const client = createApiClient({
+        available: () => true,
+        invoke: call,
+        requestId: () => `request-${++sequence}`,
+      });
+      const controller = new AbortController();
+      const work = client(
+        searchCommand,
+        { query: '作品', providers: ['bangumi'] },
+        { signal: controller.signal },
+      );
+      const rejected = expect(work).rejects.toMatchObject({
+        code: 'CANCELLED',
+      });
+      controller.abort();
+      controller.abort();
+      await rejected;
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(call).toHaveBeenLastCalledWith('cancel_metadata_search', {
+        request: {
+          request_id: 'request-2',
+          payload: { search_request_id: 'request-1' },
+        },
+      });
+      finish({ ...good, data: [] });
+      await Promise.resolve();
+    },
+  );
   it('does not dispatch an aborted search, or cancel an already completed search', async () => {
     const call = vi.fn(async () => ({ ...good, data: [] }));
     const client = createApiClient({

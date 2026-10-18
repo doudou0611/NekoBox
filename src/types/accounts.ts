@@ -26,3 +26,20 @@ export interface AccountSyncReport {
   failures: { title: string; message: string }[];
   message: string;
 }
+
+export interface NextMoeAccount {
+  status: 'signed_out' | 'authenticated' | 'offline' | 'expired';
+  profile: {
+    id: string;
+    username: string;
+    nickname: string;
+    avatar_url: string | null;
+  } | null;
+  message: string;
+}
+export interface NextMoeLoginFlow {
+  flow_id: string;
+  status: 'pending' | 'completed' | 'failed' | 'cancelled';
+  message: string;
+  account: NextMoeAccount | null;
+}

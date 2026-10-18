@@ -22,10 +22,12 @@ import {
   query,
 } from './library';
 import { preview as demo, clearPreviewTimers } from '../preview/store';
+import { titlePreferences } from '../services/titlePreferences';
 function game(id: string): GameSummary {
   return {
     id,
     title: `本地 ${id}`,
+    manual_title: false,
     title_zh: null,
     title_ja: null,
     title_en: null,
@@ -58,6 +60,8 @@ beforeEach(() => {
   local.home_error = '';
   local.scan = null;
   preview.games = [];
+  titlePreferences.primary = 'japanese';
+  titlePreferences.secondary = 'chinese';
   clearPreviewTimers();
 });
 describe('production library boundary', () => {
@@ -108,7 +112,7 @@ describe('production library boundary', () => {
     expect(local.loading).toBe(false);
   });
 
-  it('uses the unified primary name and only Japanese as the secondary name', () => {
+  it('uses the configured primary and secondary title languages', () => {
     const g = {
       ...game('titles'),
       title: '中文作品名',
@@ -116,16 +120,79 @@ describe('production library boundary', () => {
       title_en: 'English Title',
       title_ja: ' 日本語の作品名 ',
     };
+    const manual = {
+      ...g,
+      title: '我的自定义名称',
+      manual_title: true,
+      metadata: [
+        {
+          provider: 'manual',
+          field: 'title',
+          value: JSON.stringify('我的自定义名称'),
+          fetched_at: null,
+          cached: false,
+          manually_edited: true,
+        },
+      ],
+    } as GameDetail;
+    expect(displayGame(g)).toMatchObject({
+      title: '日本語の作品名',
+      subtitle: '中文作品名',
+    });
+    expect(displayGame(manual, manual)).toMatchObject({
+      title: '我的自定义名称',
+      subtitle: '',
+    });
+    titlePreferences.primary = 'chinese';
+    titlePreferences.secondary = 'english';
     expect(displayGame(g)).toMatchObject({
       title: '中文作品名',
-      subtitle: '日本語の作品名',
+      subtitle: 'English Title',
     });
-    expect(displayGame({ ...g, title: '我的自定义名称' }).title).toBe(
-      '我的自定义名称',
+    titlePreferences.primary = 'chinese';
+    titlePreferences.secondary = 'chinese';
+    expect(displayGame(g).subtitle).toBe('');
+    titlePreferences.secondary = null;
+    expect(displayGame(g).subtitle).toBe('');
+    expect(displayGame({ ...g, title_ja: null, title_zh: null }).title).toBe(
+      'English Title',
     );
-    expect(displayGame({ ...g, title_ja: null }).subtitle).toBe('');
-    expect(displayGame({ ...g, title_ja: '  ' }).subtitle).toBe('');
-    expect(displayGame({ ...g, title: '日本語の作品名' }).subtitle).toBe('');
+  });
+  it('keeps HIKARI FIELD and Steam names across primary language changes', () => {
+    const base = {
+      ...game('store'),
+      title: '商店原名',
+      title_ja: '日本語の作品名',
+      title_zh: '中文作品名',
+      title_en: 'English Title',
+    };
+    const hf = { ...base, hikari_field: { app_id: 7, released: true } };
+    const steam = {
+      ...base,
+      installations: [
+        {
+          id: 'steam',
+          game_id: 'store',
+          absolute_path: 'C:/Steam/Game',
+          executable_path: null,
+          source: 'steam',
+          steam_app_id: '123',
+          path_valid: true,
+        },
+      ],
+    } as GameSummary;
+    for (const primary of ['japanese', 'chinese', 'english'] as const) {
+      titlePreferences.primary = primary;
+      for (const store of [hf, steam])
+        expect(displayGame(store).title).toBe('商店原名');
+      expect(displayGame(base).title).toBe(
+        {
+          japanese: '日本語の作品名',
+          chinese: '中文作品名',
+          english: 'English Title',
+        }[primary],
+      );
+    }
   });
   it('reports partial batch failure and keeps actual successful records', async () => {
     const a = game('a'),

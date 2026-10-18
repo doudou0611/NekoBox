@@ -1,10 +1,9 @@
 use super::{absolute_directory, path_text, Backend, Result};
 use crate::{
     backend::types::{
-        NoteRequest, ReplaceGameTagsRequest, ScanScreenshotsRequest, ScreenshotQuery,
-        UpdateScreenshotRequest,
+        ReplaceGameTagsRequest, ScanScreenshotsRequest, ScreenshotQuery, UpdateScreenshotRequest,
     },
-    domain::models::{Note, Screenshot, Tag},
+    domain::models::{Screenshot, Tag},
 };
 use std::{
     fs,
@@ -120,18 +119,6 @@ impl Backend {
     }
     pub fn update_screenshot(&self, request: &UpdateScreenshotRequest) -> Result<Screenshot> {
         self.database()?.update_screenshot(request).map(public)
-    }
-    pub fn list_notes(&self, game_id: &str) -> Result<Vec<Note>> {
-        self.database()?.list_notes(game_id)
-    }
-    pub fn save_note(&self, request: &NoteRequest) -> Result<Note> {
-        self.database()?.save_note(request)
-    }
-    pub fn delete_note(&self, id: &str, confirmed: bool) -> Result<bool> {
-        if !confirmed {
-            return Err(super::invalid("删除笔记需要再次确认。"));
-        }
-        self.database()?.delete_note(id)
     }
     pub fn replace_game_tags(&self, request: &ReplaceGameTagsRequest) -> Result<Vec<Tag>> {
         self.database()?.replace_game_tags(request)

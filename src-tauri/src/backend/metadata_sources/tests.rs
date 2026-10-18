@@ -75,6 +75,9 @@ fn apply_fields(
 }
 fn candidate(provider: &str, remote: &str) -> MetadataCandidate {
     MetadataCandidate {
+        title_ja: None,
+        title_zh: None,
+        title_en: None,
         provider: provider.into(),
         remote_id: remote.into(),
         title: "Shared Title".into(),
@@ -92,9 +95,227 @@ fn candidate(provider: &str, remote: &str) -> MetadataCandidate {
 fn all_sources() -> Config {
     let mut config = Config::default();
     for source in &mut config.sources {
-        source.enabled = source.provider != "ymgal";
+        source.enabled = !matches!(source.provider.as_str(), "ymgal" | "kun");
     }
     config
+}
+
+#[test]
+fn partial_refresh_prefers_fresh_fallback_fields_over_retained_stale_fields() {
+    let f = Fixture::new();
+    let mut config = all_sources();
+    config
+        .sources
+        .iter_mut()
+        .for_each(|s| s.enabled = matches!(s.provider.as_str(), "hikarinagi" | "bangumi"));
+    save(&f.b, config).unwrap();
+    f.b.database()
+        .unwrap()
+        .apply_remote_fields(
+            &f.game,
+            "hikarinagi",
+            "1",
+            &[
+                ("title".into(), "Shared Title".into()),
+                ("characters".into(), "Old Characters".into()),
+                ("cover_path".into(), "covers/old.png".into()),
+            ],
+            &[],
+            "2020-01-01T00:00:00Z",
+            false,
+        )
+        .unwrap();
+    confirm_with(
+        &f.b,
+        &f.request(),
+        |b, q| {
+            let mut fields = vec![("title".into(), "Shared Title".into())];
+            if q.provider == "hikarinagi" {
+                fields.push((
+                    "cover_url".into(),
+                    "https://example.invalid/new-image".into(),
+                ));
+            } else {
+                fields.extend([
+                    ("characters".into(), "New Characters".into()),
+                    ("cover_path".into(), "covers/new.png".into()),
+                ]);
+            }
+            b.database()?.apply_remote_fields(
+                &q.game_id,
+                &q.provider,
+                &q.remote_id,
+                &fields,
+                &[],
+                "2026-10-18T00:00:00Z",
+                false,
+            )
+        },
+        |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
+        true,
+        false,
+    )
+    .unwrap();
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    for group in ["characters", "cover"] {
+        assert_eq!(
+            detail.metadata_origins[group].provider, "bangumi",
+            "{group} must use a fresh result"
+        );
+    }
+    assert!(detail.metadata.iter().any(|v| v.provider == "hikarinagi"
+        && v.field == "characters"
+        && v.value.contains("Old Characters")));
+    // If no source refreshed these fields, the configured order still preserves old data.
+    let before = f.b.database().unwrap().get_game(&f.game).unwrap();
+    let mut orders = get(&f.b).unwrap().orders();
+    prefer_fresh_fields(
+        &mut orders,
+        &["hikarinagi".into(), "bangumi".into()],
+        &before.metadata,
+        &before.metadata,
+    );
+    assert_eq!(orders["characters"][0], "hikarinagi");
+}
+
+#[test]
+fn import_candidates_prefer_catalog_without_enabling_its_detail_fields() {
+    let f = Fixture::new();
+    let before = serde_json::to_value(get(&f.b).unwrap()).unwrap();
+    let q = SearchMetadataRequest {
+        manual: true,
+        query: "Shared Title".into(),
+        providers: vec![],
+        cache: true,
+        batch_id: None,
+    };
+    let report = search_import_with(
+        &f.b,
+        &q,
+        |_, request| {
+            assert_eq!(request.providers, ["kun"]);
+            Ok(vec![candidate("kun", "39")])
+        },
+        |_, _| panic!("Catalog result should be displayed directly"),
+    )
+    .unwrap();
+    assert_eq!(report.candidates[0].provider, "kun");
+    assert_eq!(before, serde_json::to_value(get(&f.b).unwrap()).unwrap());
+}
+
+#[test]
+fn unavailable_catalog_falls_back_and_explicit_source_bypasses_catalog() {
+    let f = Fixture::new();
+    let mut q = SearchMetadataRequest {
+        manual: true,
+        query: "Shared Title".into(),
+        providers: vec![],
+        cache: false,
+        batch_id: None,
+    };
+    let fallback = |_: &Backend, _: &SearchMetadataRequest| {
+        Ok(SearchReport {
+            candidates: vec![candidate("hikarinagi", "1")],
+            warnings: vec![],
+            failure: None,
+        })
+    };
+    let report = search_import_with(
+        &f.b,
+        &q,
+        |_, _| Err(ServiceError(ErrorCode::NetworkUnavailable, "offline")),
+        fallback,
+    )
+    .unwrap();
+    assert_eq!(report.candidates[0].provider, "hikarinagi");
+    assert_eq!(report.warnings.len(), 1);
+    q.providers = vec!["vndb".into()];
+    search_import_with(
+        &f.b,
+        &q,
+        |_, _| panic!("explicit source must stay explicit"),
+        fallback,
+    )
+    .unwrap();
+}
+
+#[test]
+fn catalog_import_identity_can_drive_mixed_when_kun_fields_are_disabled() {
+    let f = Fixture::new();
+    let mut q = f.request();
+    q.provider = "kun".into();
+    q.remote_id = "39".into();
+    q.title_hint = Some("Shared Title".into());
+    confirm_with(
+        &f.b,
+        &q,
+        |b, request| {
+            assert_eq!(request.provider, "hikarinagi");
+            apply_fields(b, request, true)
+        },
+        |_, _| Ok(vec![candidate("hikarinagi", "1")]),
+        true,
+        false,
+    )
+    .unwrap();
+    assert!(!get(&f.b).unwrap().enabled().contains(&"kun".to_owned()));
+    assert!(f
+        .b
+        .database()
+        .unwrap()
+        .get_game(&f.game)
+        .unwrap()
+        .metadata
+        .iter()
+        .all(|field| field.provider != "kun"));
+}
+#[test]
+fn kun_is_opt_in_on_upgrade_and_all_five_sources_can_participate_in_mixed() {
+    let f = Fixture::new();
+    let mut legacy = Config::default();
+    legacy.sources.retain(|s| s.provider != "kun");
+    legacy.field_orders.insert(
+        "description".into(),
+        vec!["vndb".into(), "hikarinagi".into()],
+    );
+    assert!(legacy.validate().is_ok());
+    f.b.database()
+        .unwrap()
+        .put_setting(SETTING, &legacy)
+        .unwrap();
+    let mut config = get(&f.b).unwrap();
+    assert!(
+        !config
+            .sources
+            .iter()
+            .find(|s| s.provider == "kun")
+            .unwrap()
+            .enabled
+    );
+    assert_eq!(config.order("description"), vec!["hikarinagi"]);
+    for s in &mut config.sources {
+        s.enabled = true;
+    }
+    config.field_orders.insert(
+        "title_ja".into(),
+        PROVIDERS.iter().rev().map(|s| s.to_string()).collect(),
+    );
+    save(&f.b, config.clone()).unwrap();
+    let mut request = f.request();
+    request.provider = "kun".into();
+    request.title_hint = Some("Shared Title".into());
+    confirm_with(
+        &f.b,
+        &request,
+        |b, q| apply_fields(b, q, false),
+        |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
+        true,
+        false,
+    )
+    .unwrap();
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(detail.metadata_origins["title_ja"].provider, "kun");
+    assert_eq!(get(&f.b).unwrap().field_orders, config.field_orders);
 }
 #[test]
 fn default_only_enables_hikarinagi_and_saved_preferences_survive_reopen() {
@@ -108,7 +329,7 @@ fn default_only_enables_hikarinagi_and_saved_preferences_survive_reopen() {
             .iter()
             .map(|s| s.provider.as_str())
             .collect::<Vec<_>>(),
-        vec!["hikarinagi", "bangumi", "vndb", "ymgal"]
+        vec!["hikarinagi", "bangumi", "vndb", "ymgal", "kun"]
     );
     assert!(b
         .database()
@@ -436,7 +657,10 @@ fn manual_search_allows_disabled_source_without_saving_settings() {
     assert!(search(&f.b, &request).is_ok());
     assert_eq!(get(&f.b).unwrap().enabled(), vec!["bangumi", "vndb"]);
     request.providers.push("bangumi".into());
-    assert!(search(&f.b, &request).is_err());
+    assert!(search(&f.b, &request).is_ok());
+    request.providers.push("vndb".into());
+    request.providers.push("ymgal".into());
+    assert!(search(&f.b, &request).is_ok());
 }
 
 #[test]
@@ -572,6 +796,38 @@ fn scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations()
 }
 
 #[test]
+fn scraper_confirmation_cannot_detach_steam_metadata_on_title_variations() {
+    let f = Fixture::new();
+    f.b.database()
+        .unwrap()
+        .apply_remote_fields(
+            &f.game,
+            "steam",
+            "123",
+            &[("title".into(), "Steam 商店原名".into())],
+            &[],
+            &now(),
+            true,
+        )
+        .unwrap();
+    confirm_with(
+        &f.b,
+        &f.request(),
+        |b, q| apply_fields(b, q, true),
+        |_, _| panic!("single-source confirmation"),
+        false,
+        false,
+    )
+    .unwrap();
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(detail.summary.title, "Steam 商店原名");
+    assert!(detail
+        .metadata
+        .iter()
+        .any(|field| field.provider == "steam" && field.field == "title"));
+}
+
+#[test]
 fn steam_import_keeps_its_name_and_cover_when_every_source_misses() {
     let f = Fixture::new();
     let q = f.request();
@@ -624,7 +880,7 @@ fn legacy_configuration_gains_opt_in_ymgal_and_independent_orders() {
         .put_setting(SETTING, &legacy)
         .unwrap();
     let mut config = get(&f.b).unwrap();
-    assert_eq!(config.sources.last().unwrap().provider, "ymgal");
+    assert_eq!(config.sources.last().unwrap().provider, "kun");
     assert!(!config.sources.last().unwrap().enabled);
     assert_eq!(config.order("description"), vec!["vndb", "bangumi"]);
     config
@@ -634,15 +890,38 @@ fn legacy_configuration_gains_opt_in_ymgal_and_independent_orders() {
         config.order("description_zh_translation"),
         vec!["bangumi", "vndb"]
     );
-    assert_eq!(config.order("title"), vec!["vndb", "bangumi"]);
+    assert_eq!(config.order("title_ja"), vec!["vndb", "bangumi"]);
     config.source_timeouts.insert("ymgal".into(), 0);
     assert!(config.validate().is_err());
     config.source_timeouts.insert("ymgal".into(), 3);
     assert!(config.validate().is_ok());
     config
         .field_orders
-        .insert("title".into(), vec!["vndb".into(), "vndb".into()]);
+        .insert("title_ja".into(), vec!["vndb".into(), "vndb".into()]);
     assert!(config.validate().is_err());
+}
+#[test]
+fn legacy_display_name_order_migrates_to_japanese_title_without_a_fourth_field() {
+    let mut config = Config::default();
+    config
+        .field_orders
+        .insert("title".into(), vec!["vndb".into(), "bangumi".into()]);
+    config
+        .field_orders
+        .insert("title_alt".into(), vec!["hikarinagi".into()]);
+    config.normalize();
+    assert_eq!(
+        config.field_orders.get("title_ja"),
+        Some(&vec!["vndb".into(), "bangumi".into()])
+    );
+    assert!(!config.field_orders.contains_key("title"));
+    assert!(!config.field_orders.contains_key("title_alt"));
+    assert_eq!(
+        config.order("title"),
+        config.order("title_ja"),
+        "legacy title fields share the Japanese title order"
+    );
+    assert_eq!(FIELDS.len(), 14);
 }
 #[test]
 fn mixed_projection_uses_separate_title_intro_tags_and_extra_sources_and_commits_them() {
@@ -710,7 +989,7 @@ fn mixed_projection_uses_separate_title_intro_tags_and_extra_sources_and_commits
             .unwrap()
             .metadata_field_orders(&f.game)
             .unwrap();
-    assert_eq!(orders["title"][0], "vndb");
+    assert_eq!(orders["title_ja"][0], "vndb");
     assert_eq!(orders["description"][0], "ymgal");
 }
 #[test]
@@ -864,4 +1143,164 @@ fn empty_field_order_preserves_prior_data_when_provider_returns_other_fields() {
     let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
     assert_eq!(detail.summary.title, "Original Title");
     assert_eq!(detail.description.as_deref(), Some("New Summary"));
+}
+
+#[test]
+fn manual_identity_preserves_mixed_field_orders_and_excluded_groups() {
+    for manual in [false, true] {
+        let f = Fixture::new();
+        f.b.database()
+            .unwrap()
+            .set_metadata_priority(&f.game, &["bangumi".into()])
+            .unwrap();
+        f.b.database()
+            .unwrap()
+            .apply_remote_fields(
+                &f.game,
+                "bangumi",
+                "old",
+                &[
+                    ("title".into(), "Shared Title".into()),
+                    ("source_tags".into(), "原有标签".into()),
+                ],
+                &[],
+                &now(),
+                true,
+            )
+            .unwrap();
+        let before_tags =
+            f.b.database()
+                .unwrap()
+                .get_game(&f.game)
+                .unwrap()
+                .summary
+                .source_tags;
+        let mut config = Config::default();
+        for source in &mut config.sources {
+            source.enabled = matches!(source.provider.as_str(), "vndb" | "ymgal");
+        }
+        config.field_orders = FIELDS.into_iter().map(|f| (f.into(), vec![])).collect();
+        config
+            .field_orders
+            .insert("title_ja".into(), vec!["ymgal".into()]);
+        config
+            .field_orders
+            .insert("description".into(), vec!["vndb".into()]);
+        config
+            .field_orders
+            .insert("cover".into(), vec!["vndb".into()]);
+        save(&f.b, config.clone()).unwrap();
+        let mut request = f.request();
+        request.manual = manual;
+        request.provider = "ymgal".into();
+        request.title_hint = Some("Shared Title".into());
+        fs::create_dir_all(f.b.data_directory.join("covers")).unwrap();
+        confirm_with(
+            &f.b,
+            &request,
+            |b, q| {
+                let cover = format!("covers/{}.png", q.provider);
+                image::RgbImage::new(2, 3)
+                    .save(b.data_directory.join(&cover))
+                    .unwrap();
+                b.database()?.apply_remote_fields(
+                    &q.game_id,
+                    &q.provider,
+                    &q.remote_id,
+                    &[
+                        ("title".into(), format!("{} title", q.provider)),
+                        ("description".into(), format!("{} summary", q.provider)),
+                        ("cover_path".into(), cover),
+                        ("source_tags".into(), "不应覆盖的标签".into()),
+                    ],
+                    &[],
+                    &now(),
+                    true,
+                )
+            },
+            |_, q| Ok(vec![candidate(&q.providers[0], "2")]),
+            true,
+            false,
+        )
+        .unwrap();
+        let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+        assert_eq!(detail.summary.title_ja.as_deref(), Some("ymgal title"));
+        assert_eq!(detail.summary.title_en, None);
+        assert_eq!(detail.description.as_deref(), Some("vndb summary"));
+        assert_eq!(detail.summary.cover_url.as_deref(), Some("covers/vndb.png"));
+        assert_eq!(detail.summary.source_tags, before_tags);
+        for (field, provider) in [
+            ("title_ja", "ymgal"),
+            ("description", "vndb"),
+            ("cover", "vndb"),
+        ] {
+            assert_eq!(detail.metadata_origins[field].provider, provider);
+        }
+        assert_eq!(
+            f.b.database()
+                .unwrap()
+                .metadata_field_orders(&f.game)
+                .unwrap()["description"],
+            vec!["vndb"]
+        );
+        assert_eq!(
+            serde_json::to_value(get(&f.b).unwrap()).unwrap(),
+            serde_json::to_value(&config).unwrap()
+        );
+    }
+}
+
+#[test]
+fn source_origins_respect_field_policy_with_identical_values_and_manual_overrides() {
+    let f = Fixture::new();
+    let mut config = Config::default();
+    for source in &mut config.sources {
+        source.enabled = matches!(source.provider.as_str(), "vndb" | "ymgal");
+    }
+    config
+        .field_orders
+        .insert("title_ja".into(), vec!["ymgal".into(), "vndb".into()]);
+    config
+        .field_orders
+        .insert("description".into(), vec!["vndb".into(), "ymgal".into()]);
+    save(&f.b, config.clone()).unwrap();
+    f.b.database()
+        .unwrap()
+        .set_metadata_field_orders(&f.game, &config.orders())
+        .unwrap();
+    for provider in ["vndb", "ymgal"] {
+        f.b.database()
+            .unwrap()
+            .apply_remote_fields(
+                &f.game,
+                provider,
+                "1",
+                &[
+                    ("title".into(), "Same Title".into()),
+                    ("description".into(), "Same Summary".into()),
+                ],
+                &[],
+                &now(),
+                true,
+            )
+            .unwrap();
+    }
+    let detail = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(detail.metadata_origins["title_ja"].provider, "ymgal");
+    assert_eq!(detail.metadata_origins["description"].provider, "vndb");
+    f.b.database()
+        .unwrap()
+        .edit_metadata(&super::super::detail_metadata::EditRequest {
+            game_id: f.game.clone(),
+            changes: [("description".into(), serde_json::json!("My Summary"))]
+                .into_iter()
+                .collect(),
+            expected: [("description".into(), serde_json::json!("Same Summary"))]
+                .into_iter()
+                .collect(),
+        })
+        .unwrap();
+    let changed = f.b.database().unwrap().get_game(&f.game).unwrap();
+    assert_eq!(changed.metadata_origins["description"].provider, "manual");
+    assert!(changed.metadata_origins["description"].manually_edited);
 }

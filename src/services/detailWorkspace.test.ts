@@ -47,6 +47,20 @@ describe('detail workspace data', () => {
         .changes,
     ).toEqual({ developer: null, source_rating: 0 });
   });
+  it('edits the three language title lanes independently', () => {
+    const base = metadataValues({
+      title: '表示名',
+      title_ja: '日本語',
+      title_zh: '中文',
+      title_en: 'English',
+    });
+    expect(
+      changedMetadata({ ...base, title_zh: '新中文' }, base),
+    ).toEqual({
+      changes: { title_zh: '新中文' },
+      expected: { title_zh: '中文' },
+    });
+  });
   it('keeps environment values literal and rejects duplicates and invalid names', () => {
     expect(
       launchEnvironment([

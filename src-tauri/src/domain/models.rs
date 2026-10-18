@@ -39,6 +39,8 @@ pub struct GameSummary {
     pub hikari_field: Option<crate::backend::hikarifield::LibraryEntry>,
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    pub manual_title: bool,
     pub title_zh: Option<String>,
     pub title_ja: Option<String>,
     pub title_en: Option<String>,
@@ -77,16 +79,6 @@ pub struct Screenshot {
     pub created_at: String,
 }
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Note {
-    pub id: String,
-    pub game_id: String,
-    pub title: String,
-    pub content_markdown: String,
-    pub is_spoiler: bool,
-    pub created_at: String,
-    pub updated_at: String,
-}
-#[derive(Debug, Serialize, Deserialize)]
 pub struct ExternalSource {
     pub kind: String,
     pub label: String,
@@ -114,6 +106,8 @@ pub struct GameDetail {
     pub summary: GameSummary,
     pub description: Option<String>,
     pub metadata: Vec<SourcedField>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata_origins: std::collections::BTreeMap<String, SourcedField>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub extra_metadata: std::collections::BTreeMap<String, SourcedField>,
 }
@@ -293,6 +287,12 @@ pub struct MetadataCandidate {
     pub provider: String,
     pub remote_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_ja: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_zh: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_en: Option<String>,
     #[serde(default)]
     pub subtitle: Option<String>,
     #[serde(default)]

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../../services/pathDisplay';
 import { onMounted, ref } from 'vue';
 import SettingsSection from './SettingsSection.vue';
 import PreviewIcon from '../preview/PreviewIcon.vue';
@@ -21,7 +22,7 @@ async function choose() {
   error.value = '';
   try {
     if (await chooseCloudSaveRoot())
-      notify('同步盘数据根目录已保存，已识别的同名游戏存档会自动接管。');
+      notify('同步盘数据根目录已保存，连接游戏存档时将确认采用哪份进度。');
   } catch (e) {
     error.value = errorText(e);
   } finally {
@@ -52,7 +53,7 @@ async function choose() {
         <span>同步盘数据根目录</span
         ><Transition name="cloud-root" mode="out-in"
           ><p :key="cloudSaveRoot ?? 'empty'">
-            {{ cloudSaveRoot || '首次连接存档时也可以选择' }}
+            {{ formatPath(cloudSaveRoot) || '首次连接存档时也可以选择' }}
           </p></Transition
         >
       </div>
@@ -68,7 +69,7 @@ async function choose() {
         </button>
       </div>
       <p class="settings-explanation">
-        已有同名游戏存档会自动接管；本机存档路径无法唯一识别时，请先在游戏详情中配置路径。已有连接继续使用原目录，切换电脑前请等待同步完成。
+        请在游戏详情中配置存档路径并连接同步盘。检测到同名目录时，先选择采用本地或同步盘进度，确认后再覆盖。已有连接继续使用原目录，切换电脑前请等待同步完成。
       </p>
       <p v-if="!desktop" class="settings-explanation">
         在桌面软件中选择同步盘并连接实际存档。

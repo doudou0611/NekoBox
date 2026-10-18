@@ -24,7 +24,7 @@ fn confirm_with(
         || q.field_orders.iter().any(|(f, o)| {
             !metadata_sources::FIELDS.contains(&f.as_str())
                 || o.is_empty()
-                || o.len() > 4
+                || o.len() > metadata_sources::PROVIDERS.len()
                 || o.iter()
                     .any(|p| !metadata_sources::PROVIDERS.contains(&p.as_str()))
                 || o.iter().collect::<BTreeSet<_>>().len() != o.len()
@@ -346,7 +346,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
-    fn explicit_task_sources_override_store_fields_without_changing_unselected_store_data() {
+    fn explicit_task_sources_keep_store_name_while_overriding_other_selected_fields() {
         let (root, b, game) = fixture();
         std::fs::create_dir_all(root.join("covers")).unwrap();
         image::RgbImage::from_pixel(8, 12, image::Rgb([120, 90, 150]))
@@ -369,7 +369,8 @@ mod tests {
             )
             .unwrap();
         let mut q = request(&game);
-        q.field_orders.insert("title".into(), vec!["ymgal".into()]);
+        q.field_orders
+            .insert("title_ja".into(), vec!["ymgal".into()]);
         q.field_orders.insert("cover".into(), vec!["ymgal".into()]);
         confirm_with(&b, q, |stage, q| {
             stage
@@ -398,7 +399,8 @@ mod tests {
         })
         .unwrap();
         let detail = b.database().unwrap().get_game(&game).unwrap();
-        assert_eq!(detail.summary.title, "Archive Title");
+        assert_eq!(detail.summary.title, "Store Title");
+        assert_eq!(detail.summary.title_ja.as_deref(), Some("Archive Title"));
         assert_eq!(
             detail.summary.cover_url.as_deref(),
             Some("covers/archive.png")

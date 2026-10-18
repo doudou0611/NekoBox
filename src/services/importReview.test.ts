@@ -21,6 +21,7 @@ const preparation: ImportPreparation = {
 };
 function item(): ScrapeReview {
   return {
+    import_mode: 'scrape',
     install_path: 'C:/Games/Game',
     selected: true,
     preview: { existing_game_id: null },
@@ -115,6 +116,7 @@ describe('import preparation and retry boundaries', () => {
     expect(importReviewStats([existing, ready, pending, unchecked])).toEqual({
       recognized: 3,
       imported: 1,
+      local: 0,
       scraped: 1,
       pending: 2,
       selected: 2,
@@ -130,6 +132,7 @@ describe('import preparation and retry boundaries', () => {
     expect(importReviewStats([first])).toEqual({
       recognized: 0,
       imported: 1,
+      local: 0,
       scraped: 0,
       pending: 0,
       selected: 0,
@@ -138,6 +141,7 @@ describe('import preparation and retry boundaries', () => {
     expect(importReviewStats([first, second])).toEqual({
       recognized: 1,
       imported: 1,
+      local: 0,
       scraped: 0,
       pending: 1,
       selected: 1,
@@ -146,5 +150,55 @@ describe('import preparation and retry boundaries', () => {
     second.selected = false;
     expect(importReviewStats([first, second]).recognized).toBe(0);
     expect([first, second].filter(needsScrape)).toHaveLength(0);
+  });
+});
+
+describe('direct import selection', () => {
+  it('keeps local-only games out of scraping, including stale prepared candidates', async () => {
+    const row = item();
+    row.import_mode = 'local';
+    row.preparation = preparation;
+    row.scrape_status = 'scraped';
+    expect(needsScrape(row)).toBe(false);
+    expect(isPrepared(row)).toBe(false);
+    let called = false;
+    await expect(
+      prepareReview(row, async () => {
+        called = true;
+        return preparation;
+      }),
+    ).rejects.toThrow('直接导入');
+    expect(called).toBe(false);
+  });
+  it('counts a mixed batch without treating direct imports as pending scrapes or duplicate work', () => {
+    const local = item();
+    local.import_mode = 'local';
+    const ready = item();
+    ready.preparation = preparation;
+    ready.scrape_status = 'scraped';
+    const pending = item();
+    const duplicate = item();
+    duplicate.import_mode = 'local';
+    duplicate.preview!.existing_game_id = 'old';
+    expect(importReviewStats([local, ready, pending, duplicate])).toEqual({
+      recognized: 3,
+      imported: 1,
+      scraped: 1,
+      local: 1,
+      pending: 1,
+      selected: 3,
+    });
+    expect([local, ready, pending, duplicate].filter(needsScrape)).toEqual([
+      pending,
+    ]);
+  });
+  it('reuses a ready preparation after a commit failure without scraping it again', () => {
+    const row = item();
+    row.preparation = preparation;
+    row.scrape_status = 'failed';
+    expect(isPrepared(row)).toBe(true);
+    expect(needsScrape(row)).toBe(false);
+    row.preparation = null;
+    expect(needsScrape(row)).toBe(true);
   });
 });

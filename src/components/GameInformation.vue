@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PathInput from './PathInput.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import {
   api,
@@ -131,24 +132,6 @@ watch(
   },
   { immediate: true },
 );
-const bindings = computed(() => {
-  const unique = new Map<
-    string,
-    { provider: string; remote: string; fetched: string | null | undefined }
-  >();
-  for (const field of game.value?.metadata ?? []) {
-    if (!field.remote_id) continue;
-    const key = `${field.provider}:${field.remote_id}`;
-    const before = unique.get(key);
-    if (!before || (field.fetched_at ?? '') > (before.fetched ?? ''))
-      unique.set(key, {
-        provider: field.provider,
-        remote: field.remote_id,
-        fetched: field.fetched_at,
-      });
-  }
-  return [...unique.values()];
-});
 function provenance(field: string) {
   const source = game.value?.metadata?.find(
     (f) =>
@@ -276,14 +259,35 @@ async function reload() {
             <p>用于作品展廊、侧栏与详情标题。</p>
           </div>
         </header>
-        <label class="workspace-field"
-          ><span
-            >作品名称 <small>{{ provenance('title') }}</small></span
-          ><input
-            v-model="draft.title"
-            maxlength="200"
-            placeholder="为作品设定名称"
-        /></label>
+        <div class="workspace-fields workspace-fields--three">
+          <label class="workspace-field"
+            ><span
+              >日文标题 <small>{{ provenance('title_ja') }}</small></span
+            ><input
+              v-model="draft.title_ja"
+              maxlength="200"
+              placeholder="日文原始标题"
+          /></label>
+          <label class="workspace-field"
+            ><span
+              >中文标题 <small>{{ provenance('title_zh') }}</small></span
+            ><input
+              v-model="draft.title_zh"
+              maxlength="200"
+              placeholder="中文标题"
+          /></label>
+          <label class="workspace-field"
+            ><span
+              >英文标题 <small>{{ provenance('title_en') }}</small></span
+            ><input
+              v-model="draft.title_en"
+              maxlength="200"
+              placeholder="English title"
+          /></label>
+        </div>
+        <p class="workspace-hint">
+          展示名称由设置中的主标题与副标题语言决定；手动改名会优先显示。
+        </p>
       </section>
       <section class="workspace-card" data-info-section="cover">
         <header class="workspace-card-heading">
@@ -303,7 +307,7 @@ async function reload() {
             <label class="workspace-field"
               ><span
                 >图片路径 <small>{{ provenance('cover_path') }}</small></span
-              ><input
+              ><PathInput
                 v-model="draft.cover_path"
                 placeholder="选择图片，或输入完整图片路径"
                 maxlength="4096" /></label
@@ -439,56 +443,19 @@ async function reload() {
       </section>
     </fieldset>
     <section class="workspace-card" data-info-section="sources">
-      <header class="workspace-card-heading">
-        <span class="workspace-number">05</span>
-        <div>
-          <h3>数据来源</h3>
-          <p>当前作品的刮削来源与识别 ID，保留每一份资料的来处。</p>
-        </div>
-      </header>
-      <div v-if="bindings.length" class="workspace-source-grid">
-        <article
-          v-for="item in bindings"
-          :key="`${item.provider}:${item.remote}`"
-          class="workspace-source"
-        >
-          <span class="workspace-source-mark">{{
-            item.provider === 'hikarinagi'
-              ? 'H'
-              : item.provider === 'bangumi'
-                ? 'B'
-                : item.provider === 'steam'
-                  ? 'S'
-                  : 'V'
-          }}</span>
-          <div>
-            <strong>{{
-              item.provider === 'hikarinagi'
-                ? 'Hikarinagi'
-                : item.provider === 'bangumi'
-                  ? 'Bangumi'
-                  : item.provider.toUpperCase()
-            }}</strong
-            ><code>ID · {{ item.remote }}</code
-            ><small>{{
-              item.fetched
-                ? new Date(item.fetched).toLocaleString()
-                : '暂无抓取时间'
-            }}</small>
+      <SourcesPanel :game-id="gameId" :game="game" :locked="locked">
+        <template #heading>
+          <div class="workspace-card-heading">
+            <span class="workspace-number">05</span>
+            <div>
+              <h3>数据来源与链接</h3>
+              <p>
+                作品页面与已获取资料统一展示；“当前采用”标记正在展示的内容。
+              </p>
+            </div>
           </div>
-        </article>
-      </div>
-      <p v-else class="workspace-empty">
-        {{
-          desktop
-            ? '尚未绑定刮削来源，手动选择作品后会在这里显示识别 ID。'
-            : '演示 fixture · 未识别远端作品'
-        }}
-      </p>
-      <details v-if="desktop" class="workspace-extra">
-        <summary>官方页面与手动链接</summary>
-        <SourcesPanel :game-id="gameId" :locked="locked" />
-      </details>
+        </template>
+      </SourcesPanel>
     </section>
     <section
       class="workspace-card workspace-lock-card"
@@ -577,6 +544,12 @@ async function reload() {
   </div>
 </template>
 <style scoped>
+.workspace-hint {
+  margin-top: 12px;
+  color: var(--subtle);
+  font-size: var(--type-small);
+  line-height: 1.7;
+}
 .manual-tag-editor {
   display: grid;
   gap: 12px;

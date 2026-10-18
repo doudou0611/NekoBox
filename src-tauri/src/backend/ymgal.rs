@@ -36,13 +36,10 @@ fn token(b: &Backend, http: &Client) -> Result<String> {
         ],
     )
     .map_err(|_| invalid("月幕授权地址无效。"))?;
-    let response = http_retry::send_checked(
-        || {
-            http.get(url.clone())
-                .timeout(metadata_sources::remaining(b))
-        },
-        || b.ensure_search_active(),
-    )?;
+    let response = http_retry::send_source(b, "ymgal", || {
+        http.get(url.clone())
+            .timeout(metadata_sources::remaining(b))
+    })?;
     if !response.status().is_success() {
         return Err(ServiceError(
             ErrorCode::PermissionDenied,
@@ -61,21 +58,20 @@ fn token(b: &Backend, http: &Client) -> Result<String> {
     Ok(token)
 }
 fn get(b: &Backend, path: &str, params: &[(&str, &str)]) -> Result<Value> {
+    // Hold through authentication and body parsing: YMGal asks clients to avoid concurrency.
+    let _permit = super::source_requests::acquire(b, "ymgal")?;
     let http = client()?;
     let url = reqwest::Url::parse_with_params(&format!("{BASE}{path}"), params)
         .map_err(|_| invalid("月幕请求地址无效。"))?;
     for attempt in 0..2 {
         let token = token(b, &http)?;
-        let response = http_retry::send_checked(
-            || {
-                http.get(url.clone())
-                    .timeout(metadata_sources::remaining(b))
-                    .bearer_auth(&token)
-                    .header("version", "1")
-                    .header("Accept", "application/json;charset=utf-8")
-            },
-            || b.ensure_search_active(),
-        )?;
+        let response = http_retry::send_source(b, "ymgal", || {
+            http.get(url.clone())
+                .timeout(metadata_sources::remaining(b))
+                .bearer_auth(&token)
+                .header("version", "1")
+                .header("Accept", "application/json;charset=utf-8")
+        })?;
         if matches!(response.status().as_u16(), 401 | 403) && attempt == 0 {
             *TOKEN
                 .get()
@@ -99,6 +95,13 @@ fn get(b: &Backend, path: &str, params: &[(&str, &str)]) -> Result<Value> {
             .map_err(|_| ServiceError(ErrorCode::InvalidResponse, "月幕返回资料格式无效。"))?;
         b.ensure_search_active()?;
         if value.get("success").and_then(Value::as_bool) == Some(false) {
+            if value.get("code").and_then(Value::as_u64) == Some(429) {
+                super::source_requests::cooldown("ymgal", Duration::from_secs(60));
+                return Err(ServiceError(
+                    ErrorCode::RateLimited,
+                    "月幕请求过于频繁，请稍后重试。",
+                ));
+            }
             return Err(ServiceError(
                 ErrorCode::InvalidResponse,
                 "月幕未返回可用档案。",
@@ -159,6 +162,9 @@ fn candidates(data: &Value, query: &str) -> Result<Vec<MetadataCandidate>> {
                 .flatten()
                 .any(|t| normalize(t) == key);
             Some(MetadataCandidate {
+                title_ja: Some(title.clone()),
+                title_zh: subtitle.clone(),
+                title_en: None,
                 provider: "ymgal".into(),
                 remote_id: id.to_string(),
                 title,
@@ -254,44 +260,55 @@ pub fn confirm(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<MatchResu
         ));
     }
     let data = get(b, "/open/archive", &[("gid", &q.remote_id)])?;
-    let mut fields = fields(&data)?;
-    if let Some(id) = data
-        .get("game")
-        .and_then(|g| g.get("developerId"))
-        .and_then(Value::as_u64)
-        .filter(|i| *i > 0)
-    {
-        if let Ok(org) = get(b, "/open/archive", &[("orgId", &id.to_string())]) {
-            if let Some(name) = org.get("org").and_then(|o| text(o, "name")) {
-                fields.push(("developer".into(), name));
-            }
-        }
-    }
-    let fetched = now();
+    let fields = fields(&data)?;
     let result = b.database()?.apply_remote_fields(
         &q.game_id,
         "ymgal",
         &q.remote_id,
         &fields,
         &[],
-        &fetched,
-        true,
+        &now(),
+        false,
     )?;
-    if metadata_sources::needs_cover(b, &q.game_id, "ymgal")? {
-        if let Some(url) = data.get("game").and_then(|g| text(g, "mainImg")) {
-            let path = bangumi::cache_image_for(b, "ymgal", &url)?;
-            b.database()?.apply_remote_fields(
+    super::metadata_fetch::finish(
+        b,
+        result,
+        || {
+            let config = metadata_sources::get(b)?;
+            if !config.order("developer").contains(&"ymgal".into()) {
+                return Ok(());
+            }
+            if let Some(id) = data
+                .get("game")
+                .and_then(|g| g.get("developerId"))
+                .and_then(Value::as_u64)
+                .filter(|i| *i > 0)
+            {
+                let org = get(b, "/open/archive", &[("orgId", &id.to_string())])?;
+                if let Some(name) = org.get("org").and_then(|o| text(o, "name")) {
+                    b.database()?.apply_remote_fields(
+                        &q.game_id,
+                        "ymgal",
+                        &q.remote_id,
+                        &[("developer".into(), name)],
+                        &[],
+                        &now(),
+                        false,
+                    )?;
+                }
+            }
+            Ok(())
+        },
+        |cover| {
+            super::metadata_fetch::cover(
+                cover,
                 &q.game_id,
                 "ymgal",
                 &q.remote_id,
-                &[("cover_path".into(), path)],
-                &[],
-                &fetched,
-                false,
-            )?;
-        }
-    }
-    Ok(result)
+                data.get("game").and_then(|g| text(g, "mainImg")).as_deref(),
+            )
+        },
+    )
 }
 #[cfg(test)]
 mod tests {

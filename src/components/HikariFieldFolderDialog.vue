@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, onMounted, ref } from 'vue';
 import {
   hikariField,
@@ -69,7 +70,7 @@ onMounted(() => dialog.value?.showModal());
     <Transition name="hf-path"
       ><div v-if="hikariField.folder_parent" class="hf-destination">
         <small>游戏将保存在</small>
-        <p>{{ destination }}</p>
+        <p>{{ formatPath(destination) }}</p>
       </div></Transition
     >
     <p v-if="hikariField.folder_error" role="alert">
@@ -189,7 +190,7 @@ footer {
     transition: none !important;
   }
 }
-:global(:root[data-motion="reduced"] .hf-folder-dialog *) {
+:global(:root[data-motion='reduced'] .hf-folder-dialog *) {
   transition: none !important;
 }
 </style>

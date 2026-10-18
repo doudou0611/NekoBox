@@ -27,6 +27,11 @@ import type {
 } from '../types/api';
 import { invokeApi, ApiClientError, type ApiOptions } from '../services/client';
 import { notify } from '../preview/store';
+import {
+  displayTitles,
+  manualTitleOverride,
+  titlePreferences,
+} from '../services/titlePreferences';
 export {
   notify,
   dismissToast,
@@ -63,6 +68,8 @@ export const local = reactive({
 });
 let libraryRevision = 0;
 const libraryWrites = new Set<CommandName>([
+  'add_play_session',
+  'confirm_relocation',
   'import_steam_game',
   'update_game',
   'update_game_metadata',
@@ -117,18 +124,33 @@ export const query = (overrides: Partial<GameQuery> = {}): GameQuery => ({
   direction: 'desc',
   ...overrides,
 });
+export function refreshDisplayedTitles() {
+  local.records = {
+    ...local.records,
+  };
+  preview.games = preview.games.map((game) => {
+    const record = local.records[game.game_id];
+    return record
+      ? displayGame(record, 'description' in record ? record : undefined)
+      : game;
+  });
+}
 export function displayGame(
   game: GameSummary,
   detail?: GameDetail,
 ): PreviewGame {
+  const titles = (detail && manualTitleOverride(detail))
+    ? { title: game.title, subtitle: '' }
+    : displayTitles(
+        game,
+        titlePreferences.primary,
+        titlePreferences.secondary,
+      );
   return {
     game_id: game.id,
     hikari_field: game.hikari_field,
-    title: game.title,
-    subtitle:
-      game.title_ja?.trim() && game.title_ja.trim() !== game.title.trim()
-        ? game.title_ja.trim()
-        : '',
+    title: titles.title,
+    subtitle: titles.subtitle,
     developer: game.developer ?? '开发商待补充',
     publisher: game.publisher ?? undefined,
     release_date: game.release_date ?? undefined,

@@ -52,6 +52,7 @@ export interface GameSummary {
   } | null;
   id: string;
   title: string;
+  manual_title?: boolean;
   title_zh: string | null;
   title_ja: string | null;
   title_en: string | null;
@@ -84,15 +85,6 @@ export interface Screenshot {
   captured_at: Timestamp | null;
   created_at: Timestamp;
 }
-export interface Note {
-  id: string;
-  game_id: string;
-  title: string;
-  content_markdown: string;
-  is_spoiler: boolean;
-  created_at: Timestamp;
-  updated_at: Timestamp;
-}
 export interface ExternalSource {
   kind: string;
   label: string;
@@ -114,6 +106,7 @@ export interface GameDetail extends GameSummary {
   metadata_locked?: boolean;
   description: string | null;
   metadata: SourcedField[];
+  metadata_origins?: Record<string, SourcedField>;
   extra_metadata?: Record<string, SourcedField>;
 }
 export interface GameFilters {
@@ -238,6 +231,9 @@ export interface MetadataCandidate {
   provider: string;
   remote_id: string;
   title: string;
+  title_ja?: string | null;
+  title_zh?: string | null;
+  title_en?: string | null;
   subtitle?: string | null;
   cover_url?: string | null;
   has_chinese_description?: boolean | null;

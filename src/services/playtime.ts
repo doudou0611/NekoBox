@@ -28,6 +28,7 @@ export function correctionSeconds(
 }
 export function sessionReason(reason: string | null): string {
   const labels: Record<string, string> = {
+    manual_entry: '手动补录',
     process_exit: '正常结束',
     tracked_process_exit: '游戏进程已结束',
     process_error: '进程异常退出',

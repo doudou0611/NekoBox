@@ -41,41 +41,110 @@ fn imported_tags_obey_merged_limit_and_keep_user_tags() {
 }
 
 #[test]
-fn scraped_titles_follow_source_order_without_language_fallbacks() {
+fn scraped_title_lanes_follow_source_order_without_language_fallbacks() {
     let mut db = Database::in_memory().unwrap();
     let game = create(&mut db, "/fixture/Folder [Patch]", "Folder [Patch]");
-    for (provider, title) in [
-        ("vndb", "中文名"),
-        ("bangumi", "日本語名"),
-        ("hikarinagi", "English Title"),
+    for (provider, field) in [
+        ("vndb", "title_zh"),
+        ("bangumi", "title_ja"),
+        ("hikarinagi", "title_en"),
     ] {
         db.apply_remote_fields(
             &game,
             provider,
             "123",
-            &[("title".into(), title.into())],
+            &[(field.into(), format!("{provider} title"))],
             &[],
             &backend::now(),
             false,
         )
         .unwrap();
     }
-    for (order, expected) in [
-        (vec!["hikarinagi", "bangumi", "vndb"], "English Title"),
-        (vec!["bangumi", "vndb"], "日本語名"),
-        (vec!["vndb"], "中文名"),
+    for (order, lane, expected) in [
+        (
+            vec!["hikarinagi", "bangumi", "vndb"],
+            "title_ja",
+            "bangumi title",
+        ),
+        (
+            vec!["bangumi", "vndb", "hikarinagi"],
+            "title_en",
+            "hikarinagi title",
+        ),
+        (
+            vec!["vndb", "bangumi", "hikarinagi"],
+            "title_zh",
+            "vndb title",
+        ),
     ] {
         db.set_metadata_priority(
             &game,
             &order.into_iter().map(String::from).collect::<Vec<_>>(),
         )
         .unwrap();
-        assert_eq!(db.get_game(&game).unwrap().summary.title, expected);
+        let detail = db.get_game(&game).unwrap();
+        let actual = match lane {
+            "title_zh" => detail.summary.title_zh.as_deref(),
+            "title_ja" => detail.summary.title_ja.as_deref(),
+            _ => detail.summary.title_en.as_deref(),
+        };
+        assert_eq!(actual, Some(expected));
         assert_eq!(
             db.list_games(&default_query()).unwrap().items[0].title,
-            expected
+            "bangumi title"
         );
     }
+}
+
+#[test]
+fn title_language_projection_falls_back_and_preserves_manual_names() {
+    use crate::backend::app_settings::TitleLanguage;
+    let mut db = Database::in_memory().unwrap();
+    let game = create(&mut db, "/fixture/projected-title", "本地文件夹");
+    db.apply_remote_fields(
+        &game,
+        "kun",
+        "517",
+        &[
+            ("title_ja".into(), "アマカノ２＋".into()),
+            ("title_zh".into(), "甜蜜女友２＋".into()),
+            ("title_en".into(), "Amakano 2+".into()),
+        ],
+        &[],
+        &backend::now(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(db.get_game(&game).unwrap().summary.title, "アマカノ２＋");
+    db.project_titles(TitleLanguage::Chinese).unwrap();
+    assert_eq!(db.get_game(&game).unwrap().summary.title, "甜蜜女友２＋");
+    db.project_titles(TitleLanguage::English).unwrap();
+    assert_eq!(db.get_game(&game).unwrap().summary.title, "Amakano 2+");
+    db.update_game(&UpdateGameRequest {
+        game_id: game.clone(),
+        title: "我的名字".into(),
+        status: GameStatus::NotStarted,
+        favorite: false,
+        hidden: false,
+        user_rating: None,
+    })
+    .unwrap();
+    db.project_titles(TitleLanguage::Japanese).unwrap();
+    let detail = db.get_game(&game).unwrap();
+    assert_eq!(detail.summary.title, "我的名字");
+    assert!(detail.summary.manual_title);
+    db.edit_metadata(&crate::backend::detail_metadata::EditRequest {
+        game_id: game.clone(),
+        changes: [("title_zh".into(), serde_json::json!("新的中文标题"))]
+            .into_iter()
+            .collect(),
+        expected: [("title_zh".into(), serde_json::json!("甜蜜女友２＋"))]
+            .into_iter()
+            .collect(),
+    })
+    .unwrap();
+    db.project_titles(TitleLanguage::Chinese).unwrap();
+    assert_eq!(db.get_game(&game).unwrap().summary.title, "我的名字");
 }
 
 #[test]

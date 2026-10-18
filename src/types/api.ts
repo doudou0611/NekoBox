@@ -1,3 +1,5 @@
+import type { NextMoeAccount, NextMoeLoginFlow } from './accounts';
+import type { RelocationRequest, RelocationPreview } from './relocation';
 import type { MetadataConfig, MetadataField } from '../services/metadataPolicy';
 import type {
   HikariFieldAccount,
@@ -59,7 +61,6 @@ import type {
   SaveCollectionRequest,
   SaveSnapshot,
   Screenshot,
-  Note,
   ExternalSource,
   ScanRootsRequest,
   ScanTask,
@@ -146,6 +147,18 @@ export interface SteamImportResult {
 }
 /** Actual implementation status is tracked in shared/protocol.json. */
 export interface CommandPayloads {
+  add_play_session: {
+    entry_id: string;
+    game_id: string;
+    started_at: string;
+    duration_minutes: number;
+  };
+  preview_relocation: RelocationRequest;
+  confirm_relocation: {
+    request: RelocationRequest;
+    fingerprint: string;
+    confirmed: true;
+  };
   hikarifield_account: Record<string, never>;
   login_hikarifield: { email: string; password: string };
   logout_hikarifield: Record<string, never>;
@@ -198,6 +211,11 @@ export interface CommandPayloads {
   resolve_window_close: { action: 'cancel' | 'tray' | 'exit' };
   save_app_settings: AppSettings;
   cancel_metadata_search: { search_request_id: string };
+  nextmoe_account: Record<string, never>;
+  begin_nextmoe_login: Record<string, never>;
+  poll_nextmoe_login: { flow_id: string };
+  cancel_nextmoe_login: { flow_id: string };
+  logout_nextmoe: Record<string, never>;
   hikarinagi_account: Record<string, never>;
   begin_hikarinagi_login: Record<string, never>;
   poll_hikarinagi_login: { flow_id: string };
@@ -257,6 +275,13 @@ export interface CommandPayloads {
     cache?: boolean;
     batch_id?: string;
   };
+  search_import_metadata: {
+    manual?: boolean;
+    query: string;
+    providers: string[];
+    cache?: boolean;
+    batch_id?: string;
+  };
   confirm_metadata_match: {
     manual?: boolean;
     title_hint?: string;
@@ -266,7 +291,7 @@ export interface CommandPayloads {
   };
   unbind_metadata: {
     game_id: string;
-    provider: 'vndb' | 'bangumi' | 'hikarinagi';
+    provider: import('../services/metadataScraper').MetadataProvider;
     confirmed: true;
   };
   get_home_summary: { dashboard_window?: import('./home').HomeWindow };
@@ -332,15 +357,6 @@ export interface CommandPayloads {
     captured_at: string | null;
     is_spoiler: boolean;
   };
-  list_notes: { game_id: string };
-  save_note: {
-    id: string | null;
-    game_id: string;
-    title: string;
-    content_markdown: string;
-    is_spoiler: boolean;
-  };
-  delete_note: { id: string; confirmed: true };
   replace_game_tags: { game_id: string; tag_names: string[] };
   list_external_sources: { game_id: string };
   bind_external_source: {
@@ -405,6 +421,9 @@ export interface CommandPayloads {
   delete_save_snapshot: { snapshot_id: string; confirmed: true };
 }
 export interface CommandResults {
+  add_play_session: PlaySession;
+  preview_relocation: RelocationPreview;
+  confirm_relocation: number;
   hikarifield_account: HikariFieldAccount;
   login_hikarifield: HikariFieldAccount;
   logout_hikarifield: HikariFieldAccount;
@@ -447,6 +466,11 @@ export interface CommandResults {
   resolve_window_close: boolean;
   save_app_settings: AppSettings;
   cancel_metadata_search: boolean;
+  nextmoe_account: NextMoeAccount;
+  begin_nextmoe_login: BeginHikarinagiLogin;
+  poll_nextmoe_login: NextMoeLoginFlow;
+  cancel_nextmoe_login: boolean;
+  logout_nextmoe: NextMoeAccount;
   hikarinagi_account: HikarinagiAccount;
   begin_hikarinagi_login: BeginHikarinagiLogin;
   poll_hikarinagi_login: HikarinagiLoginFlow;
@@ -464,7 +488,7 @@ export interface CommandResults {
   sync_account_play_data: AccountSyncReport;
   begin_import_batch: {
     batch_id: string;
-    sources: { sources: { provider: string; enabled: boolean }[] };
+    sources: MetadataConfig;
   };
   cancel_import_batch: boolean;
   prepare_import_metadata: ImportPreparation;
@@ -491,7 +515,12 @@ export interface CommandResults {
   launch_game: LaunchSession;
   list_save_snapshots: SaveSnapshot[];
   restore_save_snapshot: RestoreResult;
-  search_metadata: MetadataCandidate[];
+  search_metadata:
+    | MetadataCandidate[]
+    | { candidates: MetadataCandidate[]; warnings: string[] };
+  search_import_metadata:
+    | MetadataCandidate[]
+    | { candidates: MetadataCandidate[]; warnings: string[] };
   confirm_metadata_match: MatchResult;
   unbind_metadata: boolean;
   get_home_summary: HomeSummary;
@@ -538,9 +567,6 @@ export interface CommandResults {
   scan_screenshots: number;
   list_screenshots: Screenshot[];
   update_screenshot: Screenshot;
-  list_notes: Note[];
-  save_note: Note;
-  delete_note: boolean;
   replace_game_tags: import('./domain').Tag[];
   remove_game: boolean;
   get_installation: InstallationDetails;
@@ -578,6 +604,9 @@ export interface CommandResults {
   open_external_source: boolean;
 }
 export const IMPLEMENTED_COMMANDS = [
+  'add_play_session',
+  'preview_relocation',
+  'confirm_relocation',
   'hikarifield_account',
   'login_hikarifield',
   'logout_hikarifield',
@@ -613,6 +642,7 @@ export const IMPLEMENTED_COMMANDS = [
   'get_game',
   'launch_game',
   'search_metadata',
+  'search_import_metadata',
   'cancel_metadata_search',
   'confirm_metadata_match',
   'begin_import_batch',
@@ -694,13 +724,15 @@ export const IMPLEMENTED_COMMANDS = [
   'scan_screenshots',
   'list_screenshots',
   'update_screenshot',
-  'list_notes',
-  'save_note',
-  'delete_note',
   'replace_game_tags',
   'list_external_sources',
   'bind_external_source',
   'open_external_source',
+  'nextmoe_account',
+  'begin_nextmoe_login',
+  'poll_nextmoe_login',
+  'cancel_nextmoe_login',
+  'logout_nextmoe',
   'hikarinagi_account',
   'begin_hikarinagi_login',
   'poll_hikarinagi_login',

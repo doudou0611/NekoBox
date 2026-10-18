@@ -184,8 +184,8 @@ fn damaged_future_foreign_key_and_altered_schema_snapshots_are_refused() {
     let f = Fixture::new();
     f.add("original");
     for sql in [
-        "UPDATE schema_migrations SET version=999",
-        "CREATE TRIGGER unexpected AFTER INSERT ON games BEGIN DELETE FROM notes; END",
+        "UPDATE schema_migrations SET version=999 WHERE version=(SELECT max(version) FROM schema_migrations)",
+        "CREATE TRIGGER unexpected AFTER INSERT ON games BEGIN DELETE FROM tags; END",
         "PRAGMA foreign_keys=OFF; INSERT INTO tags(id,name) VALUES('tag','orphan'); INSERT INTO game_tags(id,game_id,tag_id) VALUES('rel','missing','tag')",
     ] {
         let export = f.export();

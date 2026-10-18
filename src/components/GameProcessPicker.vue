@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api, errorText } from '../stores/library';
 import type { RunningProcess } from '../types/detailWorkspace';
@@ -157,7 +158,7 @@ onBeforeUnmount(() => {
               ><PreviewIcon name="play" :size="18" /></span
             ><span
               ><strong>{{ process.name }}</strong
-              ><small>{{ process.path }}</small></span
+              ><small>{{ formatPath(process.path) }}</small></span
             ><code>PID {{ process.pid }}</code
             ><PreviewIcon name="arrow" :size="16" />
           </button>

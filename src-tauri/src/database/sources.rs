@@ -97,6 +97,25 @@ impl Database {
                 continue;
             };
             match provider.as_str() {
+                "kun" => {
+                    if !remote_id.is_empty()
+                        && remote_id.len() <= 20
+                        && remote_id.bytes().all(|c| c.is_ascii_digit())
+                        && remote_id.bytes().any(|c| c != b'0')
+                    {
+                        push_unique(
+                            &mut items,
+                            ExternalSource {
+                                kind: "kun".into(),
+                                label: "鲲 Galgame 作品页".into(),
+                                provider,
+                                url: format!("https://www.kungal.com/galgame/{remote_id}"),
+                                remote_id: Some(remote_id),
+                                official: true,
+                            },
+                        );
+                    }
+                }
                 "ymgal" => {
                     if remote_id.parse::<u64>().is_ok_and(|id| id > 0) {
                         push_unique(

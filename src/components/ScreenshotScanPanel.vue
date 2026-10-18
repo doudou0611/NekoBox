@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { api, desktop, errorText, local, notify } from '../stores/library';
 
@@ -52,12 +53,12 @@ async function scan(installId: string) {
       <li v-for="(installation, index) in installations" :key="installation.id">
         <div class="screenshot-scan-path">
           <strong>安装版本 {{ index + 1 }}</strong>
-          <span>{{ installation.absolute_path }}</span>
+          <span>{{ formatPath(installation.absolute_path) }}</span>
         </div>
         <button
           class="secondary-button"
           :disabled="Boolean(scanning)"
-          :aria-label="`扫描截图：${installation.absolute_path}`"
+          :aria-label="`扫描截图：${formatPath(installation.absolute_path)}`"
           @click="scan(installation.id)"
         >
           {{ scanning === installation.id ? '扫描中…' : '扫描截图' }}

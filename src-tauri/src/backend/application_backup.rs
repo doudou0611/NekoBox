@@ -649,7 +649,7 @@ pub fn decode(bytes: &[u8], password: Option<&str>) -> Result<Package> {
     )
     .map_err(|_| invalid("备份清单无效。"))?;
     if manifest.version != 1
-        || manifest.schema_version != crate::database::SCHEMA_VERSION
+        || !(1..=crate::database::SCHEMA_VERSION).contains(&manifest.schema_version)
         || uuid::Uuid::parse_str(&manifest.backup_id).is_err()
         || chrono::DateTime::parse_from_rfc3339(&manifest.created_at).is_err()
     {

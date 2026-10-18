@@ -18,7 +18,10 @@ pub mod hikarinagi_review;
 pub mod hikarinagi_settings;
 mod http_retry;
 pub mod import_metadata;
+pub mod kun;
 mod launch;
+mod metadata_fetch;
+mod metadata_identity;
 pub(crate) mod metadata_parallel;
 pub mod metadata_refresh;
 pub mod metadata_search;
@@ -26,6 +29,8 @@ pub mod metadata_sources;
 pub(crate) mod metadata_text;
 pub mod mixed;
 pub mod network;
+pub mod nextmoe_access;
+pub mod nextmoe_account;
 pub mod pe;
 pub mod personal;
 #[cfg(any(windows, test))]
@@ -33,9 +38,11 @@ mod play_clock;
 pub mod playtime;
 pub mod process_monitor;
 pub mod process_selection;
+pub mod relocation;
 pub mod saves;
 pub mod scanner;
 pub mod screenshot_actions;
+mod source_requests;
 pub mod sources;
 pub mod steam;
 pub mod thumbnails;
@@ -238,6 +245,9 @@ pub struct Backend {
     pub hikarinagi_lock: Arc<Mutex<()>>,
     pub hikarinagi_account_lock: Arc<Mutex<()>>,
     pub hikarinagi_login: Arc<Mutex<hikarinagi_account::LoginFlow>>,
+    pub nextmoe_account_lock: Arc<Mutex<()>>,
+    pub nextmoe_login: Arc<Mutex<nextmoe_account::LoginFlow>>,
+    pub nextmoe_token: Arc<Mutex<Option<nextmoe_account::Credential>>>,
     pub vndb_lock: Arc<Mutex<()>>,
     pub account_sync_lock: Arc<Mutex<()>>,
     pub cover_lock: Arc<Mutex<()>>,
@@ -252,10 +262,8 @@ impl Backend {
         &self,
         request: &crate::domain::requests::UnbindMetadataRequest,
     ) -> Result<()> {
-        if !request.confirmed
-            || !matches!(request.provider.as_str(), "vndb" | "bangumi" | "hikarinagi")
-        {
-            return Err(invalid("解绑资料需要确认且来源必须是 VNDB 或 Bangumi。"));
+        if !request.confirmed || !metadata_sources::PROVIDERS.contains(&request.provider.as_str()) {
+            return Err(invalid("解绑资料需要确认且来源必须是支持的刮削源。"));
         }
         let _guard = self
             .launch_lock
@@ -388,6 +396,11 @@ impl Backend {
             ),
         })?;
         let mut db = Database::open(data_directory.join("galgame-manager.sqlite3"))?;
+        let title_language = db
+            .setting::<app_settings::Settings>(app_settings::KEY)?
+            .unwrap_or_default()
+            .primary_title_language;
+        db.project_titles(title_language)?;
         #[cfg(not(test))]
         translation::pin_existing_endpoint(&data_directory, &db)?;
         transfer::apply_pending(&mut db, &data_directory)?;
@@ -405,6 +418,9 @@ impl Backend {
             hikarinagi_lock: Arc::new(Mutex::new(())),
             hikarinagi_account_lock: Arc::new(Mutex::new(())),
             hikarinagi_login: Arc::new(Mutex::new(hikarinagi_account::LoginFlow::default())),
+            nextmoe_account_lock: Arc::new(Mutex::new(())),
+            nextmoe_login: Arc::new(Mutex::new(nextmoe_account::LoginFlow::default())),
+            nextmoe_token: Arc::new(Mutex::new(None)),
             vndb_lock: Arc::new(Mutex::new(())),
             account_sync_lock: Arc::new(Mutex::new(())),
             cover_lock: Arc::new(Mutex::new(())),

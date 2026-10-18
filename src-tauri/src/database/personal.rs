@@ -2,10 +2,10 @@ use super::Database;
 use crate::{
     backend,
     backend::{
-        types::{NoteRequest, ReplaceGameTagsRequest, UpdateScreenshotRequest},
+        types::{ReplaceGameTagsRequest, UpdateScreenshotRequest},
         Result,
     },
-    domain::models::{Note, Screenshot, Tag},
+    domain::models::{Screenshot, Tag},
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -137,39 +137,6 @@ impl Database {
             .find(|item| item.id == r.screenshot_id)
             .ok_or_else(backend::missing)
     }
-    pub fn list_notes(&self, game_id: &str) -> Result<Vec<Note>> {
-        self.get_game(game_id)?;
-        let mut statement = self.connection.prepare("SELECT id,game_id,title,content_markdown,is_spoiler,created_at,updated_at FROM notes WHERE game_id=? ORDER BY updated_at DESC,id DESC")?;
-        let rows = statement.query_map([game_id], |r| {
-            Ok(Note {
-                id: r.get(0)?,
-                game_id: r.get(1)?,
-                title: r.get(2)?,
-                content_markdown: r.get(3)?,
-                is_spoiler: r.get(4)?,
-                created_at: r.get(5)?,
-                updated_at: r.get(6)?,
-            })
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(Into::into)
-    }
-    pub fn save_note(&self, request: &NoteRequest) -> Result<Note> {
-        self.get_game(&request.game_id)?;
-        if request.title.chars().count() > 120 || request.content_markdown.chars().count() > 200_000
-        {
-            return Err(backend::invalid("笔记标题或内容超过限制。"));
-        }
-        let id = request.id.clone().unwrap_or_else(backend::id);
-        if self.connection.execute("INSERT INTO notes(id,game_id,title,content_markdown,is_spoiler) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET title=excluded.title,content_markdown=excluded.content_markdown,is_spoiler=excluded.is_spoiler,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE notes.game_id=excluded.game_id", params![id,request.game_id,request.title.trim(),request.content_markdown,request.is_spoiler])? == 0 {return Err(backend::missing());}
-        self.connection.query_row("SELECT id,game_id,title,content_markdown,is_spoiler,created_at,updated_at FROM notes WHERE id=?", [&id], |r| Ok(Note { id:r.get(0)?,game_id:r.get(1)?,title:r.get(2)?,content_markdown:r.get(3)?,is_spoiler:r.get(4)?,created_at:r.get(5)?,updated_at:r.get(6)? })).map_err(Into::into)
-    }
-    pub fn delete_note(&self, id: &str) -> Result<bool> {
-        Ok(self
-            .connection
-            .execute("DELETE FROM notes WHERE id=?", [id])?
-            != 0)
-    }
     pub fn replace_game_tags(&mut self, request: &ReplaceGameTagsRequest) -> Result<Vec<Tag>> {
         self.get_game(&request.game_id)?;
         if request.tag_names.len() > 50 {
@@ -226,7 +193,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn notes_tags_rating_and_screenshot_records_are_scoped() {
+    fn tags_and_screenshot_records_are_scoped() {
         let mut db = Database::in_memory().unwrap();
         let root = std::env::temp_dir().join(format!("gm-personal-{}", backend::id()));
         fs::create_dir_all(root.join("game")).unwrap();
@@ -240,37 +207,6 @@ mod tests {
                 "fixture",
             )
             .unwrap();
-        let note = db
-            .save_note(&NoteRequest {
-                id: None,
-                game_id: game.clone(),
-                title: "路线".into(),
-                content_markdown: "# 记录".into(),
-                is_spoiler: true,
-            })
-            .unwrap();
-        assert_eq!(db.list_notes(&game).unwrap()[0].id, note.id);
-        fs::create_dir_all(root.join("other")).unwrap();
-        let other = db
-            .import_installation(
-                root.join("other").to_str().unwrap(),
-                "其他作品",
-                None,
-                InstallSource::Manual,
-                &[],
-                "fixture",
-            )
-            .unwrap();
-        assert!(db
-            .save_note(&NoteRequest {
-                id: Some(note.id.clone()),
-                game_id: other,
-                title: "越界".into(),
-                content_markdown: "不应保存".into(),
-                is_spoiler: false
-            })
-            .is_err());
-        assert_eq!(db.list_notes(&game).unwrap()[0].content_markdown, "# 记录");
         let tags = db
             .replace_game_tags(&ReplaceGameTagsRequest {
                 game_id: game.clone(),
@@ -286,7 +222,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(db.list_screenshots(&game, false).unwrap().len(), 1);
-        db.delete_note(&note.id).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

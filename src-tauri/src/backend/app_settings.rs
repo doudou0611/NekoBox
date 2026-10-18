@@ -3,6 +3,15 @@ use super::*;
 use serde::{Deserialize, Serialize};
 pub const KEY: &str = "app.preferences";
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleLanguage {
+    #[default]
+    Japanese,
+    Chinese,
+    English,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Typography {
@@ -43,6 +52,8 @@ impl Typography {
 pub struct Settings {
     pub theme: String,
     pub palette: String,
+    pub primary_title_language: TitleLanguage,
+    pub secondary_title_language: Option<TitleLanguage>,
     pub glass_enabled: bool,
     pub startup_page: String,
     pub close_behavior: String,
@@ -68,6 +79,8 @@ impl Default for Settings {
         Self {
             theme: "light".into(),
             palette: "wisteria".into(),
+            primary_title_language: TitleLanguage::Japanese,
+            secondary_title_language: Some(TitleLanguage::Chinese),
             glass_enabled: true,
             startup_page: "home".into(),
             close_behavior: "ask".into(),
@@ -173,8 +186,9 @@ pub fn get(b: &Backend) -> Result<Settings> {
     Ok(settings)
 }
 pub fn save(b: &Backend, settings: Settings) -> Result<Settings> {
+    let previous = get(b)?;
     settings.validate()?;
-    if get(b)?.typography != settings.typography {
+    if previous.typography != settings.typography {
         let fonts = super::fonts::list(b)?;
         for id in [
             &settings.typography.body_font_id,
@@ -188,7 +202,13 @@ pub fn save(b: &Backend, settings: Settings) -> Result<Settings> {
             }
         }
     }
-    b.database()?.put_setting(KEY, &settings)?;
+    let titles_changed = previous.primary_title_language != settings.primary_title_language;
+    let mut database = b.database()?;
+    database.put_setting(KEY, &settings)?;
+    if titles_changed {
+        database.project_titles(settings.primary_title_language)?;
+    }
+    drop(database);
     #[cfg(not(test))]
     super::network::configure(settings.clone());
     Ok(settings)
@@ -305,6 +325,173 @@ mod tests {
             .gallery_sort
             .insert("group:a".into(), "unknown".into());
         assert!(settings.validate().is_err());
+    }
+    #[test]
+    fn changing_primary_title_language_reprojects_existing_games() {
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        let game = b
+            .database()
+            .unwrap()
+            .import_installation(
+                "/fixture/title-language",
+                "本地文件夹",
+                None,
+                crate::domain::protocol::InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        b.database()
+            .unwrap()
+            .apply_remote_fields(
+                &game,
+                "kun",
+                "517",
+                &[
+                    ("title_ja".into(), "アマカノ２＋".into()),
+                    ("title_zh".into(), "甜蜜女友２＋".into()),
+                    ("title_en".into(), "Amakano 2+".into()),
+                ],
+                &[],
+                &now(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            b.database().unwrap().get_game(&game).unwrap().summary.title,
+            "アマカノ２＋"
+        );
+        let mut settings = get(&b).unwrap();
+        settings.primary_title_language = TitleLanguage::Chinese;
+        save(&b, settings.clone()).unwrap();
+        assert_eq!(
+            b.database().unwrap().get_game(&game).unwrap().summary.title,
+            "甜蜜女友２＋"
+        );
+        settings.primary_title_language = TitleLanguage::English;
+        save(&b, settings).unwrap();
+        assert_eq!(
+            b.database().unwrap().get_game(&game).unwrap().summary.title,
+            "Amakano 2+"
+        );
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn store_titles_survive_language_settings_scraping_updates_and_reopen() {
+        use crate::domain::protocol::{GameStatus, InstallSource};
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        let mut games = vec![];
+        for (provider, name, source) in [
+            (
+                "hikarifield",
+                "HIKARI FIELD 商店原名",
+                InstallSource::Manual,
+            ),
+            ("steam", "Steam 商店原名", InstallSource::Steam),
+        ] {
+            let mut db = b.database().unwrap();
+            let game = db
+                .import_installation(
+                    &format!("/fixture/{provider}"),
+                    name,
+                    None,
+                    source,
+                    &[],
+                    "fixture",
+                )
+                .unwrap();
+            if provider == "hikarifield" {
+                let app = serde_json::from_value(
+                    serde_json::json!({"id":7,"tag":"fixture","name":name,"have":1,"released":1}),
+                )
+                .unwrap();
+                db.import_hf_app(10, &app, None).unwrap();
+            } else {
+                db.apply_remote_fields(
+                    &game,
+                    provider,
+                    "123",
+                    &[("title".into(), name.into())],
+                    &[],
+                    &now(),
+                    true,
+                )
+                .unwrap();
+            }
+            db.apply_remote_fields(
+                &game,
+                "kun",
+                "517",
+                &[
+                    ("title_ja".into(), "日本語の作品名".into()),
+                    ("title_zh".into(), "中文作品名".into()),
+                    ("title_en".into(), "English Title".into()),
+                ],
+                &[],
+                &now(),
+                false,
+            )
+            .unwrap();
+            db.set_metadata_field_orders(
+                &game,
+                &["title_ja", "title_zh", "title_en"]
+                    .into_iter()
+                    .map(|field| (field.into(), vec!["kun".into()]))
+                    .collect(),
+            )
+            .unwrap();
+            db.put_setting(
+                &format!("metadata.override_groups.{game}"),
+                &vec!["title_ja", "title_zh", "title_en"],
+            )
+            .unwrap();
+            assert_eq!(db.get_game(&game).unwrap().summary.title, name);
+            games.push((game, name));
+        }
+        for language in [
+            TitleLanguage::Japanese,
+            TitleLanguage::Chinese,
+            TitleLanguage::English,
+        ] {
+            let mut settings = get(&b).unwrap();
+            settings.primary_title_language = language;
+            save(&b, settings).unwrap();
+            for (game, name) in &games {
+                let mut db = b.database().unwrap();
+                db.project_title(game, language).unwrap();
+                let updated = db
+                    .update_game(&crate::backend::types::UpdateGameRequest {
+                        game_id: game.clone(),
+                        title: (*name).into(),
+                        status: GameStatus::NotStarted,
+                        favorite: true,
+                        hidden: false,
+                        user_rating: Some(8.0),
+                    })
+                    .unwrap();
+                assert_eq!(updated.summary.title, *name);
+                assert!(updated.summary.favorite);
+            }
+        }
+        drop(b);
+        let reopened = Backend::open(root.join("data")).unwrap();
+        for (game, name) in games {
+            assert_eq!(
+                reopened
+                    .database()
+                    .unwrap()
+                    .get_game(&game)
+                    .unwrap()
+                    .summary
+                    .title,
+                name
+            );
+        }
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn reject_credential_urls_and_invalid_limits() {

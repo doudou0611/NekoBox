@@ -138,20 +138,6 @@ async function save(test = false) {
     busy.value = false;
   }
 }
-async function testHikarinagi() {
-  if (!desktop || busy.value) return;
-  busy.value = true;
-  error.value = '';
-  result.value = '';
-  try {
-    if (await api('test_hikarinagi_connection', {}))
-      result.value = 'Hikarinagi 元数据连接成功。';
-  } catch (cause) {
-    error.value = errorText(cause);
-  } finally {
-    busy.value = false;
-  }
-}
 onMounted(() => {
   void load();
   void loadMetadataSources().catch((cause) => (error.value = errorText(cause)));
@@ -179,6 +165,7 @@ onMounted(() => {
       </div>
       <label class="scraper-choice"
         >默认刮削器<select
+          aria-label="默认刮削器"
           :value="metadataSources.scraper"
           :disabled="sourceBusy || !metadataSources.loaded"
           @change="changeScraper"
@@ -231,17 +218,6 @@ onMounted(() => {
       <p v-else class="settings-explanation">
         新任务统一使用所选来源；Mixed 的字段顺序会保留，切换回来即可继续使用。
       </p>
-      <div class="authorization-heading">
-        <h4>连接与授权</h4>
-        <button
-          class="quiet-button"
-          type="button"
-          :disabled="!desktop || busy"
-          @click="testHikarinagi"
-        >
-          测试 Hikarinagi 连接
-        </button>
-      </div>
       <label class="preference-field"
         >VNDB API Token<input
           v-model="token"
@@ -317,8 +293,7 @@ onMounted(() => {
 }
 .scraper-intro,
 .mixed-policy-heading,
-.provider-card-top,
-.authorization-heading {
+.provider-card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -410,18 +385,12 @@ onMounted(() => {
 .mixed-policy-heading {
   margin-bottom: 16px;
 }
-.mixed-policy h4,
-.authorization-heading h4 {
+.mixed-policy h4 {
   margin: 0 0 8px;
 }
 .mixed-badge {
   color: var(--accent-ink, var(--accent));
   letter-spacing: 0.1em;
-}
-.authorization-heading {
-  margin-top: 28px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
 }
 @media (max-width: 640px) {
   .scraper-intro {

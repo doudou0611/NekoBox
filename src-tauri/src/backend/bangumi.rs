@@ -32,6 +32,14 @@ pub(super) fn client() -> Result<Client> {
         })
 }
 
+fn source_json(
+    b: &Backend,
+    build: impl FnMut() -> reqwest::blocking::RequestBuilder,
+) -> Result<Value> {
+    let _permit = super::source_requests::acquire(b, "bangumi")?;
+    request_json(super::http_retry::send_source(b, "bangumi", build)?)
+}
+
 pub(super) fn request_json(response: reqwest::blocking::Response) -> Result<Value> {
     if !response.status().is_success() {
         if matches!(response.status().as_u16(), 401 | 403) {
@@ -294,6 +302,8 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
         "hikarinagi" => super::hikarinagi::trusted_image(url),
         "steam" => super::steam::trusted_steam_image(url),
         "ymgal" => super::ymgal::trusted_image(url),
+        "kun" => super::kun::trusted_image(url),
+        "nextmoe" => super::nextmoe_account::trusted_avatar(url),
         _ => false,
     };
     if !trusted {
@@ -337,6 +347,8 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
             "hikarinagi" => super::hikarinagi::trusted_image(&final_url),
             "steam" => super::steam::trusted_steam_image(&final_url),
             "ymgal" => super::ymgal::trusted_image(&final_url),
+            "kun" => super::kun::trusted_image(&final_url),
+            "nextmoe" => super::nextmoe_account::trusted_avatar(&final_url),
             _ => false,
         }
     };
@@ -347,6 +359,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
     let mut stream = response.take(8 * 1024 * 1024 + 1);
     let mut chunk = [0u8; 64 * 1024];
     loop {
+        backend.ensure_search_active()?;
         if let Some(id) = &backend.import_batch {
             super::import_metadata::batch_config(backend, id)?;
         }
@@ -358,6 +371,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
+    backend.ensure_search_active()?;
     persist_image(backend, &bytes)
 }
 fn persist_image(backend: &Backend, bytes: &[u8]) -> Result<String> {
@@ -449,20 +463,17 @@ pub fn search_metadata(
             return Ok(None);
         }
         let http = client()?;
-        request_json(super::http_retry::send_checked(
-            || {
-                let mut request = http
-                    .clone()
-                    .post(SEARCH_API)
-                    .timeout(super::metadata_sources::remaining(backend))
-                    .json(&json!({"keyword": query, "filter": {"type": [4]}, "sort": "match"}));
-                if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
-                    request = request.bearer_auth(token);
-                }
-                request
-            },
-            || backend.ensure_search_active(),
-        )?)
+        source_json(backend, || {
+            let mut request = http
+                .clone()
+                .post(SEARCH_API)
+                .timeout(super::metadata_sources::remaining(backend))
+                .json(&json!({"keyword": query, "filter": {"type": [4]}, "sort": "match"}));
+            if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
+                request = request.bearer_auth(token);
+            }
+            request
+        })
         .map(Some)
     })
 }
@@ -525,6 +536,9 @@ fn search_metadata_with(
                 .clone()
                 .unwrap_or_else(|| subject.name.clone());
             crate::domain::models::MetadataCandidate {
+                title_ja: Some(subject.name.clone()),
+                title_zh: subject.name_cn.clone(),
+                title_en: None,
                 provider: provider.into(),
                 remote_id: subject.id,
                 title,
@@ -544,37 +558,91 @@ fn search_metadata_with(
         })
         .collect())
 }
-fn related_fields(b: &Backend, remote: &str) -> Vec<(String, String)> {
-    let mut fields = vec![];
-    if cfg!(test) {
-        return fields;
-    }
-    for (field, endpoint) in [("characters", "characters"), ("staff", "persons")] {
-        if !super::metadata_sources::get(b)
-            .is_ok_and(|c| c.order(field).contains(&"bangumi".into()))
-        {
-            continue;
-        }
-        let data = client().and_then(|http| {
-            request_json(super::http_retry::send_checked(
-                || {
-                    http.get(format!(
-                        "https://api.bgm.tv/v0/subjects/{remote}/{endpoint}"
-                    ))
-                    .timeout(super::metadata_sources::remaining(b))
-                },
-                || b.ensure_search_active(),
-            )?)
-        });
-        if let Ok(Value::Array(items)) = data {
-            let items = items.iter().filter_map(|v| Some(json!({"id":v.get("id"), "name": string_field(v,"name")?, "role": string_field(v,"relation")}))).collect::<Vec<_>>();
-            if !items.is_empty() {
-                fields.push((field.into(), serde_json::to_string(&items).unwrap()));
-            }
-        }
-    }
-    fields
+fn related_fields(b: &Backend, http: &Client, game: &str, remote: &str) -> Result<()> {
+    related_fields_with(b, game, remote, |worker, endpoint| {
+        source_json(worker, || {
+            http.get(format!(
+                "https://api.bgm.tv/v0/subjects/{remote}/{endpoint}"
+            ))
+            .timeout(super::metadata_sources::remaining(worker))
+        })
+    })
 }
+
+fn related_fields_with(
+    b: &Backend,
+    game: &str,
+    remote: &str,
+    fetch: impl Fn(&Backend, &str) -> Result<Value> + Sync,
+) -> Result<()> {
+    let config = super::metadata_sources::get(b)?;
+    std::thread::scope(|scope| {
+        let jobs = [("characters", "characters"), ("staff", "persons")]
+            .into_iter()
+            .filter(|(field, _)| config.order(field).contains(&"bangumi".into()))
+            .map(|(field, endpoint)| {
+                let fetch = &fetch;
+                scope.spawn(move || -> Result<()> {
+                    let data = fetch(b, endpoint)?;
+                    let Value::Array(items) = data else {
+                        return Err(invalid("Bangumi 关联资料格式无效。"));
+                    };
+                    let items = items.iter().filter_map(|v| Some(json!({"id":v.get("id"), "name": string_field(v,"name")?, "role": string_field(v,"relation")}))).collect::<Vec<_>>();
+                    if !items.is_empty() {
+                        b.database()?.apply_remote_fields(
+                            game,
+                            "bangumi",
+                            remote,
+                            &[(field.into(), serde_json::to_string(&items).unwrap())],
+                            &[],
+                            &now(),
+                            false,
+                        )?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect::<Vec<_>>();
+        // Join every task before returning, even when one source has timed out.
+        let results = jobs
+            .into_iter()
+            .map(|job| {
+                job.join()
+                    .unwrap_or_else(|_| Err(invalid("Bangumi 关联资料任务异常。")))
+            })
+            .collect::<Vec<_>>();
+        results.into_iter().collect()
+    })
+}
+
+// Publish the required response before optional requests can exhaust the budget.
+fn apply_subject_with(
+    backend: &Backend,
+    request: &crate::domain::requests::ConfirmMetadataMatchRequest,
+    value: &Value,
+    supplement: impl FnOnce(
+        &Subject,
+        crate::domain::models::MatchResult,
+    ) -> Result<crate::domain::models::MatchResult>,
+) -> Result<crate::domain::models::MatchResult> {
+    let subject = parse_subject(value).ok_or_else(missing)?;
+    let mut fields = subject_titles(&subject);
+    fields.extend(subject_details(value));
+    if let Some(url) = &subject.cover_url {
+        fields.push(("cover_url".into(), url.clone()));
+    }
+    let result = backend.database()?.apply_remote_fields(
+        &request.game_id,
+        "bangumi",
+        &request.remote_id,
+        &fields,
+        &[],
+        &now(),
+        false,
+    )?;
+    supplement(&subject, result)
+}
+
 pub fn confirm_metadata(
     backend: &Backend,
     request: &crate::domain::requests::ConfirmMetadataMatchRequest,
@@ -594,56 +662,40 @@ pub fn confirm_metadata(
         ));
     }
     let http = client()?;
-    let value = request_json(super::http_retry::send_checked(
-        || {
-            let mut request = http
-                .clone()
-                .get(format!(
-                    "https://api.bgm.tv/v0/subjects/{}",
-                    request.remote_id
-                ))
-                .timeout(super::metadata_sources::remaining(backend));
-            if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
-                request = request.bearer_auth(token);
-            }
-            request
-        },
-        || backend.ensure_search_active(),
-    )?)?;
-    let subject = parse_subject(&value).ok_or_else(missing)?;
-    let fetched_at = now();
-    let mut fields = subject_titles(&subject);
-    fields.extend(subject_details(&value));
-    fields.extend(related_fields(backend, &request.remote_id));
-    if let Some(url) = &subject.cover_url {
-        fields.push(("cover_url".into(), url.clone()));
+    let value = source_json(backend, || {
+        let mut request = http
+            .clone()
+            .get(format!(
+                "https://api.bgm.tv/v0/subjects/{}",
+                request.remote_id
+            ))
+            .timeout(super::metadata_sources::remaining(backend));
+        if let Some(token) = super::bangumi_account::token(backend).ok().flatten() {
+            request = request.bearer_auth(token);
+        }
+        request
+    })?;
+    apply_subject_with(backend, request, &value, |subject, result| {
+        super::metadata_fetch::finish(
+            backend,
+            result,
+            || related_fields(backend, &http, &game_id, &request.remote_id),
+            |cover| cache_subject_cover(cover, &game_id, subject),
+        )
+    })
+}
+
+fn cache_subject_cover(backend: &Backend, game_id: &str, subject: &Subject) -> Result<()> {
+    if !super::metadata_sources::needs_cover(backend, game_id, "bangumi")? {
+        return Ok(());
     }
-    // Bind publishing facts from this exact subject without depending on a
-    // later title search or a successful cover download.
-    if !fields.iter().any(|(field, _)| field == "publisher") {
-        fields.extend(subject_publisher(&value).map(|publisher| ("publisher".into(), publisher)));
-    }
-    let result = backend.database()?.apply_remote_fields(
-        &game_id,
-        "bangumi",
-        &request.remote_id,
-        &fields,
-        &[],
-        &fetched_at,
-        true,
-    )?;
-    if !super::metadata_sources::needs_cover(backend, &game_id, "bangumi")? {
-        return Ok(result);
-    }
-    // Cache the cover for the subject explicitly confirmed by the user. A
-    // second title search could select a different subject or fail needlessly.
     let _guard = backend
         .cover_lock
         .lock()
         .map_err(|_| ServiceError(ErrorCode::InternalError, "封面服务需要重新启动。"))?;
     save_status(
         backend,
-        &game_id,
+        game_id,
         "running",
         "正在下载 Bangumi 封面…",
         Some(subject.id.clone()),
@@ -658,7 +710,7 @@ pub fn confirm_metadata(
         .and_then(|url| {
             let cached = cache_image(backend, url)?;
             backend.database()?.apply_cached_bangumi_cover(
-                &game_id,
+                game_id,
                 &subject.id,
                 url,
                 &cached,
@@ -667,17 +719,23 @@ pub fn confirm_metadata(
             Ok(())
         });
     if let Err(error) = cover {
-        save_status(backend, &game_id, "failed", error.1, Some(subject.id))?;
+        save_status(
+            backend,
+            game_id,
+            "failed",
+            error.1,
+            Some(subject.id.clone()),
+        )?;
         return Err(error);
     }
     save_status(
         backend,
-        &game_id,
+        game_id,
         "success",
         "封面已同步并保存到本地缓存。",
-        Some(subject.id),
+        Some(subject.id.clone()),
     )?;
-    Ok(result)
+    Ok(())
 }
 
 pub fn retry(backend: &Backend, request: RetryRequest) -> Result<CoverStatus> {
@@ -780,6 +838,108 @@ pub fn retry(backend: &Backend, request: RetryRequest) -> Result<CoverStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_related_failure_keeps_core_other_fields_and_existing_cover() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = std::env::temp_dir().join(format!("neko-bgm-partial-{}", id()));
+        let b = Backend::open(root.clone()).unwrap();
+        let mut config = super::super::metadata_sources::Config::default();
+        config
+            .sources
+            .iter_mut()
+            .for_each(|s| s.enabled = s.provider == "bangumi");
+        super::super::metadata_sources::save(&b, config).unwrap();
+        let game = b
+            .database()
+            .unwrap()
+            .import_installation(
+                "/fixture/bgm-partial",
+                "fixture",
+                None,
+                crate::domain::protocol::InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        b.database()
+            .unwrap()
+            .apply_remote_fields(
+                &game,
+                "bangumi",
+                "123",
+                &[
+                    ("staff".into(), "Old Staff".into()),
+                    ("cover_path".into(), "covers/old.png".into()),
+                ],
+                &[],
+                &now(),
+                false,
+            )
+            .unwrap();
+        let q = crate::domain::requests::ConfirmMetadataMatchRequest {
+            manual: false,
+            title_hint: None,
+            game_id: game.clone(),
+            provider: "bangumi".into(),
+            remote_id: "123".into(),
+        };
+        let started = AtomicUsize::new(0);
+        let result = apply_subject_with(
+            &b,
+            &q,
+            &json!({"id":123,"type":4,"name":"New Title","summary":"New Summary"}),
+            |_, result| {
+                super::super::metadata_fetch::finish(
+                    &b,
+                    result,
+                    || {
+                        related_fields_with(&b, &game, "123", |_, endpoint| {
+                            started.fetch_add(1, Ordering::SeqCst);
+                            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                            while started.load(Ordering::SeqCst) < 2
+                                && std::time::Instant::now() < deadline
+                            {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            assert_eq!(
+                                started.load(Ordering::SeqCst),
+                                2,
+                                "related requests must overlap"
+                            );
+                            if endpoint == "persons" {
+                                return Err(ServiceError(
+                                    ErrorCode::NetworkUnavailable,
+                                    "人员接口超时",
+                                ));
+                            }
+                            Ok(json!([{"id":7,"name":"Character","relation":"主角"}]))
+                        })
+                    },
+                    |_| Err(ServiceError(ErrorCode::NetworkUnavailable, "封面超时")),
+                )
+            },
+        )
+        .unwrap();
+        assert!(result.supplementation_message.unwrap().contains("已保留"));
+        let detail = b.database().unwrap().get_game(&game).unwrap();
+        assert_eq!(detail.summary.title, "New Title");
+        assert_eq!(detail.description.as_deref(), Some("New Summary"));
+        for (field, value) in [
+            ("characters", "Character"),
+            ("staff", "Old Staff"),
+            ("cover_path", "old.png"),
+        ] {
+            assert!(
+                detail
+                    .metadata
+                    .iter()
+                    .any(|f| f.field == field && f.value.contains(value)),
+                "missing {field}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn leaving_a_slow_search_keeps_local_pages_usable_and_discards_late_cache() {

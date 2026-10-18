@@ -4,9 +4,23 @@ export const providerLabels: Record<MetadataProvider, string> = {
   bangumi: 'Bangumi',
   vndb: 'VNDB',
   ymgal: '月幕 Galgame',
+  kun: '鲲 Galgame',
 };
+export type ManualSourceChoice = MetadataProvider | 'mixed';
+export function manualSourceOptions(
+  sources: { provider: MetadataProvider; enabled: boolean }[],
+) {
+  return [
+    { value: 'mixed' as const, label: 'Mixed · 源', icon: 'shuffle' },
+    ...sources.map((source) => ({
+      value: source.provider,
+      label: `${providerLabels[source.provider]}${source.enabled ? '' : ' · 已关闭'}`,
+      icon: 'search',
+    })),
+  ];
+}
 export const metadataFields = [
-  { key: 'title', label: '作品标题', group: '文字资料' },
+  { key: 'title_ja', label: '日文标题', group: '文字资料' },
   { key: 'title_zh', label: '中文标题', group: '文字资料' },
   { key: 'title_en', label: '英文标题', group: '文字资料' },
   { key: 'description', label: '简介', group: '文字资料' },
@@ -30,20 +44,20 @@ export interface MetadataConfig {
 }
 /** Supported data only: unavailable fields fall back to the next source. */
 export const fieldProviders: Record<MetadataField, MetadataProvider[]> = {
-  title: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  title_zh: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  title_en: ['hikarinagi', 'vndb'],
-  description: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  tags: ['hikarinagi', 'bangumi', 'vndb'],
-  cover: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  developer: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  publisher: ['bangumi', 'vndb'],
-  release_date: ['hikarinagi', 'bangumi', 'ymgal', 'vndb'],
-  rating: ['bangumi', 'vndb', 'hikarinagi'],
-  expected_play_time: ['vndb'],
-  engine: ['vndb', 'bangumi'],
-  characters: ['ymgal', 'bangumi', 'vndb'],
-  staff: ['ymgal', 'bangumi', 'vndb'],
+  title_ja: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  title_zh: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  title_en: ['hikarinagi', 'vndb', 'kun'],
+  description: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  tags: ['hikarinagi', 'bangumi', 'vndb', 'kun'],
+  cover: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  developer: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  publisher: ['bangumi', 'vndb', 'kun'],
+  release_date: ['hikarinagi', 'bangumi', 'ymgal', 'vndb', 'kun'],
+  rating: ['bangumi', 'vndb', 'hikarinagi', 'kun'],
+  expected_play_time: ['vndb', 'kun'],
+  engine: ['vndb', 'bangumi', 'kun'],
+  characters: ['ymgal', 'bangumi', 'vndb', 'kun'],
+  staff: ['ymgal', 'bangumi', 'vndb', 'kun'],
 };
 export function effectiveOrder(config: MetadataConfig, field: MetadataField) {
   return (config.field_orders[field] ?? config.sources.map((s) => s.provider))

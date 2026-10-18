@@ -180,8 +180,9 @@ async function processItem(item: OwnedMetadataItem) {
         { signal: search.signal },
       );
       if (ownedMetadata.stopping) return;
-      candidate = automaticOwnedCandidate(query, found);
-      ambiguous ||= found.length > 0 && !candidate;
+      const candidates = Array.isArray(found) ? found : found.candidates;
+      candidate = automaticOwnedCandidate(query, candidates);
+      ambiguous ||= candidates.length > 0 && !candidate;
       if (candidate) break;
     } catch (e) {
       if (ownedMetadata.stopping) return;

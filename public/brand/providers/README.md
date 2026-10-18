@@ -9,4 +9,6 @@
 | Hikarinagi   | `hikarinagi.png`  | [官网 favicon](https://www.hikarinagi.org/favicon.ico)（响应格式为 PNG，仅调整本地扩展名） |
 | HIKARI FIELD | `hikarifield.svg` | [官网商城页眉标志](https://static.hikarifield.co.jp/images/hf-logo.svg)                    |
 
+NextMoe 图标：`nextmoe.webp`，取自 [官方开发者平台](https://developer.nextmoe.dev/favicon.webp)，获取日期 2026-10-18。
+
 图标及品牌标志归各自权利人所有，用于识别对应的账户服务。

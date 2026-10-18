@@ -4,7 +4,7 @@ use crate::{
     backend::{self, types::ExecutableCandidate, Result, ServiceError},
     domain::{models::GameDetail, protocol::ErrorCode},
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 #[derive(Clone)]
 pub(crate) struct PreparedField {
@@ -293,7 +293,27 @@ impl Database {
                 tx.execute("INSERT INTO aliases(id,game_id,alias,language,provider) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(game_id,alias,language) DO NOTHING", params![backend::id(),game_id,alias,language,provider])?;
             }
         }
+        let projected = super::metadata::projected_title(&tx, &game_id, title_language(&tx)?)?;
+        tx.execute(
+            "UPDATE games SET title=?1 WHERE id=?2",
+            params![projected, game_id],
+        )?;
         tx.commit()?;
         self.get_game(&game_id)
     }
+}
+fn title_language(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<crate::backend::app_settings::TitleLanguage> {
+    let raw: Option<String> = tx
+        .query_row(
+            "SELECT value_json FROM settings WHERE key=?",
+            [crate::backend::app_settings::KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(raw
+        .and_then(|raw| serde_json::from_str::<crate::backend::app_settings::Settings>(&raw).ok())
+        .unwrap_or_default()
+        .primary_title_language)
 }

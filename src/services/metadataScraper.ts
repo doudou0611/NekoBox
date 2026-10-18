@@ -5,6 +5,7 @@ export const metadataProviders = [
   'hikarinagi',
   'vndb',
   'ymgal',
+  'kun',
 ] as const;
 export type MetadataProvider = (typeof metadataProviders)[number];
 

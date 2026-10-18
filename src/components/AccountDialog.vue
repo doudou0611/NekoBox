@@ -3,9 +3,16 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import BangumiLogin from './BangumiLogin.vue';
 import HikariFieldLogin from './HikariFieldLogin.vue';
+import NextMoeLogin from './NextMoeLogin.vue';
+import { nextmoeAccount } from '../stores/nextmoeAccount';
 import AccountCard from './account/AccountCard.vue';
 import { hikariField, loadHikariField } from '../stores/hikariField';
-const accountProviders = ['bangumi', 'hikarinagi', 'hikarifield'] as const;
+const accountProviders = [
+  'bangumi',
+  'hikarinagi',
+  'hikarifield',
+  'nextmoe',
+] as const;
 import PreviewIcon from './preview/PreviewIcon.vue';
 import { bangumi } from '../stores/bangumi';
 import {
@@ -118,8 +125,11 @@ function onTabKey(event: KeyboardEvent) {
     event.key === 'Home'
       ? 0
       : event.key === 'End'
-        ? 2
-        : (index + (event.key === 'ArrowRight' ? 1 : -1) + 3) % 3;
+        ? accountProviders.length - 1
+        : (index +
+            (event.key === 'ArrowRight' ? 1 : -1) +
+            accountProviders.length) %
+          accountProviders.length;
   tab.value = accountProviders[next]!;
   void nextTick(() =>
     document.getElementById(`account-tab-${tab.value}`)?.focus(),
@@ -127,7 +137,8 @@ function onTabKey(event: KeyboardEvent) {
 }
 function upload() {
   confirm_sync.value = false;
-  if (tab.value !== 'hikarifield') void syncAccount(tab.value);
+  if (tab.value === 'bangumi' || tab.value === 'hikarinagi')
+    void syncAccount(tab.value);
 }
 onMounted(() => {
   dialog.value?.showModal();
@@ -153,6 +164,7 @@ onUnmounted(() => {
     ref="dialog"
     class="ui-dialog account-dialog"
     :data-provider="tab"
+    :style="{ '--account-provider-count': accountProviders.length }"
     aria-labelledby="account-title"
     @keydown="keepFocus"
     @cancel.prevent="emit('close')"
@@ -202,7 +214,9 @@ onUnmounted(() => {
             ? 'Bangumi'
             : provider === 'hikarinagi'
               ? 'Hikarinagi'
-              : 'HIKARI FIELD'
+              : provider === 'hikarifield'
+                ? 'HIKARI FIELD'
+                : 'NextMoe'
         }}<span
           class="account-status-dot"
           :class="{
@@ -211,7 +225,9 @@ onUnmounted(() => {
                 ? bangumi
                 : provider === 'hikarinagi'
                   ? hikariAccount
-                  : hikariField
+                  : provider === 'hikarifield'
+                    ? hikariField
+                    : nextmoeAccount
               ).account.status === 'authenticated',
           }"
         ></span>
@@ -235,6 +251,7 @@ onUnmounted(() => {
             embedded
             :locked="accountSync.busy"
           />
+          <NextMoeLogin v-else-if="tab === 'nextmoe'" />
           <HikariFieldLogin v-else-if="tab === 'hikarifield'" />
           <AccountCard
             v-else
@@ -332,7 +349,10 @@ onUnmounted(() => {
               浏览器预览无法保存真实账户，请在桌面软件中登录。
             </p>
           </AccountCard>
-          <div v-if="tab !== 'hikarifield'" class="account-sync-card">
+          <div
+            v-if="tab === 'bangumi' || tab === 'hikarinagi'"
+            class="account-sync-card"
+          >
             <div>
               <strong class="sync-heading"
                 ><PreviewIcon name="activity" :size="17" />游玩数据同步</strong
@@ -459,7 +479,7 @@ onUnmounted(() => {
 .account-tabs {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--account-provider-count), minmax(0, 1fr));
   padding: 6px;
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-hover) 75%, var(--surface));
@@ -485,7 +505,7 @@ onUnmounted(() => {
   transition: color 220ms ease;
 }
 .account-tabs button:hover,
-.account-tabs button[aria-selected="true"] {
+.account-tabs button[aria-selected='true'] {
   color: var(--accent-ink, var(--accent));
 }
 .account-tabs button:focus-visible {
@@ -496,7 +516,7 @@ onUnmounted(() => {
   position: absolute;
   left: 6px;
   top: 6px;
-  width: calc((100% - 12px) / 3);
+  width: calc((100% - 12px) / var(--account-provider-count));
   height: calc(100% - 12px);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -593,31 +613,31 @@ onUnmounted(() => {
   opacity: 0;
   transform: translateY(-4px);
 }
-:global(:root[data-motion="light"] .account-card-enter-active),
-:global(:root[data-motion="light"] .account-card-leave-active) {
+:global(:root[data-motion='light'] .account-card-enter-active),
+:global(:root[data-motion='light'] .account-card-leave-active) {
   transition: opacity 120ms ease;
 }
-:global(:root[data-motion="light"] .account-card-enter-from),
-:global(:root[data-motion="light"] .account-card-leave-to),
-:global(:root[data-motion="reduced"] .account-card-enter-from),
-:global(:root[data-motion="reduced"] .account-card-leave-to) {
+:global(:root[data-motion='light'] .account-card-enter-from),
+:global(:root[data-motion='light'] .account-card-leave-to),
+:global(:root[data-motion='reduced'] .account-card-enter-from),
+:global(:root[data-motion='reduced'] .account-card-leave-to) {
   transform: none;
 }
-:global(:root[data-motion="light"] .account-card-stage) {
+:global(:root[data-motion='light'] .account-card-stage) {
   transition-duration: 220ms;
 }
-:global(:root[data-motion="light"] .account-dialog[open]) {
+:global(:root[data-motion='light'] .account-dialog[open]) {
   animation: none;
 }
-:global(:root[data-motion="reduced"] .account-card-enter-active),
-:global(:root[data-motion="reduced"] .account-card-leave-active),
-:global(:root[data-motion="reduced"] .account-tab-indicator),
-:global(:root[data-motion="reduced"] .account-card-stage),
-:global(:root[data-motion="reduced"] .account-tabs button),
-:global(:root[data-motion="reduced"] .account-status-dot) {
+:global(:root[data-motion='reduced'] .account-card-enter-active),
+:global(:root[data-motion='reduced'] .account-card-leave-active),
+:global(:root[data-motion='reduced'] .account-tab-indicator),
+:global(:root[data-motion='reduced'] .account-card-stage),
+:global(:root[data-motion='reduced'] .account-tabs button),
+:global(:root[data-motion='reduced'] .account-status-dot) {
   transition: none;
 }
-:global(:root[data-motion="reduced"] .account-dialog[open]) {
+:global(:root[data-motion='reduced'] .account-dialog[open]) {
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -641,9 +661,18 @@ onUnmounted(() => {
   .account-heading h2 {
     font-size: var(--type-dialog);
   }
+  .account-tabs {
+    padding: 4px;
+  }
+  .account-tab-indicator {
+    left: 4px;
+    top: 4px;
+    width: calc((100% - 8px) / var(--account-provider-count));
+    height: calc(100% - 8px);
+  }
   .account-tabs button {
-    font-size: calc(11px * var(--font-scale, 1));
-    gap: 6px;
+    font-size: calc(10px * var(--font-scale, 1));
+    gap: 5px;
     padding-inline: 2px;
     white-space: nowrap;
   }

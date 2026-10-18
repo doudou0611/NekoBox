@@ -15,6 +15,7 @@ mod migrations;
 mod personal;
 mod playtime;
 pub(crate) mod prepared_import;
+mod relocation;
 mod saves;
 mod sources;
 pub mod transfer;
@@ -79,6 +80,43 @@ impl From<rusqlite::Error> for DatabaseError {
 #[derive(Debug)]
 pub struct Database {
     connection: Connection,
+}
+
+impl Database {
+    pub(crate) fn project_title(
+        &mut self,
+        game: &str,
+        language: crate::backend::app_settings::TitleLanguage,
+    ) -> Result<()> {
+        let title = metadata::projected_title(&self.connection, game, language)?;
+        self.connection.execute(
+            "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3",
+            params![title, crate::backend::now(), game],
+        )?;
+        Ok(())
+    }
+    pub(crate) fn project_titles(
+        &mut self,
+        language: crate::backend::app_settings::TitleLanguage,
+    ) -> Result<()> {
+        let transaction = self.connection.transaction()?;
+        let games = {
+            let mut statement = transaction.prepare("SELECT id FROM games ORDER BY id")?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            rows
+        };
+        for game in games {
+            let title = metadata::projected_title(&transaction, &game, language)?;
+            transaction.execute(
+                "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3 AND title<>?1",
+                params![title, crate::backend::now(), game],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
 }
 
 impl Database {

@@ -1,8 +1,12 @@
 import type { PaletteId } from '../preview/palettes';
 import { DEFAULT_TYPOGRAPHY, type Typography } from './fonts';
+export const TITLE_LANGUAGES = ['japanese', 'chinese', 'english'] as const;
+export type TitleLanguage = (typeof TITLE_LANGUAGES)[number];
 export interface AppSettings {
   theme: 'light' | 'dark';
   palette: PaletteId;
+  primary_title_language: TitleLanguage;
+  secondary_title_language: TitleLanguage | null;
   glass_enabled: boolean;
   startup_page: 'home' | 'games';
   close_behavior: 'ask' | 'tray' | 'exit';
@@ -26,6 +30,8 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   palette: 'wisteria',
+  primary_title_language: 'japanese',
+  secondary_title_language: 'chinese',
   glass_enabled: true,
   startup_page: 'home',
   close_behavior: 'ask',

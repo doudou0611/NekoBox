@@ -64,7 +64,9 @@ pub fn edit(b: &Backend, mut q: EditRequest) -> Result<GameDetail> {
             import_metadata::validate_cover(b, path)?;
         }
     }
-    b.database()?.edit_metadata(&q)
+    let mut database = b.database()?;
+    database.edit_metadata(&q)?;
+    database.get_game(&q.game_id)
 }
 pub fn lock(b: &Backend, q: LockRequest) -> Result<GameDetail> {
     let db = b.database()?;

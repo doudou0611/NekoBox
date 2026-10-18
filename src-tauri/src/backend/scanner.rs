@@ -461,7 +461,6 @@ pub fn manual_import(
             let _ = automatic_metadata_match(backend, &id, &r.title);
         }
     }
-    backend.adopt_cloud_saves_for_game(&id);
     backend.database()?.get_game(&id)
 }
 
@@ -863,9 +862,6 @@ fn scan(
                 }
             };
             drop(db);
-            if let Some(id) = &game_id {
-                backend.adopt_cloud_saves_for_game(id);
-            }
             if app.is_some() {
                 if let Some(game_id) = game_id {
                     let title = preview_search_name(&boundary, &candidates);
@@ -885,7 +881,6 @@ fn scan(
                             issue(report, &boundary, "资料自动匹配失败，已保留本地记录。")
                         }
                     }
-                    backend.adopt_cloud_saves_for_game(&game_id);
                 }
             }
         }

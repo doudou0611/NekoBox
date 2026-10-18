@@ -252,8 +252,6 @@ impl Backend {
             manager.previews.retain(|_, v| v.profile.id != profile.id);
             Ok(profile)
         })?;
-        let adopted = self.adopt_existing_cloud_save(&profile.id);
-        record_error(self, &profile.id, adopted.as_ref().err())?;
         Ok(profile)
     }
     pub fn create_save_snapshot(

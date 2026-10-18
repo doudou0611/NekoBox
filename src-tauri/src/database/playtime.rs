@@ -27,6 +27,70 @@ pub(super) fn session_select() -> String {
 }
 pub(super) const VALID_SESSION: &str = "(p.end_reason IS NULL OR p.end_reason!='launch_failed')";
 impl Database {
+    pub fn add_manual_play_session(&mut self, q: &AddSessionRequest) -> Result<PlaySession> {
+        if uuid::Uuid::parse_str(&q.entry_id).is_err()
+            || q.duration_minutes == 0
+            || q.duration_minutes > MAX_DURATION / 60
+        {
+            return Err(backend::invalid(
+                "请填写有效的游玩分钟数，时长不能超过十年。",
+            ));
+        }
+        self.get_game(&q.game_id)?;
+        let start = chrono::DateTime::parse_from_rfc3339(&q.started_at)
+            .map_err(|_| backend::invalid("请选择有效的开始时间。"))?
+            .with_timezone(&Utc);
+        let end = start
+            .checked_add_signed(Duration::minutes(q.duration_minutes as i64))
+            .ok_or_else(|| backend::invalid("游玩时间超出范围。"))?;
+        if start < chrono::DateTime::parse_from_rfc3339("1970-01-01T00:00:00Z").unwrap()
+            || end > Utc::now()
+        {
+            return Err(backend::invalid(
+                "游玩记录应在 1970 年之后，结束时间不能晚于现在。",
+            ));
+        }
+        let started_at = start.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let ended_at = end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let id = format!("manual-{}", q.entry_id);
+        let tx = self.connection.transaction()?;
+        let existing: Option<(String, String, u64)> = tx
+            .query_row(
+                "SELECT game_id,started_at,duration_seconds FROM play_sessions WHERE id=?",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?, unsigned(r, 2)?)),
+            )
+            .optional()?;
+        if let Some(existing) = existing {
+            if existing
+                != (
+                    q.game_id.clone(),
+                    started_at.clone(),
+                    q.duration_minutes * 60,
+                )
+            {
+                return Err(backend::invalid("这次补录已保存，请刷新后再新增记录。"));
+            }
+        } else {
+            let overlapping: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM play_sessions WHERE game_id=?1 AND (end_reason IS NULL OR end_reason!='launch_failed') AND (ended_at IS NULL OR (julianday(started_at)<julianday(?3) AND julianday(ended_at)>julianday(?2))))",
+                params![q.game_id, started_at, ended_at], |r| r.get(0),
+            )?;
+            if overlapping {
+                return Err(ServiceError(
+                    ErrorCode::Conflict,
+                    "这段时间与已有游玩记录重叠，或游戏仍在计时，请核对后重试。",
+                ));
+            }
+            tx.execute(
+                "INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds,end_reason) VALUES(?1,?2,NULL,?3,?4,?5,'manual_entry')",
+                params![id, q.game_id, started_at, ended_at, (q.duration_minutes * 60) as i64],
+            )?;
+        }
+        tx.commit()?;
+        self.annotate_session(self.session(&id)?)
+    }
+
     fn session(&self, id: &str) -> Result<PlaySession> {
         self.connection
             .query_row(
@@ -509,5 +573,126 @@ mod tests {
         assert_eq!(stats.daily[5].duration_seconds, 120);
         assert_eq!(stats.daily[6].duration_seconds, 0);
         assert_eq!(stats.daily[0].duration_seconds, 0);
+    }
+}
+
+#[cfg(test)]
+mod manual_entry_tests {
+    use super::*;
+    fn request(game: &str, start: &str, minutes: u64) -> AddSessionRequest {
+        AddSessionRequest {
+            entry_id: backend::id(),
+            game_id: game.into(),
+            started_at: start.into(),
+            duration_minutes: minutes,
+        }
+    }
+    #[test]
+    fn manual_entry_without_installation_is_idempotent_and_updates_statistics() {
+        let mut db = Database::in_memory().unwrap();
+        db.connection
+            .execute("INSERT INTO games(id,title) VALUES('g','Uninstalled')", [])
+            .unwrap();
+        assert!(db.connection.execute("INSERT INTO play_sessions(id,game_id,started_at,ended_at) VALUES('bad','g','2020-01-01T00:00:00Z','2020-01-01T01:00:00Z')",[]).is_err());
+        let q = request("g", "2020-01-02T10:30:00+08:00", 90);
+        let session = db.add_manual_play_session(&q).unwrap();
+        assert_eq!(session.install_id, None);
+        assert_eq!(session.started_at, "2020-01-02T02:30:00.000Z");
+        assert_eq!(
+            session.ended_at.as_deref(),
+            Some("2020-01-02T04:00:00.000Z")
+        );
+        assert_eq!(session.duration_seconds, 5400);
+        assert_eq!(session.end_reason.as_deref(), Some("manual_entry"));
+        assert_eq!(db.add_manual_play_session(&q).unwrap().id, session.id);
+        assert_eq!(db.transfer_counts().unwrap().sessions, 1);
+        assert_eq!(
+            db.get_game("g").unwrap().summary.total_playtime_seconds,
+            5400
+        );
+        assert!(db.get_game("g").unwrap().summary.installations.is_empty());
+        let mut reused = q;
+        reused.duration_minutes = 80;
+        assert!(db.add_manual_play_session(&reused).is_err());
+        let update = CorrectSessionRequest {
+            session_id: session.id,
+            expected_duration_seconds: 5400,
+            duration_seconds: 600,
+            reason: "修正补录".into(),
+            confirmed: true,
+        };
+        db.correct_play_session(&update).unwrap();
+        assert_eq!(
+            db.get_game("g").unwrap().summary.total_playtime_seconds,
+            600
+        );
+    }
+    #[test]
+    fn manual_entry_rejects_invalid_future_overlapping_and_running_records() {
+        let mut db = Database::in_memory().unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('g','A'),('other','B')",
+                [],
+            )
+            .unwrap();
+        for q in [
+            request("g", "2020-01-01T00:00:00Z", 0),
+            request("g", "bad", 10),
+            request("g", "2999-01-01T00:00:00Z", 10),
+            request("g", "1969-12-31T00:00:00Z", 10),
+            request("missing", "2020-01-01T00:00:00Z", 10),
+            request("g", "2020-01-01T00:00:00Z", MAX_DURATION),
+        ] {
+            assert!(db.add_manual_play_session(&q).is_err());
+        }
+        db.add_manual_play_session(&request("g", "2020-01-01T00:00:00Z", 60))
+            .unwrap();
+        assert!(db
+            .add_manual_play_session(&request("g", "2020-01-01T00:30:00Z", 10))
+            .is_err());
+        assert!(db
+            .add_manual_play_session(&request("g", "2019-12-31T23:30:00Z", 45))
+            .is_err());
+        assert!(db
+            .add_manual_play_session(&request("other", "2020-01-01T00:30:00Z", 10))
+            .is_ok());
+        assert!(db
+            .add_manual_play_session(&request("g", "2020-01-01T01:00:00Z", 10))
+            .is_ok());
+        db.connection.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name) VALUES('i','g','/running','Running')",[]).unwrap();
+        db.connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at) VALUES('running','g','i','2020-01-02T00:00:00Z')",[]).unwrap();
+        assert!(db
+            .add_manual_play_session(&request("g", "2020-01-03T00:00:00Z", 10))
+            .is_err());
+    }
+    #[test]
+    fn manual_sessions_survive_export_restore_without_an_installation() {
+        let mut source = Database::in_memory().unwrap();
+        source
+            .connection
+            .execute("INSERT INTO games(id,title) VALUES('g','A')", [])
+            .unwrap();
+        source
+            .add_manual_play_session(&request("g", "2020-01-01T00:00:00Z", 20))
+            .unwrap();
+        let categories = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>();
+        let data = source.export_application_data(&categories).unwrap();
+        let mut destination = Database::in_memory().unwrap();
+        destination
+            .restore_application_data(&data, &categories)
+            .unwrap();
+        assert_eq!(
+            destination
+                .get_game("g")
+                .unwrap()
+                .summary
+                .total_playtime_seconds,
+            1200
+        );
+        assert_eq!(destination.transfer_counts().unwrap().installations, 0);
     }
 }

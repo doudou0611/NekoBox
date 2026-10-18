@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import { preview } from '../../preview/store';
 import { desktop } from '../../stores/library';
 import PreviewIcon from './PreviewIcon.vue';
@@ -14,8 +14,22 @@ const props = withDefaults(
   { loading: 'lazy' },
 );
 const failed = ref(false);
+const emit = defineEmits<{ ready: [url: string] }>();
 const resolved = ref('');
 let token = 0;
+async function imageLoaded(event: Event) {
+  const owner = token;
+  const url = props.cover_url;
+  const image = event.target as HTMLImageElement;
+  try {
+    await image.decode();
+    if (owner === token && !failed.value && image.naturalWidth > 0)
+      emit('ready', url);
+  } catch {
+    if (owner === token) failed.value = true;
+  }
+}
+onUnmounted(() => token++);
 watch(
   () => props.cover_url,
   async (url) => {
@@ -41,6 +55,7 @@ watch(
       draggable="false"
       :loading="loading"
       decoding="async"
+      @load="imageLoaded"
       @error="failed = true"
     />
     <div

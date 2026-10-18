@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import {
   api,
@@ -298,7 +299,7 @@ function removeProfile() {
   };
   preview.dialog = {
     title: '删除这份存档配置？',
-    description: `目录：${p.source_path}。删除后停止此配置的自动备份，并从列表移除其 ${count} 份历史快照。原游戏存档不修改；历史 ZIP 和配置回收信息保留，可在此目录重新建立配置。`,
+    description: `目录：${formatPath(p.source_path)}。删除后停止此配置的自动备份，并从列表移除其 ${count} 份历史快照。原游戏存档不修改；历史 ZIP 和配置回收信息保留，可在此目录重新建立配置。`,
     confirm_label: '确认删除存档配置',
     action: ownedAction,
   };
@@ -340,7 +341,7 @@ function restore() {
   };
   preview.dialog = {
     title: '确认恢复这份存档？',
-    description: `目标：${p.source_path}。将新增 ${p.added_files} 个、修改 ${p.modified_files} 个、删除 ${p.deleted_files} 个文件，完整还原快照当时的存档。先备份当前存档，再切换目录；开始后不可取消。`,
+    description: `目标：${formatPath(p.source_path)}。将新增 ${p.added_files} 个、修改 ${p.modified_files} 个、删除 ${p.deleted_files} 个文件，完整还原快照当时的存档。先备份当前存档，再切换目录；开始后不可取消。`,
     confirm_label: '创建安全备份并恢复',
     action: ownedAction,
   };
@@ -434,9 +435,9 @@ function remove(s: SaveSnapshot) {
                 ><i />{{ statusText }}</span
               >
               <h4>{{ profile ? '故事已在这里安放' : '为故事选择一个位置' }}</h4>
-              <p class="save-source" :title="profile?.source_path">
+              <p class="save-source" :title="formatPath(profile?.source_path)">
                 {{
-                  profile?.source_path ||
+                  formatPath(profile?.source_path) ||
                   '识别 Save / save，或选择你自己的存档目录。'
                 }}
               </p>
@@ -514,7 +515,7 @@ function remove(s: SaveSnapshot) {
                           :key="i.id"
                           :value="i.id"
                         >
-                          {{ i.absolute_path }}
+                          {{ formatPath(i.absolute_path) }}
                         </option>
                       </select></label
                     >
@@ -534,14 +535,14 @@ function remove(s: SaveSnapshot) {
                           :key="p.id"
                           :value="p.id"
                         >
-                          {{ p.source_path }}
+                          {{ formatPath(p.source_path) }}
                         </option>
                       </select></label
                     >
                     <div class="save-path">
                       <span class="save-field-label">存档目录</span>
                       <p class="save-path-value">
-                        {{ source || '尚未选择目录' }}
+                        {{ formatPath(source) || '尚未选择目录' }}
                       </p>
                       <div class="save-path-actions">
                         <button
@@ -583,7 +584,7 @@ function remove(s: SaveSnapshot) {
                         :aria-pressed="source === path"
                         @click="source = path"
                       >
-                        {{ path }}
+                        {{ formatPath(path) }}
                       </button>
                     </div>
                     <label v-if="!selectedProfile" class="save-toggle-row">
@@ -782,7 +783,9 @@ function remove(s: SaveSnapshot) {
                       关闭预览
                     </button>
                   </div>
-                  <p class="save-source">{{ pending.source_path }}</p>
+                  <p class="save-source">
+                    {{ formatPath(pending.source_path) }}
+                  </p>
                   <dl class="save-diff-stats">
                     <div>
                       <dt>新增文件</dt>
@@ -806,7 +809,7 @@ function remove(s: SaveSnapshot) {
                             ? '删除'
                             : '修改'
                       }}</span
-                      ><code>{{ c.path }}</code>
+                      ><code>{{ formatPath(c.path) }}</code>
                     </li>
                   </ul>
                   <p v-if="pending.truncated" class="save-hint">

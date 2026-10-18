@@ -78,7 +78,8 @@ impl Database {
             Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.pragma_update(None, "trusted_schema", false)?;
         let db = Self { connection };
-        if db.schema_version()? != SCHEMA_VERSION {
+        let version = db.schema_version()?;
+        if !(1..=SCHEMA_VERSION).contains(&version) {
             return Err(invalid("备份数据库版本不兼容，请使用对应版本的软件。"));
         }
         let integrity: String = db
@@ -96,7 +97,10 @@ impl Database {
         {
             return Err(invalid("数据库存在无效归属关系，拒绝导入。"));
         }
-        let reference = Self::in_memory()?;
+        let mut reference = Self::in_memory()?;
+        if version < SCHEMA_VERSION {
+            reference.rollback_empty(version)?;
+        }
         if schema(&db.connection)? != schema(&reference.connection)? {
             return Err(invalid("数据库结构与当前应用不一致，拒绝导入。"));
         }
@@ -126,6 +130,12 @@ impl Database {
         }
         for collection in db.list_collections()? {
             db.get_collection(&collection.id)?;
+        }
+        if version < SCHEMA_VERSION {
+            let mut upgraded = Self::in_memory()?;
+            upgraded.restore_verified_snapshot(&db)?;
+            upgraded.migrate()?;
+            return Ok(upgraded);
         }
         Ok(db)
     }

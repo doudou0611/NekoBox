@@ -48,7 +48,7 @@ fn portable_directory_is_locked_and_status_reads_empty_library() {
     let f = Fixture::new();
     let status = f.backend.status().unwrap();
     assert!(status.portable);
-    assert_eq!(status.schema_version, 1);
+    assert_eq!(status.schema_version, crate::database::SCHEMA_VERSION);
     assert!(status.last_scan_task_id.is_none());
     assert_eq!(
         Backend::open(f.backend.data_directory.clone())
@@ -701,6 +701,9 @@ fn cached_exact_vndb_match_is_applied_automatically() {
 #[test]
 fn automatic_identity_requires_unique_confidence_but_not_language_or_cover() {
     let candidate = || MetadataCandidate {
+        title_ja: None,
+        title_zh: None,
+        title_en: None,
         provider: "bangumi".into(),
         remote_id: "123".into(),
         title: "中文作品".into(),
@@ -742,6 +745,9 @@ fn pending_metadata_candidates_are_exposed_in_game_and_home_status() {
     )
     .unwrap();
     let candidate = crate::domain::models::MetadataCandidate {
+        title_ja: None,
+        title_zh: None,
+        title_en: None,
         provider: "vndb".into(),
         remote_id: "v17".into(),
         title: "Kanon".into(),

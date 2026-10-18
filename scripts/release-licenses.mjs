@@ -87,6 +87,14 @@ const sections = [
   'The MPL-2.0 license text is included in licenses/MPL-2.0.txt.',
   '',
 ];
+sections.push(
+  '='.repeat(78),
+  'Data: PotatoDBMapper exact ID mappings (modified subset)',
+  'Source: https://github.com/GoldenPotato137/PotatoDBMapper',
+  'Only positive external IDs with similarity exactly 1.0 are retained.',
+  'License: Apache-2.0; licenses/PotatoDBMapper-Apache-2.0.txt',
+  '',
+);
 const lock = readFileSync(resolve(root, 'src-tauri/Cargo.lock'), 'utf8');
 const checksums = new Map();
 for (const block of lock.split('[[package]]')) {
@@ -237,10 +245,7 @@ for (const [directory] of [...npmPackages].sort(([a], [b]) =>
 const output = resolve(root, 'THIRD_PARTY_NOTICES.txt');
 writeFileSync(output, sections.join('\n'));
 if (!statSync(output).size) throw Error('第三方授权声明为空。');
-copyFileSync(
-  resolve(root, 'LICENSE'),
-  resolve(root, 'licenses/MIT.txt'),
-);
+copyFileSync(resolve(root, 'LICENSE'), resolve(root, 'licenses/MIT.txt'));
 console.log(
   `授权文件已生成：${packages.size} 个 Rust 依赖、${npmCount} 个前端依赖、${mplCount} 份 MPL 源码。`,
 );

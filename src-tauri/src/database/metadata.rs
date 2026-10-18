@@ -3,36 +3,104 @@ use crate::{
     backend::{self, Result},
     domain::models::MatchResult,
 };
-use rusqlite::{params, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeMap;
 
 type Projection = BTreeMap<String, Option<String>>;
-// Keep the imported name in storage; all UI-facing queries share this projection.
-// Older explicit names had no provenance: a name unlike every installation folder
-// is retained as a manual name. New edits are explicitly recorded below.
-pub(super) const DISPLAY_TITLE_SQL: &str = r#"CASE WHEN EXISTS(
-    SELECT 1 FROM metadata_records m WHERE m.game_id=g.id AND m.provider='manual'
-    AND m.field_name='title' AND m.is_user_edited=1
-) OR (NOT EXISTS(SELECT 1 FROM settings s WHERE s.key='metadata.generated_title.'||g.id)
-    AND EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id)
-    AND NOT EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id AND trim(i.folder_name)=trim(g.title) COLLATE NOCASE)
-) THEN g.title ELSE coalesce((
-    SELECT trim(json_extract(m.value_json,'$')) FROM metadata_records m
-    LEFT JOIN json_each(coalesce(
-        (SELECT json_extract(value_json,'$.title') FROM settings WHERE key='metadata.field_orders.'||g.id),
-        (SELECT nullif(value_json,'[]') FROM settings WHERE key='metadata.priority.'||g.id),
-        (SELECT (SELECT json_group_array(json_extract(j.value,'$.provider'))
-            FROM json_each(s.value_json,'$.sources') j WHERE json_extract(j.value,'$.enabled')=1)
-            FROM settings s WHERE s.key='metadata.sources'),
-        '["hikarinagi","bangumi","vndb"]'
-    )) o ON o.value=m.provider
-    WHERE m.game_id=g.id AND m.field_name IN ('title','title_zh','title_en','title_ja','title_alt','title_zh_translation')
-    AND json_type(m.value_json)='text' AND trim(json_extract(m.value_json,'$'))!=''
-    AND (m.is_user_edited=1 OR m.provider='manual' OR (m.provider IN ('hikarifield','steam') AND NOT EXISTS(SELECT 1 FROM settings so, json_each(so.value_json) jo WHERE so.key='metadata.override_groups.'||g.id AND jo.value='title')) OR o.value IS NOT NULL)
-    ORDER BY m.is_user_edited DESC, CASE WHEN m.provider='manual' THEN -2 WHEN m.provider IN ('hikarifield','steam') AND NOT EXISTS(SELECT 1 FROM settings so, json_each(so.value_json) jo WHERE so.key='metadata.override_groups.'||g.id AND jo.value='title') THEN -1 ELSE o.key END,
-        CASE WHEN m.field_name='title_zh_translation' THEN -1 WHEN m.field_name='title' THEN 0 ELSE 1 END, m.field_name
-    LIMIT 1
-),g.title) END"#;
+
+/// Store names are authoritative, independent of language and scraper field orders.
+pub(super) fn store_title(
+    connection: &rusqlite::Connection,
+    game: &str,
+) -> rusqlite::Result<Option<String>> {
+    connection.query_row(
+        "SELECT name FROM (
+            SELECT json_extract(value_json,'$') AS name,CASE provider WHEN 'hikarifield' THEN 0 ELSE 2 END AS priority
+            FROM metadata_records WHERE game_id=?1 AND provider IN ('hikarifield','steam') AND field_name='title'
+            UNION ALL
+            SELECT json_extract(value_json,'$.app.name'),1 FROM settings WHERE key='hikarifield.game.'||?1
+            UNION ALL
+            SELECT title,3 FROM games WHERE id=?1 AND EXISTS(SELECT 1 FROM game_installations WHERE game_id=?1 AND source='steam' AND scan_status<>'ignored')
+        ) WHERE typeof(name)='text' AND trim(name)<>'' ORDER BY priority LIMIT 1",
+        [game], |row| row.get::<_, String>(0),
+    ).optional()
+}
+
+pub(super) fn projected_title(
+    connection: &rusqlite::Connection,
+    game: &str,
+    language: backend::app_settings::TitleLanguage,
+) -> rusqlite::Result<String> {
+    let (stored, title_ja, title_zh, title_en) = connection.query_row(
+        "SELECT title,title_ja,title_zh,title_en FROM games WHERE id=?",
+        [game],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        },
+    )?;
+    if manual_title(connection, game)? {
+        return Ok(stored);
+    }
+    // Restored HIKARI FIELD packages preserve their saved names until explicitly edited.
+    let restored = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key='hikarifield.game.'||?1 AND json_extract(value_json,'$.metadata_restored')=1)",
+        [game], |row| row.get::<_, bool>(0),
+    )?;
+    if restored {
+        return Ok(stored);
+    }
+    if let Some(title) = store_title(connection, game)? {
+        return Ok(title);
+    }
+    Ok(display_title(
+        language,
+        &stored,
+        title_ja.as_deref(),
+        title_zh.as_deref(),
+        title_en.as_deref(),
+    ))
+}
+
+pub(crate) fn display_title(
+    language: backend::app_settings::TitleLanguage,
+    title: &str,
+    title_ja: Option<&str>,
+    title_zh: Option<&str>,
+    title_en: Option<&str>,
+) -> String {
+    use backend::app_settings::TitleLanguage;
+    let candidates = match language {
+        TitleLanguage::Japanese => [title_ja, title_zh, title_en],
+        TitleLanguage::Chinese => [title_zh, title_en, title_ja],
+        TitleLanguage::English => [title_en, title_zh, title_ja],
+    };
+    candidates
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .unwrap_or(title)
+        .to_owned()
+}
+pub(crate) fn manual_title(
+    connection: &rusqlite::Connection,
+    game: &str,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM metadata_records WHERE game_id=? AND provider='manual' AND field_name='title' AND is_user_edited=1)",
+        [game],
+        |row| row.get(0),
+    )
+}
+// `games.title` is the stable display projection. Metadata refreshes can only
+// replace title lanes through their explicit source order, while title-language
+// preferences change this one column so every backend query follows the choice.
+pub(super) const DISPLAY_TITLE_SQL: &str = "g.title";
 
 pub(super) fn source_order(connection: &rusqlite::Connection, game: &str) -> Result<Vec<String>> {
     let mut order = configured_source_order(connection, game)?;
@@ -132,8 +200,11 @@ fn configured_source_order(connection: &rusqlite::Connection, game: &str) -> Res
             .map(str::to_owned)
             .collect());
     };
-    let config: backend::metadata_sources::Config =
+    let mut config: backend::metadata_sources::Config =
         serde_json::from_str(&global).map_err(|_| backend::invalid("来源设置无效。"))?;
+    // Match the service layer's read-time upgrade of legacy title fields/providers.
+    // Prepared imports copy saved settings into a fresh database before priority exists.
+    config.normalize();
     config.validate()?;
     Ok(config.enabled())
 }
@@ -182,6 +253,7 @@ pub(super) fn sourced(
         let column = match (provider.as_str(), base) {
             ("vndb" | "hikarinagi", "title") => "title_en",
             ("bangumi" | "ymgal", "title") | (_, "title_alt") => "title_ja",
+            (_, "title_zh_translation") => "title_zh",
             (_, "description_zh") => "description",
             (_, "cover_url") => {
                 if let Some(path) = legacy_cover.filter(|path| path.starts_with("covers/")) {
@@ -194,7 +266,11 @@ pub(super) fn sourced(
             (_, name) => name,
         };
         let order = source_order_for(tx, game, column)?;
-        if !manually_edited && provider != "manual" && !order.contains(&provider) {
+        if !manually_edited
+            && provider != "manual"
+            && provider != "kun"
+            && !order.contains(&provider)
+        {
             continue;
         }
         if COLUMNS.contains(&column)
@@ -254,22 +330,39 @@ pub(super) fn merge(
     new: &Projection,
     automatic_description: bool,
 ) -> Result<()> {
+    let title_projectable = !manual_title(tx, game)?;
     for column in COLUMNS {
         let value = before.get(column).cloned().flatten();
         let old_value = old.get(column).cloned().flatten();
+        let new_value = new.get(column).cloned().flatten();
         // A value that does not equal the old provider projection belongs to local/manual data.
         if value.is_some()
             && value != old_value
             && !(column == "description" && automatic_description)
+            && !(title_projectable && column.starts_with("title_"))
         {
             continue;
         }
-        let next = new.get(column).cloned().flatten();
+        let next = new_value;
         tx.execute(
             &format!("UPDATE games SET {column}=?1,updated_at=?2 WHERE id=?3"),
             params![next, backend::now(), game],
         )?;
     }
+    let language: crate::backend::app_settings::TitleLanguage = tx
+        .query_row(
+            "SELECT value_json FROM settings WHERE key=?",
+            [crate::backend::app_settings::KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|raw| serde_json::from_str::<crate::backend::app_settings::Settings>(&raw).ok())
+        .map_or_default(|settings| settings.primary_title_language);
+    let projected = projected_title(tx, game, language)?;
+    tx.execute(
+        "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3 AND title<>?1",
+        params![projected, backend::now(), game],
+    )?;
     Ok(())
 }
 impl Database {
@@ -414,6 +507,7 @@ impl Database {
         for f in current.iter().filter(|f| {
             !f.manually_edited
                 && f.provider != "manual"
+                && !(f.provider == "kun" && backend::kun::is_auxiliary(&f.field))
                 && !selected
                     .iter()
                     .any(|g| g == backend::metadata_sources::field_group(&f.field))
@@ -423,6 +517,7 @@ impl Database {
         for f in old.iter().filter(|f| {
             !f.manually_edited
                 && f.provider != "manual"
+                && !(f.provider == "kun" && backend::kun::is_auxiliary(&f.field))
                 && !selected
                     .iter()
                     .any(|g| g == backend::metadata_sources::field_group(&f.field))
@@ -432,7 +527,7 @@ impl Database {
         }
         if !selected
             .iter()
-            .any(|g| matches!(g.as_str(), "title" | "title_zh" | "title_en"))
+            .any(|g| matches!(g.as_str(), "title_ja" | "title_zh" | "title_en"))
         {
             self.connection.execute(
                 "DELETE FROM aliases WHERE game_id=? AND provider!='manual'",
@@ -542,6 +637,7 @@ impl Database {
             "vndb" => format!("https://vndb.org/{remote_id}"),
             "bangumi" => format!("https://bgm.tv/subject/{remote_id}"),
             "ymgal" => format!("https://www.ymgal.games/ga{remote_id}"),
+            "kun" => format!("https://www.kungal.com/galgame/{remote_id}"),
             "hikarinagi" => format!("https://www.hikarinagi.org/galgames/{remote_id}"),
             "hikarifield" => "https://store.hikarifield.co.jp/".into(),
             "steam" => format!("https://store.steampowered.com/app/{remote_id}/"),

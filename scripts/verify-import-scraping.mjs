@@ -167,7 +167,9 @@ try {
                 scanned_directories: 2,
                 skipped_directories: 0,
               };
-            } else if (command === 'search_metadata') {
+            } else if (
+              ['search_metadata', 'search_import_metadata'].includes(command)
+            ) {
               const provider = request.payload.providers[0];
               if (
                 scenario === 'single-cancel' ||
@@ -478,7 +480,9 @@ try {
         );
         assert(
           requests
-            .filter((r) => r.command === 'search_metadata')
+            .filter((r) =>
+              ['search_metadata', 'search_import_metadata'].includes(r.command),
+            )
             .every((r) => r.payload.providers.length === 1),
         );
         assert.equal(
@@ -593,7 +597,11 @@ try {
           );
           assert.deepEqual(
             calls
-              .filter((r) => r.command === 'search_metadata')
+              .filter((r) =>
+                ['search_metadata', 'search_import_metadata'].includes(
+                  r.command,
+                ),
+              )
               .map((r) => r.payload.query),
             ['中文作品1', '中文作品2'],
           );

@@ -39,6 +39,9 @@ impl Database {
         let detail = self.get_game(&q.game_id)?;
         let before = [
             ("title", json!(detail.summary.title)),
+            ("title_ja", json!(detail.summary.title_ja)),
+            ("title_zh", json!(detail.summary.title_zh)),
+            ("title_en", json!(detail.summary.title_en)),
             ("cover_path", json!(detail.summary.cover_url)),
             ("developer", json!(detail.summary.developer)),
             ("source_rating", json!(detail.summary.source_rating)),
@@ -47,11 +50,14 @@ impl Database {
         ]
         .into_iter()
         .collect::<std::collections::BTreeMap<_, _>>();
-        if q.changes.is_empty() || q.changes.len() > 6 {
+        if q.changes.is_empty() || q.changes.len() > 7 {
             return Err(backend::invalid("请选择要修改的资料。"));
         }
         let mut edits = Vec::new();
         for (field, value) in &q.changes {
+            if field == "title" {
+                return Err(backend::invalid("请分别编辑日文、中文或英文标题。"));
+            }
             let old = before
                 .get(field.as_str())
                 .ok_or_else(|| backend::invalid("未知的资料字段。"))?;
@@ -91,15 +97,13 @@ impl Database {
                 .trim();
                 let limit = match field.as_str() {
                     "title" => 200,
+                    "title_ja" | "title_zh" | "title_en" => 200,
                     "developer" => 1024,
                     "cover_path" => 4096,
                     "description" => 100_000,
                     _ => 10,
                 };
-                if text.chars().count() > limit
-                    || text.contains('\0')
-                    || field == "title" && text.is_empty()
-                {
+                if text.chars().count() > limit || text.contains('\0') {
                     return Err(backend::invalid("资料超出长度限制或名称为空。"));
                 }
                 if field == "release_date"
@@ -110,20 +114,63 @@ impl Database {
                 }
                 text.to_owned()
             };
-            edits.push((field, text));
+            edits.push((field.clone(), text));
         }
         let tx = self.connection.transaction()?;
+        let mut title_changed = false;
         for (field, text) in edits {
             tx.execute("INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited,fetched_at) VALUES(?1,?2,'manual',?3,?4,1,?5) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET value_json=excluded.value_json,is_user_edited=1,fetched_at=excluded.fetched_at", params![backend::id(),q.game_id,field,serde_json::to_string(&text).map_err(|_| backend::invalid("资料无法保存。"))?,backend::now()])?;
             if field != "source_rating" {
-                // Only validated, fixed field names enter this SQL fragment.
+                // Only the fixed edit contract enters SQL; title lanes stay independent.
                 tx.execute(
-                    &format!("UPDATE games SET {field}=?1,updated_at=?2 WHERE id=?3"),
+                    "UPDATE games SET title_ja=CASE WHEN ?1='title_ja' THEN ?2 ELSE title_ja END,title_zh=CASE WHEN ?1='title_zh' THEN ?2 ELSE title_zh END,title_en=CASE WHEN ?1='title_en' THEN ?2 ELSE title_en END,cover_path=CASE WHEN ?1='cover_path' THEN ?2 ELSE cover_path END,developer=CASE WHEN ?1='developer' THEN ?2 ELSE developer END,release_date=CASE WHEN ?1='release_date' THEN ?2 ELSE release_date END,description=CASE WHEN ?1='description' THEN ?2 ELSE description END,updated_at=?3 WHERE id=?4",
                     params![
+                        field,
                         if text.is_empty() { None } else { Some(&text) },
                         backend::now(),
                         q.game_id
                     ],
+                )?;
+                if matches!(field.as_str(), "title_ja" | "title_zh" | "title_en") {
+                    title_changed = true;
+                }
+            }
+        }
+        if title_changed && !super::metadata::manual_title(&tx, &q.game_id)? {
+            let language: crate::backend::app_settings::TitleLanguage = tx
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key=?",
+                    [crate::backend::app_settings::KEY],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| {
+                    serde_json::from_str::<crate::backend::app_settings::Settings>(&raw).ok()
+                })
+                .map_or_default(|settings| settings.primary_title_language);
+            let (stored, title_ja, title_zh, title_en) = tx.query_row(
+                "SELECT title,title_ja,title_zh,title_en FROM games WHERE id=?",
+                [&q.game_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )?;
+            let projected = super::metadata::display_title(
+                language,
+                &stored,
+                title_ja.as_deref(),
+                title_zh.as_deref(),
+                title_en.as_deref(),
+            );
+            if projected != stored {
+                tx.execute(
+                    "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3",
+                    params![projected, backend::now(), q.game_id],
                 )?;
             }
         }

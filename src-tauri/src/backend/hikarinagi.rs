@@ -36,21 +36,19 @@ fn client() -> Result<Client> {
 }
 
 fn application_token(backend: &Backend, http: &Client) -> Result<String> {
+    let _permit = super::source_requests::acquire(backend, "hikarinagi")?;
     let (client_id, secret) = match super::hikarinagi_settings::authorization(backend)? {
         super::hikarinagi_settings::Authorization::AccessToken(token) => return Ok(token),
         super::hikarinagi_settings::Authorization::ClientCredentials(id, secret) => (id, secret),
     };
-    let response = super::http_retry::send_checked(
-        || {
-            http.post(TOKEN_URL)
-                .timeout(super::metadata_sources::remaining(backend))
-                .basic_auth(&client_id, Some(&secret))
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header(header::ACCEPT, "application/json")
-                .body("grant_type=client_credentials&scope=catalog%3Afull")
-        },
-        || backend.ensure_search_active(),
-    )?;
+    let response = super::http_retry::send_source(backend, "hikarinagi", || {
+        http.post(TOKEN_URL)
+            .timeout(super::metadata_sources::remaining(backend))
+            .basic_auth(&client_id, Some(&secret))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ACCEPT, "application/json")
+            .body("grant_type=client_credentials&scope=catalog%3Afull")
+    })?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let value = response.json::<Value>().unwrap_or(Value::Null);
@@ -77,15 +75,13 @@ fn application_token(backend: &Backend, http: &Client) -> Result<String> {
 }
 
 fn get_json(backend: &Backend, http: &Client, token: &str, url: &str) -> Result<Value> {
-    let response = super::http_retry::send_checked(
-        || {
-            http.get(url)
-                .timeout(super::metadata_sources::remaining(backend))
-                .bearer_auth(token)
-                .header(header::ACCEPT, "application/json")
-        },
-        || backend.ensure_search_active(),
-    )?;
+    let _permit = super::source_requests::acquire(backend, "hikarinagi")?;
+    let response = super::http_retry::send_source(backend, "hikarinagi", || {
+        http.get(url)
+            .timeout(super::metadata_sources::remaining(backend))
+            .bearer_auth(token)
+            .header(header::ACCEPT, "application/json")
+    })?;
     if !response.status().is_success() {
         return Err(ServiceError(
             match response.status().as_u16() {
@@ -251,6 +247,9 @@ pub fn search(
             let subtitle = text(item, "subtitle");
             let cover_url = item.get("cover").and_then(|cover| text(cover, "url"));
             Some(crate::domain::models::MetadataCandidate {
+                title_ja: text(item, "origin_title").or_else(|| subtitle.clone()),
+                title_zh: text(item, "trans_title").or_else(|| Some(title.clone())),
+                title_en: None,
                 provider: "hikarinagi".into(),
                 remote_id,
                 title: title.clone(),
@@ -341,24 +340,22 @@ pub fn confirm(
         &fields,
         &[],
         &fetched_at,
-        true,
+        false,
     )?;
-    if let Some(url) = cover_url.filter(|_| {
-        super::metadata_sources::needs_cover(backend, &request.game_id, "hikarinagi")
-            .unwrap_or(true)
-    }) {
-        let cached = crate::backend::bangumi::cache_image_for(backend, "hikarinagi", &url)?;
-        backend.database()?.apply_remote_fields(
-            &request.game_id,
-            "hikarinagi",
-            &request.remote_id,
-            &[("cover_path".into(), cached)],
-            &[],
-            &fetched_at,
-            false,
-        )?;
-    }
-    Ok(result)
+    super::metadata_fetch::finish(
+        backend,
+        result,
+        || Ok(()),
+        |cover| {
+            super::metadata_fetch::cover(
+                cover,
+                &request.game_id,
+                "hikarinagi",
+                &request.remote_id,
+                cover_url.as_deref(),
+            )
+        },
+    )
 }
 
 fn translated_intro_hint(data: &Value) -> Option<bool> {

@@ -123,6 +123,15 @@ impl Database {
         if !locked && !ownership.metadata_restored {
             tx.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url,fetched_at) VALUES(?1,?2,'hikarifield',?3,'title',?4,'https://store.hikarifield.co.jp/',?5) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET value_json=excluded.value_json,remote_id=excluded.remote_id,fetched_at=excluded.fetched_at WHERE metadata_records.is_user_edited=0", params![backend::id(),game_id,app.id.to_string(),serde_json::to_string(&app.name).map_err(|_|backend::invalid("游戏名称无效。"))?,backend::now()])?;
         }
+        if !locked && !ownership.metadata_restored && !super::metadata::manual_title(&tx, &game_id)?
+        {
+            if let Some(title) = super::metadata::store_title(&tx, &game_id)? {
+                tx.execute(
+                    "UPDATE games SET title=?1 WHERE id=?2",
+                    params![title, game_id],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(is_new)
     }

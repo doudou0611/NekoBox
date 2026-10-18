@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { installationLaunchable } from '../services/steamImport';
 import {
   computed,
@@ -1211,7 +1212,7 @@ onBeforeUnmount(() => {
       >
         <div>
           <strong>版本 {{ index + 1 }} · {{ install.source }}</strong>
-          <p :title="install.absolute_path">
+          <p :title="formatPath(install.absolute_path)">
             {{ install.absolute_path.split(/[\\/]/).at(-1) }}
           </p>
           <small>{{

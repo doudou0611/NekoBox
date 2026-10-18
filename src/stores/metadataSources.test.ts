@@ -19,6 +19,7 @@ it('fresh defaults enable only Hikarinagi and retain all sources for later opt-i
     { provider: 'bangumi', enabled: false },
     { provider: 'vndb', enabled: false },
     { provider: 'ymgal', enabled: false },
+    { provider: 'kun', enabled: false },
   ]);
 });
 it('loading preserves existing enabled choices and order without saving over them', async () => {
@@ -32,6 +33,7 @@ it('loading preserves existing enabled choices and order without saving over the
   expect(store.metadataSources.sources).toEqual([
     ...sources,
     { provider: 'ymgal', enabled: false },
+    { provider: 'kun', enabled: false },
   ]);
   expect(mock.api).toHaveBeenCalledExactlyOnceWith('get_metadata_sources', {});
 });
@@ -69,6 +71,7 @@ it('migrates legacy preview orders and preserves individual field and timeout se
     'hikarinagi',
     'bangumi',
     'ymgal',
+    'kun',
   ]);
   expect(legacy.scraper).toBe('mixed');
   expect(legacy.field_orders.description).toEqual(['bangumi', 'vndb']);
@@ -80,7 +83,7 @@ it('an unsuccessful policy save leaves the entire stored plan intact', async () 
   await expect(
     store.saveMetadataConfig({
       ...before,
-      field_orders: { title: ['vndb'] },
+      field_orders: { title_ja: ['vndb'] },
       source_timeouts: { vndb: 3 },
     }),
   ).rejects.toThrow('保存失败');

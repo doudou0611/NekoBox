@@ -14,7 +14,7 @@ export const BACKUP_CATEGORIES = [
   {
     value: 'personal',
     label: '个人资料',
-    description: '笔记、用户标签、评分与收藏',
+    description: '用户标签、评分与收藏',
   },
   {
     value: 'settings',

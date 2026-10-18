@@ -2,8 +2,8 @@ use super::{DatabaseError, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 1;
-pub const DOMAIN_TABLES: [&str; 17] = [
+pub const SCHEMA_VERSION: u32 = 2;
+pub const DOMAIN_TABLES: [&str; 16] = [
     "games",
     "game_installations",
     "metadata_records",
@@ -15,7 +15,6 @@ pub const DOMAIN_TABLES: [&str; 17] = [
     "screenshots",
     "tags",
     "game_tags",
-    "notes",
     "smart_filters",
     "collections",
     "collection_members",
@@ -31,12 +30,20 @@ pub(super) struct Migration {
     pub down: &'static str,
 }
 
-pub(super) const MIGRATIONS: &[Migration] = &[Migration {
-    version: SCHEMA_VERSION,
-    name: "initial",
-    up: include_str!("../../migrations/0001_initial.up.sql"),
-    down: include_str!("../../migrations/0001_initial.down.sql"),
-}];
+pub(super) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial",
+        up: include_str!("../../migrations/0001_initial.up.sql"),
+        down: include_str!("../../migrations/0001_initial.down.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "library_tools",
+        up: include_str!("../../migrations/0002_library_tools.up.sql"),
+        down: include_str!("../../migrations/0002_library_tools.down.sql"),
+    },
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MigrationReport {

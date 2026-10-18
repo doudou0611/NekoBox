@@ -7,7 +7,8 @@ use galgame_manager_lib::{
     },
 };
 fn main() {
-    let mixed = std::env::args().any(|arg| arg == "--mixed");
+    let field_policy = std::env::args().any(|arg| arg == "--field-policy");
+    let mixed = field_policy || std::env::args().any(|arg| arg == "--mixed");
     let root = std::env::temp_dir().join(format!("neko-ymgal-probe-{}", backend::id()));
     let result = (|| -> backend::Result<()> {
         let b = Backend::open(root.clone())?;
@@ -48,8 +49,11 @@ fn main() {
             let mut config = backend::metadata_sources::get(&b)?;
             config.scraper = "mixed".into();
             for source in &mut config.sources {
-                source.enabled = true;
-                config.source_timeouts.insert(source.provider.clone(), 15);
+                source.enabled =
+                    !field_policy || matches!(source.provider.as_str(), "ymgal" | "vndb");
+                config
+                    .source_timeouts
+                    .insert(source.provider.clone(), if field_policy { 30 } else { 15 });
             }
             config.field_orders.insert(
                 "description".into(),
@@ -60,13 +64,28 @@ fn main() {
                     "hikarinagi".into(),
                 ],
             );
+            if field_policy {
+                config.field_orders = backend::metadata_sources::FIELDS
+                    .into_iter()
+                    .map(|field| (field.into(), vec![]))
+                    .collect();
+                config
+                    .field_orders
+                    .insert("title".into(), vec!["ymgal".into()]);
+                config
+                    .field_orders
+                    .insert("description".into(), vec!["vndb".into()]);
+                config
+                    .field_orders
+                    .insert("cover".into(), vec!["vndb".into()]);
+            }
             backend::metadata_sources::save(&b, config)?;
         }
         let started = std::time::Instant::now();
         let result = backend::metadata_sources::confirm(
             &b,
             &ConfirmMetadataMatchRequest {
-                manual: false,
+                manual: field_policy,
                 title_hint: Some(candidate.title),
                 game_id: game.clone(),
                 provider: "ymgal".into(),
@@ -86,7 +105,20 @@ fn main() {
                     .len()
             );
             let unchanged = backend::metadata_sources::get(&b)?;
-            assert_eq!(unchanged.field_orders["description"][0], "ymgal");
+            assert_eq!(
+                unchanged.field_orders["description"][0],
+                if field_policy { "vndb" } else { "ymgal" }
+            );
+        }
+        if field_policy {
+            for (field, provider) in [
+                ("title", "ymgal"),
+                ("description", "vndb"),
+                ("cover", "vndb"),
+            ] {
+                assert_eq!(detail.metadata_origins[field].provider, provider);
+                println!("Manual Mixed policy verified: {field} <- {provider}");
+            }
         }
         println!("YMGal live archive: {} fields, title={}, description={}, characters={}, staff={}, cover={}", detail.metadata.len(),detail.summary.title,detail.description.is_some(),detail.extra_metadata.contains_key("characters"),detail.extra_metadata.contains_key("staff"),detail.summary.cover_url.is_some());
         if let Some(warning) = result.supplementation_message {

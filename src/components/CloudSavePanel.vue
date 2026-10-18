@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatPath } from '../services/pathDisplay';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { api, errorText, notify } from '../stores/library';
 import { chooseCloudSaveRoot, loadCloudSaveRoot } from '../stores/cloudSaves';
@@ -23,14 +24,6 @@ const legacyOpener = ref<HTMLButtonElement>();
 let revision = 0;
 const connected = computed(() => !!status.value?.binding);
 const mirrored = computed(() => status.value?.binding?.mode === 'mirror');
-function displayPath(path?: string) {
-  if (!path) return '';
-  return path.startsWith('\\\\?\\UNC\\')
-    ? '\\\\' + path.slice(8)
-    : path.startsWith('\\\\?\\')
-      ? path.slice(4)
-      : path;
-}
 watch(
   () => props.profileId,
   async (id) => {
@@ -92,7 +85,7 @@ async function connect() {
     if (current.binding) {
       status.value = current;
       emit('changed');
-      notify('已识别并使用同步盘中的存档，本地安全副本已保留。');
+      notify('此存档已连接同步盘。');
       return;
     }
     const value = await api('preview_cloud_save', {
@@ -215,13 +208,13 @@ defineExpose({ connect });
       }}</span>
     </header>
     <div v-if="connected" class="cloud-save-route">
-      <p :title="status?.binding?.source">
-        <span>游戏存档位置</span>{{ displayPath(status?.binding?.source) }}
+      <p :title="formatPath(status?.binding?.source)">
+        <span>游戏存档位置</span>{{ formatPath(status?.binding?.source) }}
       </p>
       <span class="cloud-save-route-arrow" aria-hidden="true">↓</span>
       <p :title="status?.binding?.target">
         <span>{{ mirrored ? '同步盘存档副本' : '同步盘中的实际文件' }}</span
-        >{{ displayPath(status?.binding?.target) }}
+        >{{ formatPath(status?.binding?.target) }}
       </p>
     </div>
     <p v-else class="cloud-save-description">
@@ -299,7 +292,7 @@ defineExpose({ connect });
                 :disabled="busy"
               />
               <span
-                ><strong>{{ displayPath(copy.source_path) }}</strong
+                ><strong>{{ formatPath(copy.source_path) }}</strong
                 ><small
                   >{{ copy.file_count }} 个文件 ·
                   {{ formatBytes(copy.size_bytes) }}</small
@@ -359,7 +352,7 @@ defineExpose({ connect });
               : '选择这次采用的进度。连接前会备份本地存档，替换的目录也会保留副本。'
           }}
         </p>
-        <p class="cloud-save-choice-path">{{ pending.target }}</p>
+        <p class="cloud-save-choice-path">{{ formatPath(pending.target) }}</p>
         <div class="cloud-save-choice-actions">
           <template v-if="pending.action === 'connect'"
             ><button
