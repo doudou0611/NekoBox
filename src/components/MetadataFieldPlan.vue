@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import MetadataSourceOrder from './MetadataSourceOrder.vue';
+import BackgroundArtField from './BackgroundArtField.vue';
+import type { BackgroundArtPolicy } from '../services/metadataPolicy';
 import {
   metadataFields,
   fieldProviders,
@@ -14,10 +16,12 @@ const props = defineProps<{
   enabled?: MetadataProvider[];
   disabled?: boolean;
   selective?: boolean;
+  backgroundPolicy?: BackgroundArtPolicy;
 }>();
 const emit = defineEmits<{
   change: [MetadataField, MetadataProvider[]];
   toggle: [MetadataField, boolean];
+  'change-background': [BackgroundArtPolicy];
 }>();
 const group = ref('文字资料');
 const expanded = ref<MetadataField | null>(null);
@@ -46,72 +50,79 @@ function order(field: MetadataField) {
       </button>
     </div>
     <div class="field-list">
-      <article
-        v-for="field in visible"
-        :key="field.key"
-        class="field-row"
-        :class="{ expanded: expanded === field.key }"
-      >
-        <div class="field-heading">
-          <input
-            v-if="selective"
-            type="checkbox"
-            :aria-label="`刮削${field.label}`"
-            :checked="order(field.key).length > 0"
-            :disabled="disabled"
-            @change="
-              emit(
-                'toggle',
-                field.key,
-                ($event.target as HTMLInputElement).checked,
-              )
-            "
-          />
-          <button
-            type="button"
-            class="field-open"
-            :aria-expanded="expanded === field.key"
-            @click="expanded = expanded === field.key ? null : field.key"
-          >
-            <strong>{{ field.label }}</strong
-            ><span class="field-summary">{{
-              order(field.key).length
-                ? order(field.key)
-                    .map((p) => providerLabels[p])
-                    .join(' → ')
-                : selective
-                  ? '保留现有资料'
-                  : '保留现有资料'
-            }}</span
-            ><span class="field-chevron" aria-hidden="true">⌄</span>
-          </button>
-        </div>
-        <div class="field-expand">
-          <div>
-            <div class="field-editor">
-              <MetadataSourceOrder
-                v-if="!selective || order(field.key).length"
-                :order="order(field.key)"
-                :available="fieldProviders[field.key]"
-                :enabled="enabled"
-                :disabled="disabled"
-                :label="field.label"
-                @change="emit('change', field.key, $event)"
-              />
-              <p v-else class="field-empty">
-                {{
-                  selective
-                    ? '勾选后选择本次使用的来源。'
-                    : '当前来源不提供此项资料，可添加支持此项的来源。'
-                }}
-              </p>
-              <p class="field-hint">
-                按顺序采用第一个有数据的来源；未提供或超时则尝试下一来源。
-              </p>
+      <template v-for="field in visible" :key="field.key">
+        <article
+          class="field-row"
+          :class="{ expanded: expanded === field.key }"
+        >
+          <div class="field-heading">
+            <input
+              v-if="selective"
+              type="checkbox"
+              :aria-label="`刮削${field.label}`"
+              :checked="order(field.key).length > 0"
+              :disabled="disabled"
+              @change="
+                emit(
+                  'toggle',
+                  field.key,
+                  ($event.target as HTMLInputElement).checked,
+                )
+              "
+            />
+            <button
+              type="button"
+              class="field-open"
+              :aria-expanded="expanded === field.key"
+              @click="expanded = expanded === field.key ? null : field.key"
+            >
+              <strong>{{ field.label }}</strong
+              ><span class="field-summary">{{
+                order(field.key).length
+                  ? order(field.key)
+                      .map((p) => providerLabels[p])
+                      .join(' → ')
+                  : selective
+                    ? '保留现有资料'
+                    : '保留现有资料'
+              }}</span
+              ><span class="field-chevron" aria-hidden="true">⌄</span>
+            </button>
+          </div>
+          <div class="field-expand">
+            <div>
+              <div class="field-editor">
+                <MetadataSourceOrder
+                  v-if="!selective || order(field.key).length"
+                  :order="order(field.key)"
+                  :available="fieldProviders[field.key]"
+                  :enabled="enabled"
+                  :disabled="disabled"
+                  :label="field.label"
+                  @change="emit('change', field.key, $event)"
+                />
+                <p v-else class="field-empty">
+                  {{
+                    selective
+                      ? '勾选后选择本次使用的来源。'
+                      : '当前来源不提供此项资料，可添加支持此项的来源。'
+                  }}
+                </p>
+                <p class="field-hint">
+                  按顺序采用第一个有数据的来源；未提供或超时则尝试下一来源。
+                </p>
+              </div>
             </div>
           </div>
-        </div>
-      </article>
+        </article>
+        <BackgroundArtField
+          v-if="field.key === 'cover' && backgroundPolicy"
+          :policy="backgroundPolicy"
+          :selective="selective"
+          :disabled="disabled"
+          @change="emit('change-background', $event)"
+        />
+      </template>
     </div>
   </div>
 </template>

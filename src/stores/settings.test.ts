@@ -21,6 +21,7 @@ it('loads legacy preferences with an empty sidebar order', async () => {
   expect(store.appSettings.value.theme).toBe('dark');
   expect(store.appSettings.value.gallery_columns).toBe(5);
   expect(store.appSettings.value.close_behavior).toBe('ask');
+  expect(store.appSettings.value.detail_layout).toBe('poster');
   expect(store.appSettings.value.typography.text_scale).toBe(100);
   expect(store.appSettings.value.typography.body_font_id).toBeNull();
   expect(store.appSettings.value.primary_title_language).toBe('japanese');
@@ -82,4 +83,31 @@ it('preview saves can copy nested reactive order maps while changing another pre
     'a',
   ]);
   expect(state.api).not.toHaveBeenCalled();
+});
+
+it('detail layout survives queued unrelated saves and a subsequent settings load', async () => {
+  let saved = structuredClone(DEFAULT_SETTINGS);
+  state.api.mockImplementation(async (command, value) => {
+    if (command === 'save_app_settings')
+      saved = JSON.parse(JSON.stringify(value));
+    return structuredClone(saved);
+  });
+  await store.loadAppSettings();
+  const before = { ...store.appSettings.value };
+  await Promise.all([
+    store.saveAppSettings({ ...before, detail_layout: 'cover' }, [
+      'detail_layout',
+    ]),
+    store.saveAppSettings({ ...before, theme: 'dark' }, ['theme']),
+  ]);
+  store.appSettings.loaded = false;
+  await store.loadAppSettings();
+  expect(store.appSettings.value.detail_layout).toBe('cover');
+  expect(store.appSettings.value.theme).toBe('dark');
+  expect(store.appSettings.value.startup_page).toBe('home');
+});
+it('an unsupported stored layout falls back to the existing poster page', async () => {
+  state.api.mockResolvedValue({ detail_layout: 'unknown' });
+  await store.loadAppSettings();
+  expect(store.appSettings.value.detail_layout).toBe('poster');
 });

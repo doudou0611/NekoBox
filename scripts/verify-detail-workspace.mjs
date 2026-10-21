@@ -5,10 +5,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1421';
+const detailLayout = process.env.DETAIL_LAYOUT === 'cover' ? 'cover' : 'poster';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
 const evidence = resolve(
   '.tools/detail-workspace-evidence',
-  String(Date.now()),
+  `${Date.now()}-${detailLayout}`,
 );
 mkdirSync(evidence, { recursive: true });
 const browser = await chromium.launch({
@@ -251,7 +252,7 @@ try {
       body: `<html><head><meta charset="utf-8"></head><body><div id="test-root"></div><script type="module">
   import {createApp} from '${vue}'; import App from '/src/App.vue'; import {createAppRouter} from '/src/router/index.ts'; import {createMemoryHistory} from '${routerModule}'; import {DEFAULT_SETTINGS} from '/src/types/settings.ts'; import {loadDetail,local,preview} from '${library}';
   import '/src/style.css'; import '/src/appearance.css'; import '/src/settings.css'; import '/src/sidebar-tools.css'; import '/src/detail-workspace.css';
-  window.fixture.settings={...DEFAULT_SETTINGS,ui_refresh_seconds:15};window.detailTest={loadDetail,local,preview};
+  window.fixture.settings={...DEFAULT_SETTINGS,ui_refresh_seconds:15,detail_layout:${JSON.stringify(detailLayout)}};window.detailTest={loadDetail,local,preview};
   const router=createAppRouter(createMemoryHistory());await router.push('/games/workspace-game?panel=information');await router.isReady();createApp(App).use(router).mount('#test-root');
   </script></body></html>`,
     }),
@@ -282,7 +283,7 @@ try {
       'translation',
     ],
   );
-  const title = page.getByRole('textbox', { name: '作品名称' });
+  const title = page.getByRole('textbox', { name: /^日文标题/ });
   const developer = page.getByRole('textbox', { name: '开发商' });
   const description = page.getByRole('textbox', { name: '简介编辑' });
   assert.equal(await developer.inputValue(), 'Fixture Studio');
@@ -384,7 +385,10 @@ try {
         .filter((c) => c.command === 'update_game_metadata')
         .at(-1).payload,
   );
-  assert.deepEqual(Object.keys(edit.changes).sort(), ['description', 'title']);
+  assert.deepEqual(Object.keys(edit.changes).sort(), [
+    'description',
+    'title_ja',
+  ]);
   assert.equal(edit.expected.description, '刮削自动填入的中文简介。');
   assert.equal(
     await page.locator('[data-detail-heading]').innerText(),

@@ -1,12 +1,15 @@
 import { watchEffect } from 'vue';
 import { preview } from '../preview/store';
+import { desktop } from '../stores/library';
+import { appSettings } from '../stores/settings';
 import { PALETTES, paletteTokens } from '../preview/palettes';
 
 export function usePreviewAppearance() {
   try {
-    const saved = JSON.parse(
-      localStorage.getItem('galgame.appearance') || 'null',
-    );
+    const saved =
+      desktop && appSettings.loaded
+        ? appSettings.value
+        : JSON.parse(localStorage.getItem('galgame.appearance') || 'null');
     if (saved && PALETTES.some((p) => p.id === saved.palette))
       preview.palette = saved.palette;
     if (saved && ['dark', 'light'].includes(saved.theme))

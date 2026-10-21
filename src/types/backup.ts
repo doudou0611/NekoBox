@@ -1,3 +1,4 @@
+import type { MetadataConfig } from '../services/metadataPolicy';
 export const BACKUP_CATEGORIES = [
   {
     value: 'metadata',
@@ -92,7 +93,20 @@ export interface ApplicationRestorePreview {
   size_bytes: number;
   save_paths: Record<string, string>;
 }
+export interface MetadataRefreshItem {
+  game_id: string;
+  title: string;
+  cover_url: string | null;
+  sources: string[];
+  status:
+    'queued' | 'running' | 'succeeded' | 'skipped' | 'failed' | 'cancelled';
+  message: string;
+  messages: string[];
+}
 export interface MetadataRefreshStatus {
+  task_id: string;
+  config: MetadataConfig | null;
+  items: MetadataRefreshItem[];
   status: string;
   total: number;
   processed: number;

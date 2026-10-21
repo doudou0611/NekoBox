@@ -2,12 +2,15 @@
 import SettingsSection from './settings/SettingsSection.vue';
 import { computed, onMounted, ref } from 'vue';
 import MetadataFieldPlan from './MetadataFieldPlan.vue';
+import BackgroundArtField from './BackgroundArtField.vue';
 import {
   providerLabels,
   metadataFields,
   fieldProviders,
+  normalizeBackgroundArt,
   type MetadataField,
   type MetadataConfig,
+  type BackgroundArtPolicy,
 } from '../services/metadataPolicy';
 import type { MetadataProvider } from '../services/metadataScraper';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
@@ -21,6 +24,14 @@ import {
 } from '../stores/metadataSources';
 const sourceBusy = ref(false);
 const saveState = ref('');
+const backgroundPolicy = computed(() =>
+  normalizeBackgroundArt(metadataSources.background_art),
+);
+function changeBackground(value: Partial<BackgroundArtPolicy>) {
+  const config = metadataConfig();
+  config.background_art = { ...backgroundPolicy.value, ...value };
+  void changeConfig(config);
+}
 function editableConfig(): MetadataConfig {
   const config = metadataConfig();
   const fallback = config.sources
@@ -210,14 +221,22 @@ onMounted(() => {
         </div>
         <MetadataFieldPlan
           :orders="orders"
+          :background-policy="backgroundPolicy"
           :fallback="[]"
           :disabled="sourceBusy || !metadataSources.loaded"
+          @change-background="changeBackground"
           @change="changeOrder"
         />
       </div>
       <p v-else class="settings-explanation">
         新任务统一使用所选来源；Mixed 的字段顺序会保留，切换回来即可继续使用。
       </p>
+      <BackgroundArtField
+        v-if="metadataSources.scraper !== 'mixed'"
+        :policy="backgroundPolicy"
+        :disabled="sourceBusy || !metadataSources.loaded"
+        @change="changeBackground"
+      />
       <label class="preference-field"
         >VNDB API Token<input
           v-model="token"

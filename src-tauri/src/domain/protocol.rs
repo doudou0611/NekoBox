@@ -65,7 +65,7 @@ pub const EVENTS: [(&str, &str); 6] = [
     ("download_progress", "download:progress"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 152] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 159] = [
     "add_play_session",
     "preview_relocation",
     "confirm_relocation",
@@ -85,6 +85,7 @@ pub const IMPLEMENTED_COMMANDS: [&str; 152] = [
     "open_app_update_release",
     "cache_remote_image",
     "open_bangumi_login",
+    "preview_metadata_refresh",
     "start_metadata_refresh",
     "get_metadata_refresh",
     "cancel_metadata_refresh",
@@ -176,6 +177,12 @@ pub const IMPLEMENTED_COMMANDS: [&str; 152] = [
     "get_translation_settings",
     "get_hikarinagi_settings",
     "get_hikarinagi_rates",
+    "get_kun_ratings",
+    "get_catalog_story",
+    "get_showroom_art",
+    "get_release_calendar",
+    "get_catalog_reviews",
+    "get_catalog_character",
     "get_hikarinagi_review",
     "submit_hikarinagi_review",
     "save_hikarinagi_settings",

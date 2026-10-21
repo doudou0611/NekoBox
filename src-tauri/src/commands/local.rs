@@ -278,6 +278,30 @@ command!(test_hikarinagi_connection, EmptyRequest, bool, |b, _, _| {
     backend::hikarinagi::test_connection(&b)
 });
 command!(
+    get_kun_ratings,
+    backend::kun_ratings::Request,
+    backend::kun_ratings::Response,
+    |b, q, _| backend::kun_ratings::get(&b, q)
+);
+command!(
+    get_catalog_story,
+    backend::catalog_story::Request,
+    backend::catalog_story::Response,
+    |b, q, _| backend::catalog_story::get(&b, q)
+);
+command!(
+    get_release_calendar,
+    backend::release_calendar::Request,
+    backend::release_calendar::Response,
+    |b, q, _| backend::release_calendar::get(&b, q)
+);
+command!(
+    get_showroom_art,
+    backend::showroom_art::Request,
+    backend::showroom_art::Response,
+    |b, q, _| backend::showroom_art::get(&b, q)
+);
+command!(
     get_hikarinagi_rates,
     backend::hikarinagi_rates::Request,
     backend::hikarinagi_rates::Response,
@@ -735,6 +759,12 @@ command!(
 );
 
 command!(
+    preview_metadata_refresh,
+    backend::metadata_refresh::PreviewRequest,
+    backend::metadata_refresh::Status,
+    |b, q, _| backend::metadata_refresh::preview(&b, q)
+);
+command!(
     start_metadata_refresh,
     backend::metadata_refresh::Request,
     backend::metadata_refresh::Status,
@@ -1076,4 +1106,17 @@ command!(
     EmptyRequest,
     backend::nextmoe_account::Account,
     |b, _, _| backend::nextmoe_account::logout(&b)
+);
+
+command!(
+    get_catalog_reviews,
+    backend::catalog_community::ReviewsRequest,
+    backend::catalog_community::ReviewsResponse,
+    |b, q, _| backend::catalog_community::reviews(&b, q)
+);
+command!(
+    get_catalog_character,
+    backend::catalog_community::CharacterRequest,
+    backend::catalog_community::CharacterResponse,
+    |b, q, _| backend::catalog_community::character(&b, q)
 );

@@ -25,6 +25,7 @@ import GalleryColumns from '../components/settings/GalleryColumns.vue';
 import FontSettings from '../components/settings/FontSettings.vue';
 import CloudSaveSettings from '../components/settings/CloudSaveSettings.vue';
 import TitleLanguageSettings from '../components/settings/TitleLanguageSettings.vue';
+import DetailLayoutSettings from '../components/settings/DetailLayoutSettings.vue';
 
 const route = useRoute();
 const chapters = [
@@ -292,6 +293,26 @@ onUnmounted(() => {
         </div>
       </SettingsSection>
       <SettingsSection
+        title="游戏详情页"
+        description="选择封面大图或经典海报布局，按自己的喜好阅读作品。"
+      >
+        <div class="settings-card">
+          <DetailLayoutSettings
+            v-model="draft.detail_layout"
+            :disabled="busy || !appSettings.loaded"
+          />
+          <div class="preference-actions">
+            <button
+              class="secondary-button"
+              :disabled="busy || !appSettings.loaded"
+              @click="save(['detail_layout'])"
+            >
+              保存详情页模式
+            </button>
+          </div>
+        </div>
+      </SettingsSection>
+      <SettingsSection
         title="标题语言"
         description="选择作品在馆藏、首页与详情中首要呈现的名字。"
       >
@@ -318,7 +339,7 @@ onUnmounted(() => {
       </SettingsSection>
       <SettingsSection
         title="打开时的风景"
-        description="从展厅首页开始，或直接回到游戏库。"
+        description="选择从首页、沉浸模式或游戏库开启。"
       >
         <div class="settings-card">
           <SettingsChoice
@@ -326,6 +347,7 @@ onUnmounted(() => {
             label="启动页"
             :options="[
               { value: 'home', label: '首页' },
+              { value: 'immersive', label: '沉浸模式' },
               { value: 'games', label: '库' },
             ]"
             :disabled="busy || !appSettings.loaded"

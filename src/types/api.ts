@@ -1,4 +1,10 @@
+import type {
+  CatalogReviewsSnapshot,
+  CatalogCharacterResponse,
+} from './catalogStory';
 import type { NextMoeAccount, NextMoeLoginFlow } from './accounts';
+import type { KunRatingsSnapshot } from './communityRatings';
+import type { CatalogStorySnapshot } from './catalogStory';
 import type { RelocationRequest, RelocationPreview } from './relocation';
 import type { MetadataConfig, MetadataField } from '../services/metadataPolicy';
 import type {
@@ -176,7 +182,12 @@ export interface CommandPayloads {
   open_app_update_release: { download: boolean };
   cache_remote_image: { url: string; avatar: boolean };
   open_bangumi_login: Record<string, never>;
-  start_metadata_refresh: { confirmed: true };
+  preview_metadata_refresh: { config?: MetadataConfig };
+  start_metadata_refresh: {
+    confirmed: true;
+    config?: MetadataConfig;
+    game_ids?: string[];
+  };
   get_metadata_refresh: Record<string, never>;
   cancel_metadata_refresh: Record<string, never>;
   get_backup_settings: Record<string, never>;
@@ -226,6 +237,7 @@ export interface CommandPayloads {
     field_orders: Partial<Record<MetadataField, string[]>>;
   };
   confirm_metadata_selection: {
+    background_art?: MetadataConfig['background_art'];
     game_id: string;
     provider: string;
     remote_id: string;
@@ -249,6 +261,20 @@ export interface CommandPayloads {
   get_translation_settings: Record<string, never>;
   get_hikarinagi_settings: Record<string, never>;
   get_hikarinagi_rates: { game_id: string; refresh: boolean };
+  get_kun_ratings: { game_id: string; refresh: boolean };
+  get_catalog_reviews: { game_id: string; cursor?: string; refresh?: boolean };
+  get_catalog_character: {
+    game_id: string;
+    character_id: string;
+    refresh?: boolean;
+  };
+  get_catalog_story: { game_id: string; refresh: boolean };
+  get_release_calendar: { start_date: string; cache_only?: boolean };
+  get_showroom_art: {
+    game_id: string;
+    refresh?: boolean;
+    cache_only?: boolean;
+  };
   get_hikarinagi_review: { game_id: string; account_id: number };
   submit_hikarinagi_review: SubmitHikarinagiReview;
   save_hikarinagi_settings: SaveHikarinagiSettings;
@@ -441,6 +467,7 @@ export interface CommandResults {
   open_app_update_release: boolean;
   cache_remote_image: string;
   open_bangumi_login: boolean;
+  preview_metadata_refresh: MetadataRefreshStatus;
   start_metadata_refresh: MetadataRefreshStatus;
   get_metadata_refresh: MetadataRefreshStatus;
   cancel_metadata_refresh: boolean;
@@ -497,6 +524,14 @@ export interface CommandResults {
   get_translation_settings: TranslationSettings;
   get_hikarinagi_settings: HikarinagiSettings;
   get_hikarinagi_rates: { wall: HikarinagiRatesWall | null };
+  get_kun_ratings: { snapshot: KunRatingsSnapshot | null };
+  get_catalog_reviews: { snapshot: CatalogReviewsSnapshot | null };
+  get_catalog_character: CatalogCharacterResponse;
+  get_catalog_story: { snapshot: CatalogStorySnapshot | null };
+  get_release_calendar: import('./home').ReleaseCalendar;
+  get_showroom_art: {
+    image: { path: string; provider: string; source_url: string } | null;
+  };
   get_hikarinagi_review: { remote_id: string; review: HikarinagiReview | null };
   submit_hikarinagi_review: {
     review: HikarinagiReview;
@@ -618,6 +653,7 @@ export const IMPLEMENTED_COMMANDS = [
   'cancel_hikarifield_download',
   'cache_remote_image',
   'open_bangumi_login',
+  'preview_metadata_refresh',
   'start_metadata_refresh',
   'get_metadata_refresh',
   'cancel_metadata_refresh',
@@ -653,6 +689,12 @@ export const IMPLEMENTED_COMMANDS = [
   'get_translation_settings',
   'get_hikarinagi_settings',
   'get_hikarinagi_rates',
+  'get_kun_ratings',
+  'get_catalog_story',
+  'get_showroom_art',
+  'get_release_calendar',
+  'get_catalog_reviews',
+  'get_catalog_character',
   'get_hikarinagi_review',
   'submit_hikarinagi_review',
   'save_hikarinagi_settings',

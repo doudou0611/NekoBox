@@ -15,11 +15,11 @@ beforeEach(async () => {
 });
 it('fresh defaults enable only Hikarinagi and retain all sources for later opt-in', () => {
   expect(store.metadataSources.sources).toEqual([
-    { provider: 'hikarinagi', enabled: true },
-    { provider: 'bangumi', enabled: false },
-    { provider: 'vndb', enabled: false },
-    { provider: 'ymgal', enabled: false },
     { provider: 'kun', enabled: false },
+    { provider: 'hikarinagi', enabled: true },
+    { provider: 'ymgal', enabled: false },
+    { provider: 'vndb', enabled: false },
+    { provider: 'bangumi', enabled: false },
   ]);
 });
 it('loading preserves existing enabled choices and order without saving over them', async () => {
@@ -48,6 +48,7 @@ it('other sources can still be enabled while refusing to turn off every source',
     scraper: 'mixed',
     field_orders: {},
     source_timeouts: {},
+    background_art: { cache_on_scrape: true, sources: ['steam', 'kun'] },
   });
   await expect(
     store.saveMetadataSources(
@@ -99,4 +100,28 @@ it('a local plan can be rearranged without changing the persisted policy arrays'
     'vndb',
   ]);
   expect(store.metadataSources.source_timeouts.vndb).toBeUndefined();
+});
+it('background policy preserves explicit offline/disabled choices and clones its sources', async () => {
+  mock.api.mockResolvedValue({
+    sources: store.metadataSources.sources,
+    background_art: { cache_on_scrape: false, sources: [] },
+  });
+  await store.loadMetadataSources();
+  expect(store.metadataConfig().background_art).toEqual({
+    cache_on_scrape: false,
+    sources: [],
+  });
+  mock.api.mockResolvedValue({});
+  const config = store.metadataConfig();
+  delete config.background_art;
+  await store.saveMetadataConfig(config);
+  expect(mock.api).toHaveBeenLastCalledWith(
+    'save_metadata_sources',
+    expect.objectContaining({
+      background_art: { cache_on_scrape: false, sources: [] },
+    }),
+  );
+  const copy = store.metadataConfig();
+  copy.background_art!.sources.push('kun');
+  expect(store.metadataSources.background_art!.sources).toEqual([]);
 });

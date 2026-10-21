@@ -23,7 +23,7 @@ import PlaytimePanel from '../components/PlaytimePanel.vue';
 import SavePanel from '../components/SavePanel.vue';
 import GameInformation from '../components/GameInformation.vue';
 import ScreenshotsPanel from '../components/ScreenshotsPanel.vue';
-import HikarinagiRatesWall from '../components/HikarinagiRatesWall.vue';
+import StoryOverview from '../components/StoryOverview.vue';
 import { formatPlaytime } from '../preview/data';
 import PreviewCover from '../components/preview/PreviewCover.vue';
 import PreviewIcon from '../components/preview/PreviewIcon.vue';
@@ -34,6 +34,32 @@ const game = computed(() =>
   preview.games.find((item) => item.game_id === route.params.game_id),
 );
 const tab = ref('overview');
+const overviewPage = ref<'introduction' | 'characters' | 'ratings'>(
+  'introduction',
+);
+const overviewPages = [
+  { key: 'introduction', label: '简介' },
+  { key: 'characters', label: '人物' },
+  { key: 'ratings', label: '评分' },
+] as const;
+function moveOverviewPage(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const index = overviewPages.findIndex(
+    (item) => item.key === overviewPage.value,
+  );
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? overviewPages.length - 1
+        : (index +
+            (event.key === 'ArrowRight' ? 1 : -1) +
+            overviewPages.length) %
+          overviewPages.length;
+  overviewPage.value = overviewPages[next]!.key;
+  document.getElementById(`story-tab-${overviewPage.value}`)?.focus();
+}
 const remoteOnly = computed(
   () => Boolean(game.value?.hikari_field) && !game.value?.launchable,
 );
@@ -63,6 +89,7 @@ watch(
       route.query.panel === 'information' || route.query.panel === 'launch'
         ? route.query.panel
         : 'overview';
+    overviewPage.value = 'introduction';
     if (desktop) void loadDetail(String(route.params.game_id ?? ''));
   },
   { immediate: true },
@@ -236,27 +263,53 @@ function moveTab(event: KeyboardEvent) {
           </div>
         </div>
       </section>
-      <nav
-        class="detail-tabs"
-        role="tablist"
-        aria-label="作品详情内容"
-        @keydown="moveTab"
-      >
-        <button
-          v-for="item in tabs"
-          :id="`tab-${item.key}`"
-          :key="item.key"
-          role="tab"
-          :data-detail-tab="item.key"
-          :aria-selected="tab === item.key"
-          :tabindex="tab === item.key ? 0 : -1"
-          :aria-controls="`panel-${item.key}`"
-          :class="{ active: tab === item.key }"
-          @click="tab = item.key"
+      <div class="detail-tabs-row">
+        <nav
+          class="detail-tabs detail-main-tabs"
+          role="tablist"
+          aria-label="作品详情内容"
+          @keydown="moveTab"
         >
-          {{ item.label }}
-        </button>
-      </nav>
+          <button
+            v-for="item in tabs"
+            :id="`tab-${item.key}`"
+            :key="item.key"
+            role="tab"
+            :data-detail-tab="item.key"
+            :aria-selected="tab === item.key"
+            :tabindex="tab === item.key ? 0 : -1"
+            :aria-controls="`panel-${item.key}`"
+            :class="{ active: tab === item.key }"
+            @click="tab = item.key"
+          >
+            {{ item.label }}
+          </button>
+        </nav>
+        <Transition name="overview-controls">
+          <nav
+            v-if="tab === 'overview'"
+            class="detail-tabs detail-overview-tabs"
+            role="tablist"
+            aria-label="概览内容"
+            @keydown="moveOverviewPage"
+          >
+            <button
+              v-for="item in overviewPages"
+              :id="`story-tab-${item.key}`"
+              :key="item.key"
+              type="button"
+              role="tab"
+              :aria-selected="overviewPage === item.key"
+              :aria-controls="`story-panel-${item.key}`"
+              :tabindex="overviewPage === item.key ? 0 : -1"
+              :class="{ active: overviewPage === item.key }"
+              @click="overviewPage = item.key"
+            >
+              {{ item.label }}
+            </button>
+          </nav>
+        </Transition>
+      </div>
       <Transition name="tab" mode="out-in">
         <section
           :id="`panel-${tab}`"
@@ -281,22 +334,11 @@ function moveTab(event: KeyboardEvent) {
             :game_id="game.game_id"
           />
           <template v-else-if="tab === 'overview'">
-            <div class="detail-prose">
-              <p class="eyebrow">ABOUT THIS STORY</p>
-              <h2>{{ desktop ? '作品简介' : '把未说出口的话，交给风。' }}</h2>
-              <p
-                v-for="(paragraph, index) in game.description
-                  .split('\n')
-                  .filter(Boolean)"
-                :key="index"
-              >
-                {{ paragraph }}
-              </p>
-              <p v-if="!desktop" class="demo-disclosure">
-                作品名称、文字及配色均为待审阅的原型方向。没有真实安装实例，也没有远端资料请求。
-              </p>
-            </div>
-            <HikarinagiRatesWall :game-id="game.game_id" /> </template
+            <StoryOverview
+              :key="game.game_id"
+              v-model:page="overviewPage"
+              :game="game"
+            /> </template
           ><PlaytimePanel
             v-else-if="tab === 'activity'"
             :game-id="game.game_id"
@@ -386,14 +428,9 @@ function moveTab(event: KeyboardEvent) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-@media (max-width: 1000px) {
-  .detail-panel--overview {
-    flex-direction: column;
-  }
-  .detail-panel--overview :deep(.hikarinagi-wall) {
-    width: 100%;
-    flex-basis: auto;
-  }
+.detail-panel--overview {
+  display: block;
+  min-width: 0;
 }
 </style>
 
@@ -414,5 +451,84 @@ function moveTab(event: KeyboardEvent) {
 .detail-panel--saves :deep(p),
 .detail-panel--saves :deep(code) {
   overflow-wrap: anywhere;
+}
+</style>
+
+<style scoped>
+.detail-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: clamp(20px, 4vw, 56px);
+  margin-top: var(--space-48);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.detail-tabs-row .detail-tabs {
+  margin-top: 0;
+  border-bottom: 0;
+}
+.detail-main-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  scrollbar-width: none;
+}
+.detail-main-tabs::-webkit-scrollbar {
+  display: none;
+}
+.detail-overview-tabs {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  margin-left: auto;
+  gap: var(--space-32);
+}
+.detail-tabs-row button {
+  transition:
+    color var(--feedback-duration),
+    border-color var(--feedback-duration);
+}
+.detail-tabs-row button:focus-visible {
+  outline: 2px solid var(--accent-ink, var(--accent));
+  outline-offset: -2px;
+  border-radius: 3px;
+}
+.overview-controls-enter-active,
+.overview-controls-leave-active {
+  transition:
+    opacity var(--feedback-duration) var(--ease-standard),
+    transform var(--feedback-duration) var(--ease-standard);
+}
+.overview-controls-enter-from,
+.overview-controls-leave-to {
+  opacity: 0;
+  transform: translateY(3px);
+}
+:root[data-motion='light'] .overview-controls-enter-from,
+:root[data-motion='light'] .overview-controls-leave-to {
+  transform: none;
+}
+:root[data-motion='reduced'] .overview-controls-enter-active,
+:root[data-motion='reduced'] .overview-controls-leave-active,
+:root[data-motion='reduced'] .detail-tabs-row button {
+  transition: none;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .overview-controls-enter-active,
+  .overview-controls-leave-active,
+  .detail-tabs-row button {
+    transition: none;
+    transform: none;
+  }
+}
+@media (max-width: 700px) {
+  .detail-tabs-row {
+    gap: 20px;
+  }
+  .detail-main-tabs {
+    gap: 20px;
+  }
+  .detail-overview-tabs {
+    gap: 18px;
+  }
 }
 </style>

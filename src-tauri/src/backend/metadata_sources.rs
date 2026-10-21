@@ -20,6 +20,8 @@ pub struct Config {
     pub source_timeouts: std::collections::BTreeMap<String, u64>,
     #[serde(default)]
     pub field_orders: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub background_art: super::showroom_art::Policy,
 }
 fn default_scraper() -> String {
     "mixed".into()
@@ -56,7 +58,7 @@ pub fn field_group(field: &str) -> &str {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            sources: PROVIDERS
+            sources: ["kun", "hikarinagi", "ymgal", "vndb", "bangumi"]
                 .into_iter()
                 .map(|s| Source {
                     provider: s.into(),
@@ -66,11 +68,13 @@ impl Default for Config {
             scraper: default_scraper(),
             source_timeouts: Default::default(),
             field_orders: Default::default(),
+            background_art: Default::default(),
         }
     }
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
+        self.background_art.validate()?;
         let mut names = self
             .sources
             .iter()
@@ -192,7 +196,17 @@ pub(crate) fn search_one(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<M
 }
 pub(crate) fn source_scope(b: &Backend, provider: &str) -> Result<Backend> {
     let mut scope = b.clone();
-    let seconds = get(b)?.source_timeouts.get(provider).copied().unwrap_or(15);
+    let config = get(b)?;
+    let seconds = config
+        .source_timeouts
+        .get(provider)
+        .copied()
+        .or_else(|| {
+            (provider == "steam")
+                .then(|| config.source_timeouts.values().copied().max())
+                .flatten()
+        })
+        .unwrap_or(15);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     scope.metadata_deadline = Some(
         b.metadata_deadline
@@ -969,6 +983,13 @@ fn confirm_erased(
         stage
             .database()?
             .retain_metadata_groups(&q.game_id, &original, &selected)?;
+    }
+    if !cfg!(test) {
+        super::showroom_art::prefetch(&stage, &q.game_id)?;
+    }
+    b.ensure_search_active()?;
+    if let Some(id) = &stage.import_batch {
+        import_metadata::batch_config(&stage, id)?;
     }
     b.database()?.commit_metadata_refresh_with_cache(
         &q.game_id,

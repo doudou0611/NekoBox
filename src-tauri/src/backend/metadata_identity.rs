@@ -192,6 +192,26 @@ pub(crate) fn resolve(
     )
 }
 
+pub(crate) fn resolve_refresh(
+    b: &Backend,
+    bindings: BTreeMap<String, String>,
+    aliases: Vec<String>,
+    providers: &[String],
+) -> Result<Plan> {
+    if metadata_sources::get(b)?.scraper == "mixed" {
+        resolve(b, bindings, aliases, providers)
+    } else {
+        resolve_with(
+            b,
+            bindings,
+            aliases,
+            providers,
+            |_, _, _| Ok(None),
+            metadata_sources::search_one,
+        )
+    }
+}
+
 fn resolve_with(
     b: &Backend,
     bindings: BTreeMap<String, String>,

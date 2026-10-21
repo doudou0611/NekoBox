@@ -163,12 +163,12 @@ pub(crate) fn trusted_steam_image(url: &str) -> bool {
         && (value.path().starts_with("/steam/apps/")
             || value.path().starts_with("/store_item_assets/steam/apps/"))
 }
-fn asset_covers(item: &Value, id: &str) -> Vec<String> {
+fn asset_images(item: &Value, id: &str, keys: &[&str]) -> Vec<String> {
     let assets = &item["assets"];
     let format = text(assets, "asset_url_format")
         .unwrap_or_else(|| format!("steam/apps/{id}/${{FILENAME}}"));
-    ["library_capsule_2x", "library_capsule"]
-        .into_iter()
+    keys.iter()
+        .copied()
         .filter_map(|key| text(assets, key))
         .filter_map(|path| {
             let url = if path.starts_with("https://") {
@@ -191,6 +191,9 @@ fn asset_covers(item: &Value, id: &str) -> Vec<String> {
         .collect()
 }
 fn modern_covers(b: &Backend, http: &Client, id: &str) -> Result<Vec<String>> {
+    modern_images(b, http, id, &["library_capsule_2x", "library_capsule"])
+}
+fn modern_images(b: &Backend, http: &Client, id: &str, keys: &[&str]) -> Result<Vec<String>> {
     let input = serde_json::json!({"ids":[{"appid":scan::app_id(id)?}],"context":{"language":"schinese","country_code":"CN","steam_realm":1},"data_request":{"include_assets":true,"include_basic_info":true}});
     let mut url =
         reqwest::Url::parse("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
@@ -206,8 +209,21 @@ fn modern_covers(b: &Backend, http: &Client, id: &str) -> Result<Vec<String>> {
         .filter(|item| {
             item["appid"].as_u64() == id.parse().ok() && item["success"].as_u64() == Some(1)
         })
-        .flat_map(|item| asset_covers(item, id))
+        .flat_map(|item| asset_images(item, id, keys))
         .collect())
+}
+/// Official library artwork, kept separate from the portrait library cover.
+pub(crate) fn landscape_candidates(b: &Backend, id: &str) -> Result<Vec<String>> {
+    scan::app_id(id)?;
+    let mut urls =
+        modern_images(b, &client()?, id, &["library_hero_2x", "library_hero"]).unwrap_or_default();
+    urls.push(format!(
+        "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{id}/library_hero.jpg"
+    ));
+    urls.push(format!(
+        "https://shared.akamai.steamstatic.com/steam/apps/{id}/library_hero.jpg"
+    ));
+    Ok(urls)
 }
 pub(crate) fn bind_community(b: &Backend, game_id: &str, remote_id: &str) -> Result<()> {
     if remote_id.is_empty()

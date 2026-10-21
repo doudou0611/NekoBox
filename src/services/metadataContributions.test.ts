@@ -178,3 +178,87 @@ describe('source contributions', () => {
     expect(result[0]!.fields[0]!.adopted).toBe(false);
   });
 });
+
+describe('cached landscape contribution', () => {
+  it('places the adopted landscape tag after the portrait on its actual source', () => {
+    const cover = field('kun', 'cover_path', 'covers/portrait.png', '517');
+    const rows = mergedMetadataSources({ metadata: [cover] }, [], {
+      provider: 'kun',
+      path: 'covers/landscape.png',
+      source_url: 'https://image.kungal.com/landscape.png',
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.remote).toBe('517');
+    expect(rows[0]!.fields).toEqual([
+      { key: 'cover', label: '封面', adopted: false },
+      { key: 'background_art', label: '横版封面', adopted: true },
+    ]);
+    expect(
+      mergedMetadataSources({ metadata: [cover] }, [], null)[0]!.fields,
+    ).toHaveLength(1);
+  });
+  it('does not assign an ambiguous cached image to a different work or invent a source link', () => {
+    const game = {
+      metadata: [
+        field('kun', 'description', '作品一', '1'),
+        field('kun', 'title', '作品二', '2'),
+      ],
+    };
+    const rows = mergedMetadataSources(game, [], {
+      provider: 'kun',
+      path: 'covers/wide.png',
+      source_url: 'https://cdn.example/wide.png',
+    });
+    expect(rows).toHaveLength(3);
+    expect(
+      rows
+        .filter((row) => row.remote)
+        .every((row) =>
+          row.fields.every((field) => field.key !== 'background_art'),
+        ),
+    ).toBe(true);
+    expect(rows.find((row) => !row.remote)).toMatchObject({
+      links: [],
+      fields: [{ key: 'background_art', adopted: true }],
+    });
+  });
+  it('reports Steam-only art even when no ordinary Steam metadata was scraped', () => {
+    const rows = mergedMetadataSources(undefined, [], {
+      provider: 'steam',
+      path: 'covers/wide.png',
+      source_url:
+        'https://shared.akamai.steamstatic.com/steam/apps/123/library_hero.jpg',
+    });
+    expect(rows).toMatchObject([
+      {
+        provider: 'steam',
+        label: 'Steam',
+        links: [],
+        fields: [{ key: 'background_art', label: '横版封面', adopted: true }],
+      },
+    ]);
+  });
+  it('attributes a reused local wide cover to its adopted origin and keeps manual covers local', () => {
+    const cover = field('bangumi', 'cover_path', 'covers/wide.png', '123');
+    const game = { metadata: [cover], metadata_origins: { cover } };
+    const artwork = {
+      provider: 'local',
+      path: 'covers/wide.png',
+      source_url: '',
+    };
+    expect(mergedMetadataSources(game, [], artwork)).toHaveLength(1);
+    expect(mergedMetadataSources(game, [], artwork)[0]!.provider).toBe(
+      'bangumi',
+    );
+    game.metadata_origins.cover = { ...cover, manually_edited: true };
+    const rows = mergedMetadataSources(game, [], artwork);
+    expect(rows.find((row) => row.provider === 'local')?.label).toBe(
+      '本地封面',
+    );
+    expect(
+      rows
+        .find((row) => row.provider === 'bangumi')
+        ?.fields.some((field) => field.key === 'background_art'),
+    ).toBe(false);
+  });
+});

@@ -8,6 +8,12 @@
       "navigation": true
     },
     {
+      "name": "showroom",
+      "path": "/showroom",
+      "label": "作品展厅",
+      "navigation": false
+    },
+    {
       "name": "games",
       "path": "/games",
       "label": "游戏",
@@ -101,6 +107,7 @@
     "cancel_hikarifield_download": "implemented",
     "cache_remote_image": "implemented",
     "open_bangumi_login": "implemented",
+    "preview_metadata_refresh": "implemented",
     "start_metadata_refresh": "implemented",
     "get_metadata_refresh": "implemented",
     "cancel_metadata_refresh": "implemented",
@@ -135,6 +142,12 @@
     "get_translation_settings": "implemented",
     "get_hikarinagi_settings": "implemented",
     "get_hikarinagi_rates": "implemented",
+    "get_kun_ratings": "implemented",
+    "get_catalog_story": "implemented",
+    "get_showroom_art": "implemented",
+    "get_release_calendar": "implemented",
+    "get_catalog_reviews": "implemented",
+    "get_catalog_character": "implemented",
     "get_hikarinagi_review": "implemented",
     "submit_hikarinagi_review": "implemented",
     "save_hikarinagi_settings": "implemented",

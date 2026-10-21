@@ -957,12 +957,13 @@ function onEditorKeydown(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   align-items: center;
+  scrollbar-gutter: stable both-edges;
   gap: var(--space-4);
 }
 .compact-games .group-game {
   flex-shrink: 0;
   justify-content: center;
-  width: 52px;
+  width: min(52px, 100%);
   padding: var(--space-4);
 }
 .group-editor {

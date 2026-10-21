@@ -13,6 +13,7 @@ import {
   refreshDisplayedTitles,
 } from './stores/library';
 import LocalImport from './components/LocalImport.vue';
+import MetadataRefreshWorkspace from './components/MetadataRefreshWorkspace.vue';
 import SteamImport from './components/SteamImport.vue';
 import { subscribeEvent } from './services/events';
 const events_abort = new AbortController();
@@ -33,6 +34,7 @@ import SidebarGameGroups from './components/preview/SidebarGameGroups.vue';
 import PreviewFeedback from './components/preview/PreviewFeedback.vue';
 import GameDragOverlay from './components/GameDragOverlay.vue';
 import { gameDrag } from './services/gameDrag';
+import { showroom } from './stores/showroom';
 import SharedTransitionLayer from './components/preview/SharedTransitionLayer.vue';
 import AccountDialog from './components/AccountDialog.vue';
 import { accountDialog, openAccountDialog } from './stores/accountDialog';
@@ -62,10 +64,70 @@ import { checkStartupUpdate, updates } from './stores/updates';
 import StartupUpdateNotice from './components/StartupUpdateNotice.vue';
 import WindowCloseDialog from './components/WindowCloseDialog.vue';
 import { useTypography } from './composables/useTypography';
+import {
+  startup,
+  finishStartup,
+  failStartup,
+  setStartupRetry,
+} from './stores/startup';
+// Startup preparation has already loaded native preferences; apply them before
+// registering persistence watchers so stale local appearance cannot be saved back.
+if (desktop && appSettings.loaded) {
+  preview.theme = appSettings.value.theme;
+  preview.palette = appSettings.value.palette;
+  global_glass_enabled.value = appSettings.value.glass_enabled;
+}
 const router = useRouter();
 let playtimeTimer: ReturnType<typeof setInterval> | undefined;
 let startupUpdateTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshInFlight = false;
+// Font/settings preparation is already bounded in main.ts. A timed-out read
+// must not become an unbounded dependency again; loaded settings only wait for routing.
+const startupSettingsReady = ref(!desktop || !appSettings.loaded);
+setStartupRetry(() => {
+  void refreshLibrary();
+});
+watch(
+  [
+    () => startup.phase,
+    () => local.loading,
+    () => local.status,
+    () => local.error,
+    startupSettingsReady,
+    () => showroom.transitioning,
+  ],
+  async () => {
+    if (
+      !startup.active ||
+      startup.phase !== 'library' ||
+      local.loading ||
+      !startupSettingsReady.value
+    )
+      return;
+    if (!local.status) {
+      if (local.error) failStartup(local.error);
+      return;
+    }
+    // Reveal the chosen startup view after its expansion, rather than flashing
+    // the regular home layout beneath the startup cover.
+    if (showroom.transitioning) return;
+    try {
+      await router.isReady();
+      await nextTick();
+      if (
+        startup.active &&
+        startup.phase === 'library' &&
+        local.status &&
+        !local.loading &&
+        !showroom.transitioning
+      )
+        finishStartup();
+    } catch {
+      failStartup('首屏暂时无法显示，请重新读取游戏库。');
+    }
+  },
+  { flush: 'post' },
+);
 function setPlaytimeTimer() {
   clearInterval(playtimeTimer);
   if (!desktop) return;
@@ -159,12 +221,14 @@ onMounted(() => {
     startupUpdateTimer = setTimeout(() => void checkStartupUpdate(), 1500);
   void loadAppSettings()
     .then(async () => {
-      if (
-        route.path === '/' &&
-        !route.query.panel &&
-        appSettings.value.startup_page === 'games'
-      )
-        await router.replace({ name: 'games' });
+      if (route.path === '/' && !route.query.panel) {
+        if (appSettings.value.startup_page === 'games')
+          await router.replace({ name: 'games' });
+        else if (appSettings.value.startup_page === 'immersive') {
+          showroom.startupImmersive = true;
+          await nextTick();
+        }
+      }
       if (desktop) {
         preview.theme = appSettings.value.theme;
         preview.palette = appSettings.value.palette;
@@ -176,7 +240,10 @@ onMounted(() => {
     })
     .catch((cause) =>
       notify(cause instanceof Error ? cause.message : '无法读取启动设置。'),
-    );
+    )
+    .finally(() => {
+      startupSettingsReady.value = true;
+    });
   void refreshLibrary();
   void loadHikariField().then(() => {
     if (hikariField.account.status === 'authenticated')
@@ -220,6 +287,7 @@ onUnmounted(() => {
   if (desktop)
     document.removeEventListener('contextmenu', preventDesktopContextMenu);
   events_abort.abort();
+  setStartupRetry();
   clearPreviewTimers();
 });
 </script>
@@ -227,7 +295,13 @@ onUnmounted(() => {
   <div
     class="exhibition-app"
     :data-game-dragging="Boolean(gameDrag)"
-    :class="{ 'rail-expanded': expanded, 'is-resizing': Boolean(dragging) }"
+    :class="{
+      'rail-expanded': expanded,
+      'is-resizing': Boolean(dragging),
+      'showroom-active': ['home', 'showroom'].includes(String(route.name)),
+      'showroom-immersive':
+        showroom.immersive && ['home', 'showroom'].includes(String(route.name)),
+    }"
     :style="{
       '--rail-user-width': `${expanded ? width : 84}px`,
       '--sidebar-top-size': `${partition.top}px`,
@@ -238,6 +312,10 @@ onUnmounted(() => {
       id="navigation-rail"
       class="navigation-rail"
       aria-label="展厅导航与游戏总览"
+      :inert="
+        (showroom.immersive || showroom.transitioning) &&
+        ['home', 'showroom'].includes(String(route.name))
+      "
     >
       <div ref="panels" class="sidebar-panels">
         <div id="sidebar-navigation" class="rail-upper">
@@ -340,6 +418,7 @@ onUnmounted(() => {
     <div class="exhibition-main">
       <main id="main-content" class="route-stage">
         <LocalImport />
+        <MetadataRefreshWorkspace />
         <SteamImport />
         <OwnedMetadataDialog v-if="ownedMetadata.open" />
         <p v-if="desktop && local.error" class="page-content" role="alert">
@@ -379,6 +458,17 @@ onUnmounted(() => {
 <style scoped>
 .exhibition-app {
   --rail-width: var(--rail-user-width) !important;
+}
+/* The sidebar stays still while the cover expands over it. */
+:global(:root[data-motion='reduced']) .navigation-rail,
+:global(:root[data-motion='reduced']) .exhibition-main {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .showroom-active .navigation-rail,
+  .showroom-active .exhibition-main {
+    transition: none;
+  }
 }
 .navigation-rail {
   padding: var(--space-24) var(--space-12) var(--space-20);

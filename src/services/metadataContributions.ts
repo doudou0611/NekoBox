@@ -1,6 +1,10 @@
 import type { ExternalSource, GameDetail, SourcedField } from '../types/domain';
 import { metadataFields, providerLabels } from './metadataPolicy';
 import type { MetadataProvider } from './metadataScraper';
+import type { CommandResults } from '../types/api';
+export type LandscapeArtwork = NonNullable<
+  CommandResults['get_showroom_art']['image']
+>;
 
 function fieldKey(field: string) {
   const base = field.replace(/_translation$/, '');
@@ -32,7 +36,14 @@ function populated(field: SourcedField) {
 }
 export function metadataContributions(game: Partial<GameDetail> | undefined) {
   const labels = new Map<string, string>([
-    ...metadataFields.map((field) => [field.key, field.label] as const),
+    ...metadataFields.flatMap((field): [string, string][] =>
+      field.key === 'cover'
+        ? [
+            [field.key, field.label],
+            ['background_art', '横版封面'],
+          ]
+        : [[field.key, field.label]],
+    ),
     ['cover_url', '封面链接'],
     ['external_refs', '关联站点 ID'],
   ]);
@@ -103,6 +114,7 @@ export function metadataContributions(game: Partial<GameDetail> | undefined) {
 export function mergedMetadataSources(
   game: Partial<GameDetail> | undefined,
   links: readonly ExternalSource[] = [],
+  artwork?: LandscapeArtwork | null,
 ) {
   const contributions = metadataContributions(game);
   type Row = (typeof contributions)[number] & { links: ExternalSource[] };
@@ -142,6 +154,56 @@ export function mergedMetadataSources(
   for (const contribution of contributions) {
     const identity = `${contribution.provider}:${contribution.remote}`;
     if (!rows.has(identity)) rows.set(identity, { ...contribution, links: [] });
+  }
+  if (artwork?.path) {
+    // The cache-only backend lookup has validated this file against the current
+    // game's identity. Keep it separate from the portrait's metadata fields.
+    const origin =
+      artwork.provider === 'local' ? game?.metadata_origins?.cover : undefined;
+    const provider =
+      origin && !origin.manually_edited ? origin.provider : artwork.provider;
+    const candidates = [...rows.values()].filter(
+      (row) => row.provider === provider,
+    );
+    const knownIds = [
+      ...new Set(candidates.map((row) => row.remote).filter(Boolean)),
+    ];
+    const remote =
+      origin && !origin.manually_edited
+        ? (origin.remote_id ?? '')
+        : knownIds.length === 1
+          ? knownIds[0]!
+          : '';
+    const identity = `${provider}:${remote}`;
+    let row = [...rows.values()].find(
+      (row) => row.provider === provider && row.remote === remote,
+    );
+    if (!row) {
+      row = {
+        provider,
+        remote,
+        label:
+          providerLabels[provider as MetadataProvider] ??
+          (provider === 'steam'
+            ? 'Steam'
+            : provider === 'local'
+              ? '本地封面'
+              : provider.toUpperCase()),
+        mark: provider === 'kun' ? '鲲' : provider.slice(0, 1).toUpperCase(),
+        fetched: null,
+        fields: [],
+        links: [],
+      };
+      rows.set(identity, row);
+    }
+    if (!row.fields.some((field) => field.key === 'background_art')) {
+      const coverIndex = row.fields.findIndex((field) => field.key === 'cover');
+      row.fields.splice(
+        coverIndex < 0 ? row.fields.length : coverIndex + 1,
+        0,
+        { key: 'background_art', label: '横版封面', adopted: true },
+      );
+    }
   }
   return [...rows.values()];
 }

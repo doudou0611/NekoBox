@@ -35,3 +35,16 @@ export interface HomeDashboard {
   queried_at: string;
   window: HomeWindow;
 }
+
+export interface UpcomingRelease {
+  remote_id: string;
+  title: string;
+  date: string;
+  cover_url: string;
+  source_url: string;
+}
+export interface ReleaseCalendar {
+  items: UpcomingRelease[];
+  fetched_at: string | null;
+  stale: boolean;
+}

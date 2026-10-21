@@ -140,6 +140,20 @@ try {
     );
   }
   await open();
+  await page.getByRole('button', { name: '作品信息', exact: true }).click();
+  const background = page.locator('dialog[open] [data-background-policy]');
+  assert.equal(
+    await background.evaluate(
+      (el) => el.previousElementSibling.querySelector('strong').textContent,
+    ),
+    '封面',
+  );
+  await background.locator('.background-field-heading').click();
+  await background
+    .getByLabel('横版封面来源', { exact: true })
+    .selectOption('kun');
+  await page.getByRole('button', { name: '文字资料', exact: true }).click();
+  passed.push('横版封面位于作品信息的封面下方，使用独立的本轮来源策略');
   await choose('Bangumi', 1);
   await choose('Hikarinagi', 2);
   await choose('VNDB', 3);

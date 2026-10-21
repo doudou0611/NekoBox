@@ -155,6 +155,36 @@ fn wait_turn(b: &Backend, interval: Duration) -> Result<()> {
     }
 }
 fn get(b: &Backend, path: &str, params: &[(&str, &str)]) -> Result<Value> {
+    request(b, BASE, path, params)
+}
+pub(crate) fn catalog_character(b: &Backend, id: &str) -> Result<Value> {
+    if !valid_id(id) {
+        return Err(invalid("人物标识无效。"));
+    }
+    get(
+        b,
+        &format!("/characters/{id}"),
+        &[
+            ("view", "full"),
+            ("include", "image,figure,traits,aliases,intros,refs"),
+            ("spoiler", "none"),
+        ],
+    )
+}
+pub(crate) fn public_reviews(b: &Backend, work: &str, cursor: &str) -> Result<Value> {
+    let mut params = vec![("work_id", work), ("limit", "12")];
+    if !cursor.is_empty() {
+        params.push(("cursor", cursor));
+    }
+    request(b, "https://api.nextmoe.dev/v2", "/ratings", &params).map_err(|e| {
+        if e.0 == ErrorCode::PermissionDenied {
+            ServiceError(e.0, "请先登录 NextMoe 账户，以读取社区公开短评。")
+        } else {
+            e
+        }
+    })
+}
+fn request(b: &Backend, base: &str, path: &str, params: &[(&str, &str)]) -> Result<Value> {
     let _permit = super::source_requests::acquire(b, "kun")?;
     let user_token = nextmoe_account::token(b)?;
     let access_key = if user_token.is_none() {
@@ -178,7 +208,7 @@ fn get(b: &Backend, path: &str, params: &[(&str, &str)]) -> Result<Value> {
         })?;
     let mut params = params.to_vec();
     params.push(("nsfw", "true"));
-    let url = reqwest::Url::parse_with_params(&format!("{BASE}{path}"), params)
+    let url = reqwest::Url::parse_with_params(&format!("{base}{path}"), params)
         .map_err(|_| invalid("鲲 Galgame 请求地址无效。"))?;
     // Rate limiting and waits share the source deadline and search cancellation.
     let mut attempt = 0;
@@ -539,6 +569,15 @@ pub(crate) fn identity(
     anchors: &std::collections::BTreeMap<String, String>,
     aliases: &[String],
 ) -> Result<Option<Value>> {
+    identity_lookup(b, anchors, aliases, false)
+}
+
+pub(crate) fn identity_lookup(
+    b: &Backend,
+    anchors: &std::collections::BTreeMap<String, String>,
+    aliases: &[String],
+    refresh: bool,
+) -> Result<Option<Value>> {
     if anchors.get("kun").is_some_and(|id| !valid_id(id)) {
         return Err(invalid("Catalog 作品关联 ID 无效。"));
     }
@@ -571,7 +610,11 @@ pub(crate) fn identity(
         "identity:{path}:{}",
         serde_json::to_string(&params).map_err(|_| invalid("作品关联参数无效。"))?
     );
-    if let Some((raw, fetched)) = b.database()?.metadata_cache_response("kun", &key)? {
+    if let Some((raw, fetched)) = b
+        .database()?
+        .metadata_cache_response("kun", &key)?
+        .filter(|_| !refresh)
+    {
         if chrono::DateTime::parse_from_rfc3339(&fetched).is_ok_and(|t| {
             (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds() < 86400
         }) {
@@ -639,6 +682,79 @@ fn identity_work(
     Ok((matches.len() == 1).then(|| matches[0].clone()))
 }
 
+pub(crate) fn ratings_work(
+    b: &Backend,
+    anchors: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<Value>> {
+    catalog_work(b, anchors, "ratings,refs")
+}
+
+pub(crate) fn catalog_work(
+    b: &Backend,
+    anchors: &std::collections::BTreeMap<String, String>,
+    blocks: &str,
+) -> Result<Option<Value>> {
+    let (path, params) = if let Some(id) = anchors.get("kun") {
+        (format!("/works/{id}"), vec![("include", blocks.to_owned())])
+    } else if let Some(reference) = ["vndb", "bangumi", "steam"]
+        .into_iter()
+        .find_map(|p| anchors.get(p).map(|id| format!("{p}:{id}")))
+    {
+        (
+            "/works".into(),
+            vec![("refs", reference), ("include", "refs".into())],
+        )
+    } else {
+        return Ok(None);
+    };
+    let params = params
+        .iter()
+        .map(|(k, v)| (*k, v.as_str()))
+        .collect::<Vec<_>>();
+    let data = get(b, &path, &params)?;
+    let Some(work) = identity_work(&data, anchors, &[])? else {
+        return Ok(None);
+    };
+    if anchors.contains_key("kun") {
+        return Ok(Some(work));
+    }
+    // List faces omit distributions even with include=ratings. Resolve by
+    // exact reference first, then read the detail face under the same budget.
+    let id = text(&work, "id")
+        .filter(|id| valid_id(id))
+        .ok_or(invalid("鲲 Galgame 评分作品标识无效。"))?;
+    let detail = get(b, &format!("/works/{id}"), &[("include", blocks)])?;
+    if text(&detail, "id").as_deref() != Some(&id) {
+        return Err(invalid("鲲 Galgame 评分作品标识不一致。"));
+    }
+    identity_work(&detail, anchors, &[])
+}
+
+/// Reuse the full work response already fetched by the current scrape.
+pub(crate) fn catalog_art_work(
+    b: &Backend,
+    anchors: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<Value>> {
+    if let Some(id) = anchors.get("kun") {
+        if let Some((raw, at)) = b
+            .database()?
+            .metadata_cache_response("kun", &format!("showroom-catalog:v1:{id}"))?
+        {
+            let recent = chrono::DateTime::parse_from_rfc3339(&at).is_ok_and(|at| {
+                (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds() < 86400
+            });
+            if recent {
+                if let Ok(work) = serde_json::from_str::<Value>(&raw) {
+                    if work["covers"].is_array() {
+                        return identity_work(&work, anchors, &[]);
+                    }
+                }
+            }
+        }
+    }
+    catalog_work(b, anchors, "refs,covers")
+}
+
 pub(crate) fn identity_names(work: &Value) -> Vec<String> {
     names(work).into_iter().map(|(name, _)| name).collect()
 }
@@ -662,6 +778,14 @@ pub fn confirm(b: &Backend, q: &ConfirmMetadataMatchRequest) -> Result<MatchResu
         return Err(invalid("鲲 Galgame 返回的作品标识不一致。"));
     }
     let parsed = fields(&work)?;
+    b.database()?.save_metadata_cache(
+        "kun",
+        &format!("showroom-catalog:v1:{}", q.remote_id),
+        Some(&work.to_string()),
+        "success",
+        None,
+        &now(),
+    )?;
     let aliases = names(&work);
     let result = b.database()?.apply_remote_fields(
         &q.game_id,

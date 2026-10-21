@@ -449,9 +449,7 @@ async function reload() {
             <span class="workspace-number">05</span>
             <div>
               <h3>数据来源与链接</h3>
-              <p>
-                作品页面与已获取资料统一展示；“当前采用”标记正在展示的内容。
-              </p>
+              <p>作品页面与已获取资料统一展示，高亮字段为正在展示的内容。</p>
             </div>
           </div>
         </template>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 withDefaults(defineProps<{ name: string; size?: number }>(), { size: 20 });
 const paths: Record<string, string> = {
+  expand: 'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',
+  minimize: 'M3 8h5V3M21 8h-5V3M8 21v-5H3M16 21v-5h5',
   steam:
     'M17 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M17 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4M6 13a4 4 0 1 0 0 8 4 4 0 0 0 0-8M6 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4M9 14l5-5M10 17l7-6M2 15l4 2',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',

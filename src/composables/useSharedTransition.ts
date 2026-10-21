@@ -1,6 +1,7 @@
 import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import type { Router } from 'vue-router';
 import { preview } from '../stores/library';
+import { showroom } from '../stores/showroom';
 import { motionDuration } from './motionPolicy';
 import { motion_mode } from './useMotionPolicy';
 import {
@@ -13,6 +14,8 @@ interface SourceSnapshot {
   from_route: string;
   scroll_top: number;
   focus_key: string;
+  showroom?: boolean;
+  immersive?: boolean;
 }
 interface OverlayCapture {
   game_id: string;
@@ -37,14 +40,16 @@ export const overlay_title = ref<HTMLElement | null>(null);
 let router: Router;
 let source: SourceSnapshot | null = null;
 let animations: Animation[] = [];
+let sceneOverlay: HTMLElement | null = null;
+let sceneTimeout: ReturnType<typeof setTimeout> | undefined;
+let sceneInert: { element: HTMLElement; value: boolean } | null = null;
 let hidden: Array<{ element: HTMLElement; visibility: string }> = [];
 function syncDebug() {
   transition_debug.phase = machine.phase;
   transition_debug.token = machine.token;
-  transition_debug.overlay_count = shared_overlay.value ? 1 : 0;
-  document.documentElement.dataset.sharedTransition = shared_overlay.value
-    ? 'active'
-    : 'idle';
+  transition_debug.overlay_count = shared_overlay.value || sceneOverlay ? 1 : 0;
+  document.documentElement.dataset.sharedTransition =
+    shared_overlay.value || sceneOverlay ? 'active' : 'idle';
 }
 function rect(element: Element): TransitionRect {
   const value = element.getBoundingClientRect();
@@ -70,6 +75,11 @@ function hide(element: HTMLElement | null) {
   element.style.visibility = 'hidden';
 }
 function clearVisual() {
+  clearTimeout(sceneTimeout);
+  sceneOverlay?.remove();
+  sceneOverlay = null;
+  if (sceneInert) sceneInert.element.inert = sceneInert.value;
+  sceneInert = null;
   for (const animation of animations) animation.cancel();
   animations = [];
   for (const item of hidden) item.element.style.visibility = item.visibility;
@@ -318,6 +328,211 @@ export function openPreviewGame(game_id: string, event?: Event) {
       if (machine.owns(token)) settle();
     });
 }
+/** Keep a static, inert scene above routing so a teleported immersion is never
+ * torn down halfway through its exit. Landscape and portrait retain their own shapes. */
+export function openShowroomGame(game_id: string, stage: HTMLElement) {
+  if (!router) return;
+  const token = machine.beginOpen(game_id);
+  if (token === null) return;
+  clearVisual();
+  source = {
+    game_id,
+    from_route: router.currentRoute.value.fullPath,
+    scroll_top: window.scrollY,
+    focus_key: `showroom:${game_id}`,
+    showroom: true,
+    immersive: showroom.immersive,
+  };
+  if (
+    motion_mode.value !== 'reduced' &&
+    !matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    const snapshot = stage.cloneNode(true) as HTMLElement;
+    // Keep scoped CSS attributes, but no duplicate IDs, interactive nodes or
+    // shared-element selectors may participate in the destination page.
+    snapshot
+      .querySelectorAll(
+        '.showroom-slide-leave-active, .showroom-art-leave-active, .game-passage-leave-active',
+      )
+      .forEach((el) => el.remove());
+    for (const element of [
+      snapshot,
+      ...snapshot.querySelectorAll<HTMLElement>('*'),
+    ]) {
+      element.removeAttribute('id');
+      for (const attribute of [...element.attributes])
+        if (
+          attribute.name.startsWith('data-') &&
+          !attribute.name.startsWith('data-v-')
+        )
+          element.removeAttribute(attribute.name);
+      for (const name of [...element.classList])
+        if (/-enter-|-leave-/.test(name)) element.classList.remove(name);
+    }
+    snapshot.inert = true;
+    snapshot.setAttribute('aria-hidden', 'true');
+    snapshot.dataset.showroomDetailSnapshot = game_id;
+    const bounds = stage.getBoundingClientRect();
+    Object.assign(snapshot.style, {
+      position: 'fixed',
+      left: `${bounds.left}px`,
+      top: `${bounds.top}px`,
+      width: `${bounds.width}px`,
+      height: `${bounds.height}px`,
+      margin: '0',
+      pointerEvents: 'none',
+      zIndex: 'var(--z-transition)',
+      transition: 'none',
+      transformOrigin: '50% 40%',
+      overflow: 'hidden',
+    });
+    // WAAPI geometry is not copied by cloneNode. Freeze the actual visible
+    // cover, including a mode change interrupted by a click into details.
+    const originalScene = stage.querySelector<HTMLElement>('.showroom-scene');
+    const snapshotScene =
+      snapshot.querySelector<HTMLElement>('.showroom-scene');
+    if (originalScene && snapshotScene) {
+      const frame = originalScene.getBoundingClientRect();
+      Object.assign(snapshotScene.style, {
+        left: `${frame.left - bounds.left}px`,
+        top: `${frame.top - bounds.top}px`,
+        width: `${frame.width}px`,
+        height: `${frame.height}px`,
+        right: 'auto',
+        bottom: 'auto',
+        borderRadius: getComputedStyle(originalScene).borderRadius,
+        transition: 'none',
+      });
+    }
+    document.body.append(snapshot);
+    sceneOverlay = snapshot;
+    sceneTimeout = setTimeout(() => {
+      if (machine.owns(token)) settle();
+    }, 5000);
+  }
+  syncDebug();
+  void router
+    .push({ name: 'game-detail', params: { game_id } })
+    .then((failure) => {
+      if (failure && machine.owns(token)) settle();
+    })
+    .catch(() => {
+      if (machine.owns(token)) settle();
+    });
+}
+async function animateShowroomDestination(token: number) {
+  await nextTick();
+  const snapshot = sceneOverlay;
+  const target = document.querySelector<HTMLElement>('[data-detail-stage]');
+  if (!snapshot || !target || !machine.owns(token)) {
+    if (machine.owns(token)) {
+      machine.finish(token);
+      clearVisual();
+      focusDestination(true);
+    }
+    return;
+  }
+  sceneInert = { element: target, value: target.inert };
+  target.inert = true;
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  if (!machine.owns(token)) return;
+  const duration = motion_mode.value === 'light' ? 360 : 720;
+  const options: KeyframeAnimationOptions = {
+    duration,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    fill: 'both',
+  };
+  const animate = (
+    element: HTMLElement | null,
+    frames: Keyframe[],
+    timing: KeyframeAnimationOptions,
+  ) => {
+    if (element?.animate) animations.push(element.animate(frames, timing));
+  };
+  const cover = snapshot.querySelector<HTMLElement>('.showroom-scene');
+  const destination = target.querySelector<HTMLElement>('.detail-hero');
+  if (cover && destination) {
+    const origin = snapshot.getBoundingClientRect();
+    const frame = cover.getBoundingClientRect();
+    const endpoint = destination.getBoundingClientRect();
+    animate(
+      cover,
+      [
+        {
+          left: `${frame.left - origin.left}px`,
+          top: `${frame.top - origin.top}px`,
+          width: `${frame.width}px`,
+          height: `${frame.height}px`,
+          borderRadius: getComputedStyle(cover).borderRadius,
+        },
+        {
+          left: `${endpoint.left - origin.left}px`,
+          top: `${endpoint.top - origin.top}px`,
+          width: `${endpoint.width}px`,
+          height: `${endpoint.height}px`,
+          borderRadius: '22px',
+        },
+      ],
+      options,
+    );
+  }
+  animate(
+    snapshot,
+    [{ opacity: 1 }, { opacity: 1, offset: 0.28 }, { opacity: 0 }],
+    options,
+  );
+  animate(
+    snapshot.querySelector('.showroom-shelf'),
+    [
+      { opacity: 1, transform: 'translateY(0)' },
+      { opacity: 0, transform: 'translateY(20px)' },
+    ],
+    { ...options, duration: duration * 0.42 },
+  );
+  animate(
+    snapshot.querySelector('.showroom-header'),
+    [{ opacity: 1 }, { opacity: 0 }],
+    { ...options, duration: duration * 0.3 },
+  );
+  animate(
+    snapshot.querySelector('.showroom-copy'),
+    [
+      { opacity: 1, transform: 'translateY(0)' },
+      { opacity: 0, transform: 'translateY(-10px)' },
+    ],
+    { ...options, duration: duration * 0.45 },
+  );
+  animate(
+    target.querySelector('.detail-cover-frame'),
+    [
+      { opacity: 0, transform: 'translateY(24px) scale(.97)' },
+      { opacity: 1, transform: 'none' },
+    ],
+    { ...options, delay: duration * 0.18, duration: duration * 0.82 },
+  );
+  animate(
+    target.querySelector('.detail-copy'),
+    [
+      { opacity: 0, transform: 'translateY(18px)' },
+      { opacity: 1, transform: 'none' },
+    ],
+    { ...options, delay: duration * 0.25, duration: duration * 0.75 },
+  );
+  animate(
+    target.querySelector('.detail-navigation'),
+    [{ opacity: 0 }, { opacity: 1 }],
+    { ...options, delay: duration * 0.4, duration: duration * 0.6 },
+  );
+  try {
+    await Promise.all(animations.map((animation) => animation.finished));
+  } catch {
+    /* superseded navigation */
+  }
+  if (!machine.owns(token)) return;
+  machine.finish(token);
+  clearVisual();
+  focusDestination(true, true);
+}
 export function returnFromPreviewDetail() {
   const destination = source?.from_route ?? '/games';
   const token = machine.token;
@@ -335,7 +550,11 @@ export function useSharedTransitionHost(app_router: Router) {
   const remove_before = router.beforeEach((to, from) => {
     if (from.name === 'game-detail' && to.name !== 'game-detail') {
       const game_id = String(from.params.game_id);
-      const captured = currentCapture(game_id);
+      const returningToShowroom =
+        source?.showroom && to.fullPath === source.from_route;
+      if (returningToShowroom && source?.immersive)
+        showroom.startupImmersive = true;
+      const captured = source?.showroom ? null : currentCapture(game_id);
       machine.game_id = game_id;
       if (machine.phase === 'idle') machine.phase = 'detail';
       const token = machine.beginClose();
@@ -370,7 +589,8 @@ export function useSharedTransitionHost(app_router: Router) {
       )
         return;
       focusDestination(true, true);
-      void animateToDestination(token, false);
+      if (sceneOverlay) void animateShowroomDestination(token);
+      else void animateToDestination(token, false);
     } else if (from.name === 'game-detail' && to.name !== 'game-detail') {
       const token = machine.token;
       await nextTick();
@@ -408,10 +628,10 @@ export function useSharedTransitionHost(app_router: Router) {
     }
   });
   const onResize = () => {
-    if (shared_overlay.value) settle();
+    if (shared_overlay.value || sceneOverlay) settle();
   };
   const onWheel = () => {
-    if (shared_overlay.value) settle();
+    if (shared_overlay.value || sceneOverlay) settle();
   };
   const onEscape = (event: KeyboardEvent) => {
     if (
@@ -432,9 +652,15 @@ export function useSharedTransitionHost(app_router: Router) {
     }
   };
   const stop_motion_watch = watch(motion_mode, (mode) => {
-    if (mode === 'reduced' && shared_overlay.value) settle();
+    if (mode === 'reduced' && (shared_overlay.value || sceneOverlay)) settle();
   });
+  const reducedMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const onReducedMotion = () => {
+    if (reducedMedia.matches && (shared_overlay.value || sceneOverlay))
+      settle();
+  };
   onMounted(() => {
+    reducedMedia.addEventListener('change', onReducedMotion);
     window.addEventListener('resize', onResize);
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('keydown', onEscape);
@@ -442,6 +668,7 @@ export function useSharedTransitionHost(app_router: Router) {
   onUnmounted(() => {
     remove_before();
     remove_after();
+    reducedMedia.removeEventListener('change', onReducedMotion);
     stop_motion_watch();
     window.removeEventListener('resize', onResize);
     window.removeEventListener('wheel', onWheel);

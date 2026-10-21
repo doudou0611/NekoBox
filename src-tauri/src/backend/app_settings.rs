@@ -56,6 +56,7 @@ pub struct Settings {
     pub secondary_title_language: Option<TitleLanguage>,
     pub glass_enabled: bool,
     pub startup_page: String,
+    pub detail_layout: String,
     pub close_behavior: String,
     pub typography: Typography,
     pub gallery_columns: usize,
@@ -83,6 +84,7 @@ impl Default for Settings {
             secondary_title_language: Some(TitleLanguage::Chinese),
             glass_enabled: true,
             startup_page: "home".into(),
+            detail_layout: "poster".into(),
             close_behavior: "ask".into(),
             typography: Typography::default(),
             gallery_columns: 5,
@@ -140,7 +142,8 @@ impl Settings {
                 "coral",
             ]
             .contains(&self.palette.as_str())
-            || !["home", "games"].contains(&self.startup_page.as_str())
+            || !["home", "games", "immersive", "showroom"].contains(&self.startup_page.as_str())
+            || !["poster", "cover"].contains(&self.detail_layout.as_str())
             || !["ask", "tray", "exit"].contains(&self.close_behavior.as_str())
             || !(3..=9).contains(&self.gallery_columns)
             || !["original", "hikarinagi"].contains(&self.bangumi_cover_source.as_str())
@@ -256,6 +259,55 @@ mod tests {
         drop(b);
         let reopened = Backend::open(root.join("data")).unwrap();
         assert_eq!(get(&reopened).unwrap().close_behavior, "ask");
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn showroom_startup_page_survives_reopen() {
+        let root = std::env::temp_dir().join(id());
+        let backend = Backend::open(root.join("data")).unwrap();
+        let mut settings = get(&backend).unwrap();
+        settings.startup_page = "showroom".into();
+        save(&backend, settings.clone()).unwrap();
+        settings.startup_page = "unknown-page".into();
+        assert!(save(&backend, settings).is_err());
+        drop(backend);
+        let reopened = Backend::open(root.join("data")).unwrap();
+        assert_eq!(get(&reopened).unwrap().startup_page, "showroom");
+        drop(reopened);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn detail_layout_preserves_legacy_default_and_survives_reopen() {
+        let mut legacy: Settings =
+            serde_json::from_str(r#"{"theme":"dark","startup_page":"games"}"#).unwrap();
+        assert_eq!(legacy.detail_layout, "poster");
+        let root = std::env::temp_dir().join(id());
+        for layout in ["cover", "poster"] {
+            let b = Backend::open(root.join("data")).unwrap();
+            legacy.detail_layout = layout.into();
+            save(&b, legacy.clone()).unwrap();
+            drop(b);
+            let b = Backend::open(root.join("data")).unwrap();
+            let stored = get(&b).unwrap();
+            assert_eq!(stored.detail_layout, layout);
+            assert_eq!(stored.theme, "dark");
+            assert_eq!(stored.startup_page, "games");
+        }
+        legacy.detail_layout = "unknown".into();
+        assert!(legacy.validate().is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn immersive_startup_page_survives_reopen() {
+        let root = std::env::temp_dir().join(id());
+        let backend = Backend::open(root.join("data")).unwrap();
+        let mut settings = get(&backend).unwrap();
+        settings.startup_page = "immersive".into();
+        save(&backend, settings).unwrap();
+        drop(backend);
+        let reopened = Backend::open(root.join("data")).unwrap();
+        assert_eq!(get(&reopened).unwrap().startup_page, "immersive");
         drop(reopened);
         std::fs::remove_dir_all(root).unwrap();
     }

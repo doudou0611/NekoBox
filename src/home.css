@@ -1,3 +1,7 @@
+/* Keep the Windows scrollbar's space while the immersive overlay locks scrolling. */
+html:has(.home-page) {
+  scrollbar-gutter: stable;
+}
 .home-v1 {
   --home-game-min-width: 148px;
   --home-game-max-width: 180px;
@@ -20,6 +24,17 @@
   letter-spacing: 0.04em;
   line-height: 1.35;
   margin: 8px 0;
+}
+.home-v1 .home-welcome > div:first-child {
+  max-width: 100%;
+  flex: 1;
+  min-width: 0;
+}
+.home-v1 .home-welcome-actions {
+  flex-shrink: 0;
+}
+.home-v1 .home-welcome .game-passage {
+  max-width: 620px;
 }
 .home-v1 .home-lead {
   color: var(--muted);
@@ -539,25 +554,33 @@
   gap: 16px;
   align-items: flex-start;
 }
+.home-v1 .home-calendar-cover {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 74px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px -10px #0006;
+}
+.home-calendar-cover .preview-cover,
+.home-calendar-cover .preview-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.home-calendar-cover .cover-placeholder > span,
+.home-calendar-cover .cover-placeholder > small {
+  display: none;
+}
+.home-calendar-cover .cover-placeholder svg {
+  width: 22px;
+  height: 22px;
+}
 .home-v1 .home-calendar-row time {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 50px;
-  min-height: 62px;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
-}
-.home-v1 .home-calendar-row time span {
-  font-size: calc(10px * var(--font-scale, 1));
-}
-.home-v1 .home-calendar-row time strong {
-  font-weight: clamp(100, calc(500 + var(--body-font-weight, 400) - 400), 900);
-  font-size: calc(24px * var(--font-scale, 1));
-  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
 .home-v1 .home-calendar-row > div {
   min-width: 0;
@@ -993,4 +1016,15 @@
     align-items: flex-start;
     flex-direction: column;
   }
+}
+
+.home-v1 .home-calendar-title {
+  font-size: calc(14px * var(--font-scale, 1));
+  font-weight: 500;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.home-v1 .home-calendar-cover:disabled {
+  opacity: 1;
+  cursor: default;
 }

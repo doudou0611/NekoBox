@@ -3,12 +3,14 @@ import { ref, watch } from 'vue';
 import { api, desktop, errorText, loadDetail, notify } from '../stores/library';
 import type { ExternalSource, GameDetail } from '../types/domain';
 import MetadataSourceCards from './MetadataSourceCards.vue';
+import type { LandscapeArtwork } from '../services/metadataContributions';
 const props = defineProps<{
   gameId: string;
   game?: Partial<GameDetail>;
   locked?: boolean;
 }>();
 const items = ref<ExternalSource[]>([]);
+const artwork = ref<LandscapeArtwork | null>(null);
 const error = ref('');
 const busy = ref(false);
 const value = ref('');
@@ -58,11 +60,17 @@ async function refresh(includeDetail = false) {
   busy.value = true;
   error.value = '';
   try {
-    const [result] = await Promise.all([
+    const [result, background] = await Promise.all([
       api('list_external_sources', { game_id: gameId }),
+      api('get_showroom_art', { game_id: gameId, cache_only: true }).catch(
+        () => ({ image: null }),
+      ),
       ...(includeDetail ? [loadDetail(gameId)] : []),
     ]);
-    if (owner === generation && gameId === props.gameId) items.value = result;
+    if (owner === generation && gameId === props.gameId) {
+      items.value = result;
+      artwork.value = background.image;
+    }
   } catch (e) {
     if (owner === generation) error.value = errorText(e);
   } finally {
@@ -72,11 +80,13 @@ async function refresh(includeDetail = false) {
 watch(
   [
     () => props.gameId,
+    () => props.game?.cover_url,
     () =>
       [
         ...new Set(
           (props.game?.metadata ?? []).map(
-            (field) => `${field.provider}:${field.remote_id ?? ''}`,
+            (field) =>
+              `${field.provider}:${field.remote_id ?? ''}:${field.fetched_at ?? ''}`,
           ),
         ),
       ]
@@ -85,6 +95,7 @@ watch(
   ],
   (current, previous) => {
     items.value = [];
+    artwork.value = null;
     if (current[0] !== previous?.[0]) {
       value.value = '';
       opening.value = '';
@@ -112,6 +123,7 @@ watch(
     <MetadataSourceCards
       :game="game"
       :links="items"
+      :artwork="artwork"
       :opening="opening"
       @open="open"
     />

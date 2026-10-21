@@ -29,13 +29,11 @@ import {
   useHomeDashboard,
   homePosition,
 } from '../composables/useHomeDashboard';
-import { useCoverAtmosphere } from '../composables/useCoverAtmosphere';
 import { openPreviewGame } from '../composables/useSharedTransition';
 import {
   compactTime,
   localDate,
   greeting,
-  relativePlayed,
   calendarEvents,
   randomCandidate,
 } from '../services/homeDashboard';
@@ -58,9 +56,21 @@ import type {
 import CoverCard from '../components/preview/CoverCard.vue';
 import PreviewCover from '../components/preview/PreviewCover.vue';
 import PreviewIcon from '../components/preview/PreviewIcon.vue';
-import HomeStrip from '../components/home/HomeStrip.vue';
+import Showroom from './Showroom.vue';
+import GamePassage from '../components/GamePassage.vue';
+import type { GamePassage as Passage } from '../services/gamePassage';
+import { showroom } from '../stores/showroom';
+import {
+  releaseCalendar,
+  loadReleaseCalendar,
+} from '../stores/releaseCalendar';
 import HomeDialog from '../components/home/HomeDialog.vue';
+import HomeStrip from '../components/home/HomeStrip.vue';
 const router = useRouter();
+const home = useHomeDashboard();
+const showcase = ref<InstanceType<typeof Showroom>>();
+const welcomePassage = ref<Passage | null>(null);
+const welcomePassagePending = ref(false);
 const {
   now,
   dashboard,
@@ -69,27 +79,13 @@ const {
   games,
   hero,
   wanted,
-  recent,
   playable,
   loading,
   error,
   refresh,
-} = useHomeDashboard();
+} = home;
 const first_visit = !preview.home_visited;
 preview.home_visited = true;
-const { atmosphere } = useCoverAtmosphere(
-  () => (preview.missing_cover ? undefined : hero.value?.cover_url),
-  () => preview.theme,
-);
-const running = computed(
-  () => !!hero.value && active.value.includes(hero.value.game_id),
-);
-const new_story = computed(
-  () => hero.value?.status === 'not_started' && !running.value,
-);
-const hero_label = computed(() =>
-  running.value ? '正在运行' : new_story.value ? '开启新故事' : '继续游玩',
-);
 const mainCounts: [GameStatus | 'all', string][] = [
   ['all', '全部'],
   ['playing', '游玩中'],
@@ -101,11 +97,6 @@ const statsElement = ref<HTMLElement>(),
   statsInView = ref(false);
 useIntersectionObserver(statsElement, ([entry]) => {
   statsInView.value = entry?.isIntersecting ?? false;
-});
-const heroElement = ref<HTMLElement>(),
-  heroInView = ref(true);
-useIntersectionObserver(heroElement, ([entry]) => {
-  heroInView.value = entry?.isIntersecting ?? false;
 });
 const launching = ref(false),
   installGame = ref<PreviewGame>();
@@ -171,16 +162,53 @@ const suggestions = computed(() => {
         g.status === 'paused' ? '一段尚未结束的旅途' : '从你的未开始作品中推荐',
     }));
 });
+const todayDate = computed(() => localDate(now.value));
 const calendarExpanded = ref(false),
   calendarLimit = ref(10);
-const calendar = computed(() =>
-  calendarEvents(
+const calendar = computed(() => {
+  const localEvents = calendarEvents(
     desktop ? games.value : demoCalendarGames(games.value, now.value),
     now.value,
-  ),
-);
+  ).map((event) => {
+    const game = games.value.find((g) => g.game_id === event.game_id);
+    return {
+      ...event,
+      title: game?.title ?? '',
+      cover_url: game?.cover_url ?? '',
+      source: '',
+    };
+  });
+  const upcoming = releaseCalendar.items
+    .filter(
+      (item) =>
+        item.date >= todayDate.value &&
+        !localEvents.some(
+          (event) => event.date === item.date && event.title === item.title,
+        ),
+    )
+    .map((item) => ({
+      key: `vndb:${item.remote_id}:${item.date}`,
+      game_id: '',
+      date: item.date,
+      release_date: item.date,
+      title: item.title,
+      cover_url: item.cover_url,
+      label: '预计发售',
+      source: `VNDB · ${item.remote_id}${releaseCalendar.stale ? ' · 离线缓存' : ''}`,
+    }));
+  return [...localEvents, ...upcoming].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key),
+  );
+});
 const calendarShown = computed(() =>
   calendar.value.slice(0, calendarExpanded.value ? calendarLimit.value : 3),
+);
+watch(
+  todayDate,
+  (date) => {
+    void loadReleaseCalendar(date);
+  },
+  { immediate: true },
 );
 const sources = ref<Record<string, SourcedField | string>>({});
 let alive = true,
@@ -377,7 +405,7 @@ async function calendarSources() {
   const owner = ++sourceRevision;
   if (!desktop) return;
   const need = calendarShown.value.filter(
-    (e) => !sources.value[`${e.game_id}:${e.release_date}`],
+    (e) => !!e.game_id && !sources.value[`${e.game_id}:${e.release_date}`],
   );
   const results = await Promise.allSettled(
     need.map(async (e) => {
@@ -435,7 +463,6 @@ const nickname = computed(
     bangumi.account.profile?.nickname ||
     '',
 );
-const todayDate = computed(() => localDate(now.value));
 watch(
   () =>
     games.value
@@ -482,16 +509,20 @@ onBeforeUnmount(() => {
     class="home-page home-v1 page-content"
     :class="{ 'first-visit': first_visit }"
     :data-running="active.length > 0"
-    :data-hero-visible="heroInView"
     :data-stats-visible="statsInView"
   >
-    <header class="home-welcome home-reveal">
+    <header
+      class="home-welcome home-reveal"
+      :inert="showroom.immersive || showroom.transitioning"
+    >
       <div>
-        <p class="eyebrow">YOUR STORY, STILL UNFOLDING</p>
         <h1 tabindex="-1" data-page-heading>
           {{ greeting(now.getHours()) }}{{ nickname ? `，${nickname}` : '' }}。
         </h1>
-        <p class="home-lead">让故事，继续发生。</p>
+        <GamePassage
+          :passage="welcomePassage"
+          :pending="welcomePassagePending"
+        />
       </div>
       <div class="home-welcome-actions">
         <button
@@ -499,8 +530,18 @@ onBeforeUnmount(() => {
           class="quiet-button"
           @click="library('all', true)"
         >
-          <PreviewIcon name="search" :size="18" />搜索游戏</button
-        ><button type="button" class="secondary-button" @click="openImport">
+          <PreviewIcon name="search" :size="18" />搜索游戏
+        </button>
+        <button
+          class="secondary-button"
+          type="button"
+          data-home-immersive
+          :aria-pressed="showroom.immersive"
+          @click="showcase?.toggleImmersive()"
+        >
+          <PreviewIcon name="expand" :size="17" />沉浸模式
+        </button>
+        <button type="button" class="secondary-button" @click="openImport">
           <PreviewIcon name="plus" :size="18" />添加游戏
         </button>
       </div>
@@ -517,155 +558,23 @@ onBeforeUnmount(() => {
         重新读取
       </button>
     </section>
-    <section
-      v-else-if="desktop && local.loading && !games.length"
-      ref="heroElement"
-      class="home-hero-skeleton home-panel"
-      aria-label="正在读取游戏库"
-      aria-busy="true"
+    <Showroom
+      v-else
+      ref="showcase"
+      embedded
+      :dashboard-state="home"
+      @passage="
+        (value, pending) => {
+          welcomePassage = value;
+          welcomePassagePending = pending;
+        }
+      "
+    />
+    <div
+      v-if="games.length"
+      class="home-dashboard"
+      :inert="showroom.immersive || showroom.transitioning"
     >
-      <div class="home-skeleton"></div>
-      <div class="home-skeleton"></div>
-      <div class="home-skeleton"></div>
-    </section>
-    <section
-      v-else-if="hero"
-      ref="heroElement"
-      class="hero-stage home-hero home-reveal"
-      :data-preview-card="hero.game_id"
-      :data-preview-card-key="`hero:${hero.game_id}`"
-      :style="atmosphere"
-      :aria-label="hero_label"
-    >
-      <img
-        v-if="hero.cover_url && !preview.missing_cover"
-        :key="hero.game_id + hero.cover_url"
-        class="hero-scenery"
-        :src="hero.cover_url"
-        alt=""
-        aria-hidden="true"
-        @error="($event.target as HTMLImageElement).style.opacity = '0'"
-      />
-      <div class="hero-vignette" aria-hidden="true"></div>
-      <div class="hero-halo" aria-hidden="true"></div>
-      <div class="hero-copy">
-        <span class="hero-kicker"
-          ><span class="status-dot" :class="{ 'is-running': running }"></span
-          >{{ hero_label
-          }}<span class="mini-badge">{{
-            desktop ? '本地作品' : '演示作品'
-          }}</span></span
-        >
-        <p v-if="hero.subtitle" class="hero-subtitle">{{ hero.subtitle }}</p>
-        <h2 class="hero-title" :data-shared-title="hero.game_id">
-          {{ hero.title }}
-        </h2>
-        <p class="home-hero-meta">
-          {{ STATUS_LABELS[hero.status] }}<span>·</span
-          >{{
-            hero.last_played_order
-              ? `上次游玩：${relativePlayed(hero.last_played_order, now)}`
-              : '新的故事，等你启程'
-          }}
-        </p>
-        <p class="hero-footnote">
-          <PreviewIcon name="clock" :size="16" />累计
-          {{ compactTime(hero.playtime_seconds ?? hero.duration_minutes * 60) }}
-        </p>
-        <div class="hero-actions">
-          <RouterLink
-            v-if="running"
-            class="primary-button"
-            :to="{ name: 'activity' }"
-            ><PreviewIcon name="clock" :size="18" />查看游玩记录</RouterLink
-          ><button
-            v-else
-            type="button"
-            class="primary-button"
-            :disabled="launching"
-            @click="start(hero)"
-          >
-            <PreviewIcon name="play" :size="18" />{{
-              launching ? '正在启动…' : new_story ? '开始游玩' : '继续游玩'
-            }}{{ desktop ? '' : ' · 演示' }}</button
-          ><button
-            type="button"
-            class="hero-detail-button"
-            :data-preview-open="`hero:${hero.game_id}`"
-            @click="openPreviewGame(hero.game_id, $event)"
-          >
-            查看详情<PreviewIcon name="arrow" :size="18" />
-          </button>
-        </div>
-      </div>
-      <button
-        type="button"
-        class="hero-cover-frame home-hero-cover"
-        :aria-label="`查看${hero.title}详情`"
-        :data-preview-open="`hero:${hero.game_id}`"
-        @click="openPreviewGame(hero.game_id, $event)"
-      >
-        <PreviewCover
-          class="hero-cover"
-          loading="eager"
-          :data-shared-cover="hero.game_id"
-          :cover_url="hero.cover_url"
-          :title="hero.title"
-        /><span class="hero-cover-caption">A STORY WORTH KEEPING</span></button
-      ><span class="home-hero-number" aria-hidden="true">01 / YOUR STORY</span>
-    </section>
-    <section v-else class="home-empty home-panel home-reveal">
-      <PreviewIcon name="spark" :size="42" />
-      <p class="eyebrow">
-        {{ games.length ? 'A WORLD WORTH REVISITING' : 'YOUR FIRST CHAPTER' }}
-      </p>
-      <h2>
-        {{
-          games.length
-            ? '重新发现，留在收藏里的故事。'
-            : '你的第一段故事，值得一个好位置。'
-        }}
-      </h2>
-      <p>
-        {{
-          games.length
-            ? '可以查看收藏，或为未开始的作品配置启动入口。'
-            : desktop
-              ? '从你选择的目录添加作品，开启属于你的旅程。'
-              : '这是独立原型演示，不会扫描或修改本地文件。'
-        }}
-      </p>
-      <button
-        type="button"
-        class="primary-button"
-        @click="games.length ? library() : openImport()"
-      >
-        <PreviewIcon :name="games.length ? 'games' : 'plus'" />{{
-          games.length ? '查看游戏库' : '添加游戏'
-        }}
-      </button>
-    </section>
-    <template v-if="games.length">
-      <section
-        class="home-section home-reveal"
-        aria-labelledby="home-recent-heading"
-      >
-        <div class="home-section-heading">
-          <h2 id="home-recent-heading">最近游玩</h2>
-          <button type="button" class="text-link" @click="library('recent')">
-            查看全部<PreviewIcon name="arrow" :size="16" />
-          </button>
-        </div>
-        <HomeStrip
-          v-if="recent.length"
-          :games="recent"
-          context="home-recent"
-          recent
-        />
-        <p v-else class="home-small">
-          还没有启动过游戏，开启一段故事后会显示在这里。
-        </p>
-      </section>
       <section
         class="home-section home-reveal"
         aria-labelledby="home-library-heading"
@@ -988,22 +897,40 @@ onBeforeUnmount(() => {
               :key="event.key"
               class="home-calendar-row"
             >
-              <time :datetime="event.date"
-                ><span>{{ event.date.slice(5, 7) }}月</span
-                ><strong>{{ event.date.slice(8) }}</strong></time
+              <button
+                class="home-calendar-cover"
+                type="button"
+                :aria-label="`查看${event.title}`"
+                :disabled="!event.game_id"
+                @click="openPreviewGame(event.game_id)"
               >
+                <PreviewCover
+                  :cover_url="event.cover_url"
+                  :title="event.title"
+                />
+              </button>
               <div>
-                <button type="button" @click="openPreviewGame(event.game_id)">
-                  {{ games.find((g) => g.game_id === event.game_id)?.title }}
+                <button
+                  v-if="event.game_id"
+                  type="button"
+                  @click="openPreviewGame(event.game_id)"
+                >
+                  {{ event.title }}
                 </button>
+                <strong v-else class="home-calendar-title">{{
+                  event.title
+                }}</strong>
                 <p>
-                  {{ event.label
+                  <time :datetime="event.date"
+                    >{{ event.date.slice(5).replace('-', '月') }}日</time
+                  >
+                  · {{ event.label
                   }}<span v-if="event.date === todayDate" class="mini-badge"
                     >今天</span
                   >
                 </p>
                 <small>{{
-                  sourceText(event.game_id, event.release_date)
+                  event.source || sourceText(event.game_id, event.release_date)
                 }}</small>
               </div>
             </div>
@@ -1011,7 +938,9 @@ onBeforeUnmount(() => {
           <p v-else class="home-soft-empty">
             近期没有已记录的作品日期。<br />完整的发售资料，会让这里慢慢丰富起来。
           </p>
-          <p class="home-stat-note">根据已保存资料展示，发售日期可能调整</p>
+          <p class="home-stat-note">
+            包含本地作品纪念日与 VNDB 新作动态，发售日期可能调整
+          </p>
           <button
             v-if="calendar.length > 3"
             type="button"
@@ -1112,7 +1041,7 @@ onBeforeUnmount(() => {
           个存档配置需要检查<PreviewIcon name="arrow" :size="16"
         /></RouterLink>
       </section>
-    </template>
+    </div>
     <HomeDialog
       :open="randomOpen"
       title="下一段旅程，会是哪一部？"

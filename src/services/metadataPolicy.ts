@@ -36,11 +36,29 @@ export const metadataFields = [
   { key: 'staff', label: '制作人员', group: '更多资料' },
 ] as const;
 export type MetadataField = (typeof metadataFields)[number]['key'];
+export interface BackgroundArtPolicy {
+  cache_on_scrape: boolean;
+  sources: ('steam' | 'kun')[];
+}
+export function normalizeBackgroundArt(
+  value?: Partial<BackgroundArtPolicy>,
+): BackgroundArtPolicy {
+  return {
+    cache_on_scrape: value?.cache_on_scrape ?? true,
+    sources: value?.sources
+      ? value.sources.filter(
+          (source, i, all) =>
+            ['steam', 'kun'].includes(source) && all.indexOf(source) === i,
+        )
+      : ['steam', 'kun'],
+  };
+}
 export interface MetadataConfig {
   sources: { provider: MetadataProvider; enabled: boolean }[];
   scraper: 'mixed' | MetadataProvider;
   source_timeouts: Partial<Record<MetadataProvider, number>>;
   field_orders: Partial<Record<MetadataField, MetadataProvider[]>>;
+  background_art?: BackgroundArtPolicy;
 }
 /** Supported data only: unavailable fields fall back to the next source. */
 export const fieldProviders: Record<MetadataField, MetadataProvider[]> = {

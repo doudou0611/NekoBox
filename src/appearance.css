@@ -66,6 +66,7 @@
   )[data-global-glass='on']:not([data-render-profile='virtual-machine'])
   :is(
     .settings-v1-nav,
+    .sidebar-quick-panel,
     .ui-dialog,
     .modal-scrim .preview-dialog,
     .bangumi-login-backdrop .bangumi-login-dialog

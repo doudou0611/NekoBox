@@ -8,6 +8,11 @@ function normalized(value: Partial<AppSettings>): AppSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...value,
+    startup_page:
+      value.startup_page === 'showroom'
+        ? 'home'
+        : (value.startup_page ?? DEFAULT_SETTINGS.startup_page),
+    detail_layout: value.detail_layout === 'cover' ? 'cover' : 'poster',
     typography: { ...DEFAULT_TYPOGRAPHY, ...value.typography },
   };
 }

@@ -1,6 +1,6 @@
 {
   "name": "galgame-manager",
-  "version": "0.4.2",
+  "version": "0.4.6",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -25,6 +25,7 @@
     "test:metadata-search": "node scripts/verify-metadata-search.mjs",
     "test:screenshots": "node scripts/verify-screenshots.mjs",
     "test:steam-import": "node scripts/verify-steam-import.mjs",
+    "test:metadata-refresh": "node scripts/verify-metadata-refresh.mjs",
     "test:import-scraping": "node scripts/verify-import-scraping.mjs",
     "check": "pnpm lint && pnpm format:check && pnpm test && pnpm build",
     "tauri": "tauri",

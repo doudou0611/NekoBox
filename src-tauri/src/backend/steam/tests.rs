@@ -19,7 +19,7 @@ fn store_details_only_supply_a_name_and_identity() {
 #[test]
 fn modern_covers_use_hashed_assets_with_trusted_host_only() {
     let item = serde_json::json!({"assets":{"asset_url_format":"steam/apps/123/abcd/${FILENAME}","library_capsule":"library.jpg","library_capsule_2x":"https://example.com/library.jpg"}});
-    assert_eq!(asset_covers(&item,"123"), vec!["https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/123/abcd/library.jpg"]);
+    assert_eq!(asset_images(&item,"123", &["library_capsule_2x", "library_capsule"]), vec!["https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/123/abcd/library.jpg"]);
     assert!(!trusted_steam_image(
         "https://cdn.akamai.steamstatic.com.evil.test/steam/apps/123/a.jpg"
     ));
@@ -69,6 +69,17 @@ fn store_details_stop_after_success_or_cancellation() {
     assert_eq!(calls, 1);
 }
 
+#[test]
+fn landscape_assets_use_official_hero_without_selecting_the_portrait_capsule() {
+    let item = serde_json::json!({"assets":{
+        "asset_url_format":"steam/apps/1044620/${FILENAME}?t=1747952729",
+        "library_hero":"abcd/library_hero.jpg",
+        "library_capsule":"portrait.jpg"
+    }});
+    assert_eq!(asset_images(&item, "1044620", &["library_hero_2x", "library_hero"]), [
+        "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1044620/abcd/library_hero.jpg?t=1747952729"
+    ]);
+}
 #[test]
 fn steam_fastly_images_require_exact_official_hosts_and_asset_paths() {
     for host in [

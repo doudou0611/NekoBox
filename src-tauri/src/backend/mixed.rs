@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize)]
 pub struct Request {
+    #[serde(default)]
+    pub background_art: Option<super::showroom_art::Policy>,
     pub game_id: String,
     pub provider: String,
     pub remote_id: String,
@@ -44,6 +46,7 @@ fn confirm_with(
     let previous_overrides: Vec<String> = original
         .setting(&format!("metadata.override_groups.{}", q.game_id))?
         .unwrap_or_default();
+    let cache_before = original.metadata_cache_snapshot()?;
     let mut orders = previous_orders.clone();
     let mut providers = BTreeSet::from([q.provider.clone()]);
     for (field, order) in &q.field_orders {
@@ -57,6 +60,10 @@ fn confirm_with(
         orders.insert(field.clone(), order);
     }
     let mut config = configured.clone();
+    if let Some(policy) = q.background_art {
+        policy.validate()?;
+        config.background_art = policy;
+    }
     config.scraper = "mixed".into();
     for source in &mut config.sources {
         source.enabled = providers.contains(&source.provider);
@@ -135,11 +142,12 @@ fn confirm_with(
     stage
         .database()?
         .set_metadata_field_orders(&q.game_id, &orders)?;
-    b.database()?.commit_metadata_refresh(
+    b.database()?.commit_metadata_refresh_with_cache(
         &q.game_id,
         &expected,
         &*stage.database()?,
         &configured.enabled(),
+        Some(&cache_before),
     )?;
     if !missing.is_empty() {
         result.supplementation_message = Some(format!(
@@ -225,6 +233,7 @@ mod tests {
     }
     fn request(game: &str) -> Request {
         Request {
+            background_art: None,
             game_id: game.into(),
             provider: "ymgal".into(),
             remote_id: "12".into(),
@@ -239,7 +248,23 @@ mod tests {
     fn task_order_changes_only_selected_groups_and_never_global_preferences() {
         let (root, b, game) = fixture();
         let global = serde_json::to_value(metadata_sources::get(&b).unwrap()).unwrap();
-        confirm_with(&b, request(&game), |stage, q| {
+        let mut task = request(&game);
+        task.background_art = Some(super::super::showroom_art::Policy {
+            cache_on_scrape: false,
+            sources: vec!["kun".into()],
+        });
+        confirm_with(&b, task, |stage, q| {
+            let policy = metadata_sources::get(stage)?.background_art;
+            assert!(!policy.cache_on_scrape);
+            assert_eq!(policy.sources, vec!["kun"]);
+            stage.database()?.save_metadata_cache(
+                "kun",
+                "showroom-art:test-task",
+                Some("{}"),
+                "success",
+                None,
+                &now(),
+            )?;
             stage.database()?.apply_remote_fields(
                 &q.game_id,
                 "ymgal",
@@ -255,6 +280,12 @@ mod tests {
             )
         })
         .unwrap();
+        assert!(b
+            .database()
+            .unwrap()
+            .metadata_cache_response("kun", "showroom-art:test-task")
+            .unwrap()
+            .is_some());
         let detail = b.database().unwrap().get_game(&game).unwrap();
         assert_eq!(detail.description.as_deref(), Some("New Summary"));
         assert_eq!(detail.summary.title, "Original Title");

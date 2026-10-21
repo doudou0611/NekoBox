@@ -36,7 +36,7 @@ fn network_error(status: reqwest::StatusCode) -> ServiceError {
     }
 }
 
-fn request_json(backend: &Backend, payload: Value) -> Result<Value> {
+pub(super) fn request_json(backend: &Backend, payload: Value) -> Result<Value> {
     request_json_at(backend, API, payload)
 }
 

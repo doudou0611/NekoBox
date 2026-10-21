@@ -5,12 +5,13 @@ import {
   type MetadataProvider,
 } from '../services/metadataScraper';
 import type { MetadataConfig, MetadataField } from '../services/metadataPolicy';
+import { normalizeBackgroundArt } from '../services/metadataPolicy';
 export interface MetadataSource {
   provider: MetadataProvider;
   enabled: boolean;
 }
 export const metadataSources = reactive<MetadataConfig & { loaded: boolean }>({
-  sources: ['hikarinagi', 'bangumi', 'vndb', 'ymgal', 'kun'].map(
+  sources: ['kun', 'hikarinagi', 'ymgal', 'vndb', 'bangumi'].map(
     (provider) => ({
       provider: provider as MetadataProvider,
       enabled: provider === 'hikarinagi',
@@ -19,6 +20,7 @@ export const metadataSources = reactive<MetadataConfig & { loaded: boolean }>({
   scraper: 'mixed',
   field_orders: {},
   source_timeouts: {},
+  background_art: normalizeBackgroundArt(),
   loaded: false,
 });
 export function normalizeMetadataConfig(
@@ -50,6 +52,7 @@ export function normalizeMetadataConfig(
     scraper: saved.scraper ?? 'mixed',
     field_orders: saved.field_orders ?? {},
     source_timeouts: saved.source_timeouts ?? {},
+    background_art: normalizeBackgroundArt(saved.background_art),
   };
 }
 function apply(config: MetadataConfig) {
@@ -57,6 +60,9 @@ function apply(config: MetadataConfig) {
   metadataSources.scraper = config.scraper;
   metadataSources.field_orders = config.field_orders;
   metadataSources.source_timeouts = config.source_timeouts;
+  metadataSources.background_art = normalizeBackgroundArt(
+    config.background_art,
+  );
 }
 export async function loadMetadataSources() {
   if (desktop)
@@ -79,6 +85,12 @@ export async function loadMetadataSources() {
   metadataSources.loaded = true;
 }
 export async function saveMetadataConfig(config: MetadataConfig) {
+  config = {
+    ...config,
+    background_art: normalizeBackgroundArt(
+      config.background_art ?? metadataSources.background_art,
+    ),
+  };
   if (!config.sources.some((s) => s.enabled))
     throw new Error('至少启用一个刮削源。');
   if (
@@ -98,6 +110,7 @@ export function metadataConfig(): MetadataConfig {
     sources: metadataSources.sources.map((s) => ({ ...s })),
     scraper: metadataSources.scraper,
     source_timeouts: { ...metadataSources.source_timeouts },
+    background_art: normalizeBackgroundArt(metadataSources.background_art),
     field_orders: Object.fromEntries(
       Object.entries(metadataSources.field_orders).map(([f, o]) => [f, [...o]]),
     ) as Partial<Record<MetadataField, MetadataProvider[]>>,

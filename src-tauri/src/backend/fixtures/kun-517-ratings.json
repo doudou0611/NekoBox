@@ -1,0 +1,275 @@
+{
+  "id": "517",
+  "object": "work",
+  "medium": "galgame",
+  "ratings": [
+    {
+      "source": "vndb",
+      "score": 8.68,
+      "vote_count": 402,
+      "rank": null,
+      "distribution": [
+        {
+          "score": 2,
+          "count": 3
+        },
+        {
+          "score": 3,
+          "count": 2
+        },
+        {
+          "score": 4,
+          "count": 1
+        },
+        {
+          "score": 5,
+          "count": 6
+        },
+        {
+          "score": 6,
+          "count": 13
+        },
+        {
+          "score": 7,
+          "count": 45
+        },
+        {
+          "score": 8,
+          "count": 92
+        },
+        {
+          "score": 9,
+          "count": 82
+        },
+        {
+          "score": 10,
+          "count": 131
+        }
+      ],
+      "stats": {
+        "average": 8.68,
+        "stdev": null,
+        "min": null,
+        "max": null
+      }
+    },
+    {
+      "source": "bangumi",
+      "score": 7.9,
+      "vote_count": 1318,
+      "rank": 531,
+      "distribution": [
+        {
+          "score": 1,
+          "count": 6
+        },
+        {
+          "score": 2,
+          "count": 2
+        },
+        {
+          "score": 3,
+          "count": 6
+        },
+        {
+          "score": 4,
+          "count": 5
+        },
+        {
+          "score": 5,
+          "count": 32
+        },
+        {
+          "score": 6,
+          "count": 90
+        },
+        {
+          "score": 7,
+          "count": 308
+        },
+        {
+          "score": 8,
+          "count": 467
+        },
+        {
+          "score": 9,
+          "count": 239
+        },
+        {
+          "score": 10,
+          "count": 163
+        }
+      ]
+    },
+    {
+      "source": "erogamescape",
+      "score": 87,
+      "vote_count": 314,
+      "rank": null,
+      "distribution": [
+        {
+          "score": 0,
+          "count": 1
+        },
+        {
+          "score": 30,
+          "count": 1
+        },
+        {
+          "score": 50,
+          "count": 8
+        },
+        {
+          "score": 60,
+          "count": 12
+        },
+        {
+          "score": 70,
+          "count": 44
+        },
+        {
+          "score": 80,
+          "count": 126
+        },
+        {
+          "score": 90,
+          "count": 96
+        },
+        {
+          "score": 100,
+          "count": 33
+        }
+      ],
+      "stats": {
+        "average": 86,
+        "stdev": 11,
+        "min": 30,
+        "max": 100
+      }
+    },
+    {
+      "source": "nextmoe",
+      "score": 8.1,
+      "vote_count": 16,
+      "rank": null,
+      "distribution": [
+        {
+          "score": 2,
+          "count": 1
+        },
+        {
+          "score": 8,
+          "count": 3
+        },
+        {
+          "score": 9,
+          "count": 10
+        },
+        {
+          "score": 10,
+          "count": 2
+        }
+      ],
+      "stats": {
+        "average": 8.5,
+        "stdev": 1.83,
+        "min": null,
+        "max": null
+      }
+    }
+  ],
+  "refs": [
+    {
+      "source": "bangumi",
+      "external_id": "345691"
+    },
+    {
+      "source": "curated",
+      "external_id": "517"
+    },
+    {
+      "source": "dmm",
+      "external_id": "next_0370"
+    },
+    {
+      "source": "erogamescape",
+      "external_id": "33621"
+    },
+    {
+      "source": "vndb",
+      "external_id": "v31813"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r106061"
+    },
+    {
+      "source": "dmm",
+      "external_id": "1937apc14269"
+    },
+    {
+      "source": "getchu",
+      "external_id": "1210314"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r81797"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r140022"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r124354"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r143010"
+    },
+    {
+      "source": "dmm",
+      "external_id": "1937apc14268"
+    },
+    {
+      "source": "getchu",
+      "external_id": "1210315"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r101747"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r116913"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r113878"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r113877"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r101749"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r107318"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r116182"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r131473"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r163478"
+    }
+  ]
+}

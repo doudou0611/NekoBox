@@ -1,90 +1,82 @@
 <script setup lang="ts">
 import SettingsSection from './settings/SettingsSection.vue';
-import { computed, onMounted } from 'vue';
-import { preview } from '../preview/store';
-import { api, desktop, errorText } from '../stores/library';
+import PreviewIcon from './preview/PreviewIcon.vue';
+import { computed } from 'vue';
+import { desktop } from '../stores/library';
 import {
   metadataRefresh,
-  pollMetadataRefresh,
-  startMetadataRefresh,
+  refreshIsActive,
+  openMetadataRefresh,
 } from '../stores/metadataRefresh';
-const running = computed(() => metadataRefresh.state?.status === 'running');
-onMounted(() => void pollMetadataRefresh());
-function confirm() {
-  preview.dialog = {
-    title: '更新全部已导入游戏的元数据？',
-    description:
-      '按已绑定来源重新获取资料；开启翻译时重新翻译。手工内容、分组和游玩记录保留。未绑定来源的游戏会跳过，失败的游戏保留原资料。',
-    confirm_label: '开始全库更新',
-    action: () => {
-      void startMetadataRefresh().catch(
-        (e) => (metadataRefresh.error = errorText(e)),
-      );
-    },
-  };
-}
-async function cancel() {
-  try {
-    await api('cancel_metadata_refresh', {});
-  } catch (e) {
-    metadataRefresh.error = errorText(e);
-  }
-}
+const active = computed(() => refreshIsActive());
 </script>
 <template>
   <SettingsSection
     title="更新已导入游戏"
-    description="沿用已确认的来源重新获取全库资料，保留手工内容和个人记录。"
+    description="为收藏补齐新资料，以本轮策略更新游戏库。"
   >
-    <article class="settings-card">
-      <template v-if="metadataRefresh.state?.status">
-        <p aria-live="polite">
-          {{
-            running
-              ? (metadataRefresh.state.current ?? '正在准备')
-              : '本轮更新已结束'
-          }}
-          · {{ metadataRefresh.state.processed }} /
-          {{ metadataRefresh.state.total }}
-        </p>
-        <div class="settings-task-progress">
-          <span
-            :style="{
-              width: `${metadataRefresh.state.total ? (metadataRefresh.state.processed / metadataRefresh.state.total) * 100 : 0}%`,
-            }"
-          />
-        </div>
+    <article class="settings-card refresh-entry">
+      <div class="refresh-entry-icon">
+        <PreviewIcon name="shuffle" :size="26" />
+      </div>
+      <div class="refresh-entry-copy">
+        <strong>{{
+          active ? '游戏库正在更新' : '让作品资料，保持新鲜。'
+        }}</strong>
         <p class="settings-note">
-          更新 {{ metadataRefresh.state.succeeded }} · 跳过
-          {{ metadataRefresh.state.skipped }} · 失败
+          自选单源或 Mixed 字段排序，逐部查看结果，支持后台运行。
+        </p>
+        <p v-if="metadataRefresh.state?.task_id" class="settings-note">
+          已处理 {{ metadataRefresh.state.processed }} /
+          {{ metadataRefresh.state.total }} · 更新
+          {{ metadataRefresh.state.succeeded }} · 失败
           {{ metadataRefresh.state.failed }}
         </p>
-        <details v-if="metadataRefresh.state.messages.length">
-          <summary>查看执行详情</summary>
-          <p v-for="message in metadataRefresh.state.messages" :key="message">
-            {{ message }}
-          </p>
-        </details>
-      </template>
-      <p v-if="metadataRefresh.error" class="settings-error" role="alert">
-        {{ metadataRefresh.error }}
-      </p>
-      <div class="preference-actions">
-        <button
-          class="primary-button"
-          :disabled="!desktop || running"
-          @click="confirm"
-        >
-          {{ running ? '正在后台更新…' : '更新全库元数据' }}</button
-        ><button v-if="running" class="secondary-button" @click="cancel">
-          停止后续更新
-        </button>
       </div>
-      <p class="settings-note">
-        可以离开本页，任务会继续执行。{{
-          desktop ? '取消会保留已完成的更新。' : '桌面软件中可执行真实更新。'
-        }}
-      </p>
+      <button
+        class="primary-button"
+        :disabled="!desktop"
+        @click="openMetadataRefresh"
+      >
+        {{
+          active
+            ? '查看更新进度'
+            : metadataRefresh.state?.task_id
+              ? '打开更新总览'
+              : '更新全库元数据'
+        }}<PreviewIcon name="arrow" :size="16" />
+      </button>
     </article>
   </SettingsSection>
 </template>
+<style scoped>
+.refresh-entry {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.refresh-entry-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  flex: 0 0 auto;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.refresh-entry-copy {
+  flex: 1;
+}
+.refresh-entry-copy strong {
+  font-size: 16px;
+}
+.refresh-entry-copy p {
+  margin: 6px 0 0;
+}
+@media (max-width: 850px) {
+  .refresh-entry {
+    flex-wrap: wrap;
+  }
+}
+</style>

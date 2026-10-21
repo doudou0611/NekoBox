@@ -300,7 +300,9 @@ pub(crate) fn validate_cover(backend: &Backend, path: &str) -> Result<()> {
 
 pub fn prepare(backend: &Backend, request: PrepareRequest) -> Result<Preparation> {
     prepare_with(backend, request, |stage, request| {
-        metadata_sources::confirm(stage, request).map(|result| result.translation_message)
+        let result = metadata_sources::confirm(stage, request)?;
+        super::showroom_art::copy_prepared_cache(stage, backend, &request.game_id)?;
+        Ok(result.translation_message)
     })
 }
 pub(super) fn prepare_with(

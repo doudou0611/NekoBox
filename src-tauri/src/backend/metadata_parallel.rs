@@ -61,7 +61,7 @@ pub(crate) fn bound(
     bindings: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, Outcome>> {
     let config = metadata_sources::get(b)?;
-    let resolved = if config.scraper == "mixed" && !cfg!(test) {
+    let resolved = if !cfg!(test) {
         let detail = b.database()?.get_game(game)?;
         let mut aliases = vec![detail.summary.title];
         aliases.extend(
@@ -71,13 +71,10 @@ pub(crate) fn bound(
                 .filter(|f| matches!(f.field.as_str(), "title_zh" | "title_en" | "title_ja"))
                 .filter_map(|f| serde_json::from_str::<String>(&f.value).ok()),
         );
-        let plan = metadata_identity::resolve(b, bindings.clone(), aliases, &config.enabled())?;
-        if let Ok(mut manager) = b.metadata_refresh.lock() {
-            for warning in &plan.warnings {
-                if manager.state.messages.len() < 100 {
-                    manager.state.messages.push(warning.clone());
-                }
-            }
+        let plan =
+            metadata_identity::resolve_refresh(b, bindings.clone(), aliases, &config.enabled())?;
+        for warning in &plan.warnings {
+            metadata_refresh::record_message(b, warning.clone());
         }
         Some(plan)
     } else {

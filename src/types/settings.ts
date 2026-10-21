@@ -8,7 +8,8 @@ export interface AppSettings {
   primary_title_language: TitleLanguage;
   secondary_title_language: TitleLanguage | null;
   glass_enabled: boolean;
-  startup_page: 'home' | 'games';
+  startup_page: 'home' | 'games' | 'immersive' | 'showroom';
+  detail_layout: 'poster' | 'cover';
   close_behavior: 'ask' | 'tray' | 'exit';
   typography: Typography;
   gallery_columns: number;
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   secondary_title_language: 'chinese',
   glass_enabled: true,
   startup_page: 'home',
+  detail_layout: 'poster',
   close_behavior: 'ask',
   typography: { ...DEFAULT_TYPOGRAPHY },
   gallery_columns: 5,

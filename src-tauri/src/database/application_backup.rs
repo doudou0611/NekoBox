@@ -388,6 +388,15 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(paths)
     }
+    pub(crate) fn metadata_refresh_overview_ids(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT id FROM games ORDER BY created_at,id")?;
+        let values = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(values)
+    }
     pub(crate) fn refresh_game_ids(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .connection

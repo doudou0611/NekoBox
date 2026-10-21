@@ -1,6 +1,6 @@
 // Isolated desktop IPC fixture. Never accesses the user's database or account.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
@@ -17,6 +17,7 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
   });
+  page.setDefaultTimeout(12000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const source = await (
@@ -92,6 +93,7 @@ try {
           field: 'title',
           value: '作品',
           provider: 'hikarinagi',
+          remote_id: '897',
           fetched_at: '2026-10-03T01:00:00Z',
           cached: false,
           manually_edited: false,
@@ -99,12 +101,37 @@ try {
       ],
       installations: [],
     };
+    window.ratesGame.metadata.push({
+      provider: 'kun',
+      remote_id: '517',
+      field: 'title',
+      value: '"アマカノ２＋"',
+      fetched_at: '2026-10-03T01:00:00Z',
+      manually_edited: false,
+      cached: true,
+    });
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, { request }) => {
         window.ratesRequests.push({ command, payload: request.payload });
         let data;
         if (command === 'get_game') data = window.ratesGame;
-        else if (command === 'get_hikarinagi_rates') {
+        else if (command === 'get_catalog_reviews') data = { snapshot: null };
+        else if (command === 'get_catalog_story') data = { snapshot: null };
+        else if (command === 'get_kun_ratings') {
+          if (window.kunMode === 'pending')
+            await new Promise((resolve) => (window.finishKunRead = resolve));
+          if (window.kunMode === 'error')
+            return {
+              success: false,
+              error_code: 'NETWORK_UNAVAILABLE',
+              message: '鲲 Galgame 暂时不可用',
+              request_id: request.request_id,
+              data: null,
+            };
+          data = {
+            snapshot: window.kunMode === 'unbound' ? null : window.kunFixture,
+          };
+        } else if (command === 'get_hikarinagi_rates') {
           if (window.ratesMode === 'pending')
             await new Promise((resolve) => (window.finishRatesRead = resolve));
           if (window.ratesMode === 'error')
@@ -184,21 +211,49 @@ try {
   </script></body></html>`,
     }),
   );
+
+  const live = JSON.parse(
+    readFileSync(
+      resolve('src-tauri/src/backend/fixtures/kun-517-ratings.json'),
+      'utf8',
+    ),
+  );
+  await page.addInitScript((work) => {
+    window.kunMode = 'normal';
+    window.kunFixture = {
+      remote_id: work.id,
+      ratings: work.ratings,
+      refs: work.refs,
+      fetched_at: '2026-10-18T00:00:00Z',
+      cached: true,
+      stale: false,
+      message: null,
+    };
+  }, live);
   await page.goto(`${base}/__rates_detail_test`);
+  await page.getByRole('tab', { name: '评分', exact: true }).click();
   const wall = page.locator('.hikarinagi-wall');
-  await wall.getByText('9 人评分', { exact: true }).waitFor();
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '8.2');
-  assert.equal(await wall.locator('.wall-stars svg').count(), 10);
-  assert.equal(await wall.locator('.wall-stars .filled').count(), 8);
-  assert.equal(await wall.locator('.wall-bar-column').count(), 4);
+  const card = (source) =>
+    wall.locator(`.wall-score-card[data-source="${source}"]`);
+  await card('nextmoe').waitFor();
+  assert.equal(await wall.locator('.wall-score-card').count(), 5);
   assert.equal(
-    await wall.locator('.wall-bar-column.peak span').innerText(),
-    '8',
+    await wall.locator('.score-summary-number strong').innerText(),
+    '8.18',
   );
-  assert.equal(
-    await wall.locator('.wall-statuses').innerText(),
-    '通关\n18\n在玩\n1\n搁置\n1\n弃坑\n2',
-  );
+  await wall.locator('.score-summary-method summary').click();
+  assert.equal(await wall.locator('.score-method-weights > div').count(), 5);
+  await wall.locator('.score-summary-method summary').click();
+  assert.equal(await card('nextmoe').locator('strong').innerText(), '8.1');
+  assert.equal(await card('vndb').locator('strong').innerText(), '8.68');
+  assert.equal(await card('erogamescape').locator('strong').innerText(), '87');
+  assert.match(await card('erogamescape').innerText(), /314 人评分/);
+  assert.equal(await wall.locator('.wall-details').count(), 1);
+  assert.equal(await wall.locator('.overview-score-row').count(), 5);
+  assert.equal(await wall.locator('.overview-sample-row').count(), 5);
+  await card('hikarinagi').click();
+  await wall.locator('.wall-details').waitFor();
+  assert.equal(await wall.locator('.wall-bar-column').count(), 10);
   assert.equal(await wall.locator('.wall-keywords li').count(), 6);
   const readCount = () =>
     page.evaluate(
@@ -206,15 +261,24 @@ try {
         window.ratesRequests.filter((r) => r.command === 'get_hikarinagi_rates')
           .length,
     );
+  const counts = () =>
+    page.evaluate(
+      () =>
+        window.ratesRequests.filter((r) =>
+          ['get_hikarinagi_rates', 'get_kun_ratings'].includes(r.command),
+        ).length,
+    );
   const beforeSave = await readCount();
-  await page.evaluate(() => window.saveLocalRates());
+  const beforeAll = await counts();
+  await page.evaluate(() => {
+    window.saveLocalRates();
+    window.stripRatesMetadata();
+  });
   await page.waitForTimeout(100);
-  assert.equal(await readCount(), beforeSave);
-  await page.evaluate(() => window.stripRatesMetadata());
-  await page.waitForTimeout(100);
-  assert.equal(await readCount(), beforeSave);
-  await wall.getByText('9 人评分', { exact: true }).waitFor();
-  await wall.getByRole('button', { name: '我来评分', exact: true }).click();
+  assert.equal(await counts(), beforeAll);
+  await wall
+    .getByRole('button', { name: '在 Hikarinagi 评分', exact: true })
+    .click();
   const dialog = page.getByRole('dialog', { name: '为这部作品评分' });
   await dialog.getByText(/尚未登录 Hikarinagi/).waitFor();
   await dialog.evaluate(async (element) => {
@@ -249,7 +313,9 @@ try {
       message: '已登录',
     };
   });
-  await wall.getByRole('button', { name: '我来评分', exact: true }).click();
+  await wall
+    .getByRole('button', { name: '在 Hikarinagi 评分', exact: true })
+    .click();
   await dialog.getByText('评论账号：测试用户').waitFor();
   await dialog.getByRole('radio', { name: '8 颗星', exact: true }).click();
   await page.mouse.move(0, 0);
@@ -323,7 +389,7 @@ try {
   await page.evaluate(() => window.finishReviewSubmit());
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await readCount(), beforeSave);
-  await wall.getByText('9 人评分', { exact: true }).waitFor();
+  await card('hikarinagi').getByText('9 人评分', { exact: true }).waitFor();
   assert.deepEqual(
     await page.evaluate(
       () =>
@@ -340,7 +406,9 @@ try {
       expected_updated_at: null,
     },
   );
-  await wall.getByRole('button', { name: '我来评分', exact: true }).click();
+  await wall
+    .getByRole('button', { name: '在 Hikarinagi 评分', exact: true })
+    .click();
   await dialog.getByText(/已载入你在该作品下的评分/).waitFor();
   assert.equal(
     await dialog.getByLabel('评论', { exact: true }).inputValue(),
@@ -355,7 +423,9 @@ try {
   await dialog.getByRole('button', { name: '关闭评分窗口' }).click();
   // Changing the selected palette updates the histogram immediately.
   await page.evaluate(() => (window.deferNextReview = true));
-  await wall.getByRole('button', { name: '我来评分', exact: true }).click();
+  await wall
+    .getByRole('button', { name: '在 Hikarinagi 评分', exact: true })
+    .click();
   await page.waitForFunction(
     () => typeof window.finishReviewRead === 'function',
   );
@@ -377,10 +447,11 @@ try {
     false,
   );
   await dialog.getByRole('button', { name: '关闭评分窗口' }).click();
+
   const colors = [];
   for (const palette of ['wisteria', 'forest', 'black', 'white']) {
     await page.evaluate((palette) => window.setRatesPalette(palette), palette);
-    await page.waitForTimeout(50);
+    await page.waitForTimeout(80);
     const color = await wall
       .locator('.wall-bar-column.peak .wall-bar')
       .evaluate((el) => ({
@@ -390,274 +461,255 @@ try {
           .trim(),
       }));
     const expected = await page.evaluate((hex) => {
-      const element = document.createElement('span');
-      element.style.color = hex;
-      document.body.append(element);
-      const value = getComputedStyle(element).color;
-      element.remove();
-      return value;
+      const el = document.createElement('span');
+      el.style.color = hex;
+      document.body.append(el);
+      const c = getComputedStyle(el).color;
+      el.remove();
+      return c;
     }, color.expected);
     assert.equal(color.actual, expected);
-    assert.equal(
-      await wall
-        .locator('.wall-stars .filled')
-        .first()
-        .evaluate((el) => getComputedStyle(el).fill),
-      expected,
-    );
     colors.push(color.actual);
   }
   assert.notEqual(colors[0], colors[1]);
   await page.evaluate(() => window.setRatesPalette('wisteria'));
+  await card('erogamescape').click();
+  await wall.getByRole('heading', { name: /批评空间.*评分分布/ }).waitFor();
+  assert.equal(await wall.locator('.wall-bar-column').count(), 11);
+  await wall.getByText('321 票样本', { exact: true }).waitFor();
+  await wall
+    .getByText('分布来自评论样本，与总评分人数可能不同。', { exact: true })
+    .waitFor();
+  assert.equal(await wall.locator('.wall-rating-action').count(), 0);
+  await card('vndb').focus();
+  await page.keyboard.press('Enter');
+  await wall
+    .getByText('分布仅包含公开投票，可能少于总评分人数。', { exact: true })
+    .waitFor();
+  assert.equal(await card('vndb').getAttribute('aria-expanded'), 'true');
+  await card('hikarinagi').click();
+  await wall.locator('.wall-rating-action').waitFor();
+  await wall.getByRole('button', { name: '收起来源详情' }).click();
+  await wall.locator('.wall-details').waitFor({ state: 'hidden' });
   const layouts = [];
   for (const theme of ['dark', 'light']) {
     await page.evaluate((theme) => window.setRatesTheme(theme), theme);
-    for (const width of [1440, 1100, 900, 720]) {
-      await page.setViewportSize({ width, height: 1000 });
+    for (const width of [1440, 1100, 900, 720, 480]) {
+      await page.setViewportSize({ width, height: 1100 });
+      await page.waitForTimeout(100);
       const layout = await page.evaluate(() => {
-        const wall = document
+        const box = document
           .querySelector('.hikarinagi-wall')
           .getBoundingClientRect();
         const intro = document
-          .querySelector('.detail-panel--overview > div')
+          .querySelector('.detail-tabs-row')
           .getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.wall-score-card')].map(
+          (el) => ({
+            width: el.clientWidth,
+            overflow: el.scrollWidth > el.clientWidth + 1,
+          }),
+        );
         return {
-          wall: { x: wall.x, y: wall.y, right: wall.right, width: wall.width },
-          intro: {
-            x: intro.x,
-            y: intro.y,
-            bottom: intro.bottom,
-            right: intro.right,
-          },
-          viewport: innerWidth,
+          wall: { x: box.x, y: box.y, right: box.right, width: box.width },
+          introBottom: intro.bottom,
+          overflow: document.documentElement.scrollWidth > innerWidth + 1,
+          cards,
         };
       });
+      assert(layout.wall.y >= layout.introBottom - 1, JSON.stringify(layout));
       assert(layout.wall.right <= width + 1, JSON.stringify(layout));
-      if (width > 1000) assert(layout.wall.x >= layout.intro.right - 1);
-      else assert(layout.wall.y >= layout.intro.bottom - 1);
+      assert(!layout.overflow, JSON.stringify(layout));
+      assert(
+        layout.cards.every((c) => !c.overflow),
+        JSON.stringify(layout),
+      );
       layouts.push({ theme, width, ...layout });
       await wall.screenshot({
         path: resolve(evidence, `${theme}-${width}-wall.png`),
       });
-      if (width === 1440)
-        await page
-          .locator('.detail-panel--overview')
-          .screenshot({ path: resolve(evidence, `${theme}-overview.png`) });
     }
   }
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await page.evaluate(() => {
-    window.ratesMode = 'unbound';
-    window.rebindRates();
+    window.ratesMode = 'pending';
+    window.kunMode = 'pending';
+  });
+  await wall.getByRole('button', { name: '刷新安利墙评分' }).click();
+  await page.waitForFunction(
+    () =>
+      typeof window.finishRatesRead === 'function' &&
+      typeof window.finishKunRead === 'function',
+  );
+  assert.equal(
+    await wall.locator('.wall-score-card').count(),
+    5,
+    'refresh must retain existing scores',
+  );
+  await card('bangumi').click();
+  await page.evaluate(() => {
+    window.finishRatesRead();
+    window.finishKunRead();
+    window.ratesMode = 'normal';
+    window.kunMode = 'normal';
   });
   await page.waitForFunction(
     () =>
-      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      document.querySelector('.hikarinagi-wall').getAttribute('aria-busy') ===
       'false',
   );
-  assert.equal(await wall.locator('.wall-rating').count(), 1);
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '—');
-  await page.evaluate(() => (window.ratesMode = 'error'));
-  await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
-      'false',
-  );
-  assert.equal(await wall.getByRole('alert').count(), 0);
-  assert.equal(await wall.locator('.wall-rating').count(), 1);
+  assert.equal(await card('bangumi').getAttribute('aria-expanded'), 'true');
+  await page.evaluate(() => {
+    window.ratesMode = 'error';
+    window.kunMode = 'error';
+  });
+  await wall.getByRole('button', { name: '刷新安利墙评分' }).click();
+  await wall.getByText(/鲲 Galgame 暂时不可用/).waitFor();
+  assert.equal(await wall.locator('.wall-score-card').count(), 5);
+  // Same-site direct data and transported data must never create duplicate cards.
   await page.evaluate(() => {
     window.ratesMode = 'normal';
-    window.ratesFixture = {
-      ...window.ratesFixture,
-      cached: true,
-      stale: true,
-      message: '正在显示上次获取的数据。',
-    };
+    window.kunMode = 'normal';
+    window.setRatesMetadata([
+      {
+        provider: 'hikarinagi',
+        remote_id: '897',
+        field: 'title',
+        value: '"fixture"',
+        manually_edited: false,
+        cached: true,
+      },
+      {
+        provider: 'kun',
+        remote_id: '517',
+        field: 'title',
+        value: '"fixture"',
+        manually_edited: false,
+        cached: true,
+      },
+      {
+        provider: 'vndb',
+        remote_id: 'v31813',
+        field: 'source_rating',
+        value: '"7.0"',
+        fetched_at: '2026-10-01T00:00:00Z',
+        manually_edited: false,
+        cached: true,
+      },
+    ]);
   });
-  await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await wall.getByText('正在显示上次获取的数据。', { exact: true }).waitFor();
-  assert.match(
-    await wall.locator('.wall-source').innerText(),
-    /缓存于.*2026.*待更新/s,
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.hikarinagi-wall').getAttribute('aria-busy') ===
+      'false',
   );
+  assert.equal(await card('vndb').count(), 1);
+  assert.equal(await card('vndb').locator('strong').innerText(), '8.68');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await card('nextmoe').click();
+  await wall.getByRole('heading', { name: /鲲 Galgame.*评分分布/ }).waitFor();
+  assert.equal(
+    await card('nextmoe').evaluate(
+      (el) => getComputedStyle(el).transitionDuration,
+    ),
+    '0s',
+  );
+  await wall.getByRole('button', { name: '收起来源详情' }).click();
+  await wall.locator('.wall-details').waitFor({ state: 'hidden' });
+  // Capture only the four original communities from the real public API fixture.
   await page.evaluate(() => {
+    window.ratesMode = 'unbound';
+    window.kunMode = 'normal';
+    window.setRatesMetadata([
+      {
+        provider: 'kun',
+        remote_id: '517',
+        field: 'title',
+        value: '"アマカノ２＋"',
+        manually_edited: false,
+        cached: true,
+      },
+    ]);
+  });
+  await page.waitForFunction(
+    () => document.querySelectorAll('.wall-score-card').length === 4,
+  );
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((theme) => window.setRatesTheme(theme), theme);
+    await wall.screenshot({
+      path: resolve(evidence, `${theme}-multisource-wall.png`),
+    });
+  }
+  await page.evaluate(() => {
+    window.ratesMode = 'normal';
     window.ratesFixture = {
       ...window.ratesFixture,
       average: null,
       rated_count: 0,
       distribution: [],
-      status_counts: { completed: 0, going: 0, on_hold: 0, dropped: 0 },
       keywords: [],
-      cached: false,
-      stale: false,
-      message: null,
     };
-  });
-  await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
-      'false',
-  );
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '—');
-  assert.equal(
-    await wall.locator('.wall-histogram,.wall-statuses,.wall-keywords').count(),
-    0,
-  );
-  // ID 17745's live public response has no score/tags, despite two completions.
-  // Bangumi fields below are an isolated scraped-metadata fixture, not a live score assertion.
-  await page.evaluate(() => {
-    window.ratesFixture = {
-      ...window.ratesFixture,
-      remote_id: '17745',
-      source_url: 'https://www.hikarinagi.org/galgames/17745/rates',
-      status_counts: { completed: 2, going: 0, on_hold: 0, dropped: 0 },
-    };
-    window.fallbackFields = (provider, score) => [
-      {
-        provider,
-        field: 'source_rating',
-        value: JSON.stringify(score),
-        remote_id: provider === 'bangumi' ? '447039' : 'v50000',
-        fetched_at: '2026-10-04T00:00:00Z',
-        manually_edited: false,
-        cached: true,
-      },
-      {
-        provider,
-        field: 'source_tags',
-        value: JSON.stringify('国产\nGalgame\nSLG\n2024\nPC\n后宫\n同居\n恋爱'),
-        remote_id: provider === 'bangumi' ? '447039' : 'v50000',
-        fetched_at: '2026-10-04T00:00:00Z',
-        manually_edited: false,
-        cached: true,
-      },
-    ];
     window.setRatesMetadata([
       {
         provider: 'hikarinagi',
+        remote_id: '897',
         field: 'title',
-        value: '"夏色四叶草"',
-        fetched_at: '2026-10-04T00:00:00Z',
+        value: '"fixture"',
         manually_edited: false,
         cached: true,
       },
-      ...window.fallbackFields('bangumi', '7.2'),
-      ...window.fallbackFields('vndb', '8.1'),
+      {
+        provider: 'kun',
+        remote_id: '517',
+        field: 'title',
+        value: '"fixture"',
+        manually_edited: false,
+        cached: true,
+      },
     ]);
   });
-  await wall.getByText(/来源：Bangumi/).waitFor();
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '7.2');
-  assert.equal(await wall.locator('.wall-stars .filled').count(), 7);
-  assert.deepEqual(
-    await wall
-      .locator('.wall-keywords li > span:nth-child(2)')
-      .allTextContents(),
-    ['国产', 'Galgame', 'SLG', '2024', 'PC', '后宫'],
-  );
-  assert.equal(
-    await wall
-      .locator(
-        '.wall-keywords strong,.wall-statuses,.wall-histogram,.wall-rating-action',
-      )
-      .count(),
-    0,
-  );
-  assert.match(await wall.locator('.wall-source').innerText(), /本地刮削快照/);
-  const fallbackReadCount = await readCount();
-  await page.evaluate(() => window.saveLocalRates());
-  await page.evaluate(() => window.stripRatesMetadata());
-  await page.waitForTimeout(100);
-  assert.equal(await readCount(), fallbackReadCount);
-  await wall.screenshot({
-    path: resolve(evidence, 'bangumi-fallback-wall.png'),
-  });
-  // Refresh failure keeps the local fallback; a later valid Hika wall takes priority.
-  await page.evaluate(() => (window.ratesMode = 'error'));
-  await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await wall.getByText(/来源：Bangumi/).waitFor();
-  assert.equal(await wall.getByRole('alert').count(), 0);
-  await page.evaluate(() => {
-    window.ratesMode = 'pending';
-    window.ratesFixture = {
-      ...window.ratesFixture,
-      average: 8.2,
-      rated_count: 9,
-    };
-  });
-  await wall.getByRole('button', { name: '刷新 Hikarinagi 安利墙' }).click();
-  await wall.getByText(/正在获取 Hikarinagi/).waitFor();
-  assert.equal(await wall.locator('.wall-rating').count(), 0);
-  await page.waitForFunction(
-    () => typeof window.finishRatesRead === 'function',
-  );
-  await page.evaluate(() => window.finishRatesRead());
-  await wall.getByText(/来源：Hikarinagi/).waitFor();
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '8.2');
-  assert.equal(await wall.locator('.wall-rating-action').count(), 1);
-  // No Hika binding: the selected work's metadata can fall back to VNDB.
-  await page.evaluate(() => {
-    window.ratesMode = 'unbound';
-    window.setRatesMetadata(window.fallbackFields('vndb', '8.1'));
-  });
-  await wall.getByText(/来源：VNDB/).waitFor();
-  assert.equal(await wall.locator('.wall-rating strong').innerText(), '8.1');
-  await page.evaluate(() => window.setRatesMetadata([]));
   await page.waitForFunction(
     () =>
-      document.querySelector('.hikarinagi-wall')?.getAttribute('aria-busy') ===
+      document.querySelector('.hikarinagi-wall').getAttribute('aria-busy') ===
       'false',
   );
-  assert.equal(await wall.locator('.wall-rating').count(), 1);
-  const extras =
-    '.wall-empty,.wall-error,.wall-rater-count,.wall-histogram,.wall-rating-action,.wall-statuses,.wall-keywords,.wall-source';
-  assert.equal(await wall.locator(extras).count(), 0);
-  const localReadCount = await readCount();
+  assert.equal(
+    await card('hikarinagi').count(),
+    0,
+    'unrated source must not leave an empty card',
+  );
+  assert.equal(await wall.locator('.wall-score-card').count(), 4);
+  assert.equal(
+    await wall.locator('.score-summary-number strong').innerText(),
+    '8.18',
+  );
+  await wall.locator('.wall-review-shortcut').waitFor();
   await page.evaluate(() => {
+    window.ratesMode = 'unbound';
+    window.kunMode = 'unbound';
     window.setRatesMetadata([]);
-    window.setLocalScore(8.4);
   });
-  await page.waitForFunction(
-    () => document.querySelector('.wall-rating strong')?.textContent === '8.4',
-  );
-  assert.equal(await wall.locator('.wall-stars .filled').count(), 8);
-  assert.equal(await wall.locator(extras).count(), 0);
-  assert.equal(await readCount(), localReadCount);
-  await wall.screenshot({ path: resolve(evidence, 'local-score-only.png') });
-  await page.evaluate(() => window.setLocalScore(0));
-  await page.waitForFunction(
-    () => document.querySelector('.wall-rating strong')?.textContent === '0.0',
-  );
-  assert.equal(await wall.locator('.wall-stars .filled').count(), 0);
-  await page.evaluate(() => window.setLocalScore(null));
-  await page.waitForFunction(
-    () => document.querySelector('.wall-rating strong')?.textContent === '—',
-  );
-  const requests = await page.evaluate(() => window.ratesRequests);
-  assert(
-    requests.some(
-      (r) => r.command === 'get_hikarinagi_rates' && r.payload.refresh === true,
-    ),
-  );
+  await wall.getByText(/暂无社区评分/).waitFor();
+  assert.equal(await wall.locator('.wall-score-card').count(), 0);
+  assert.equal(await wall.locator('.community-score-summary').count(), 0);
   assert.deepEqual(errors, []);
   const preview = await browser.newPage();
   await preview.goto(`${base}/#/games/demo-shore`);
-  // Production browser preview must neither fetch community statistics nor invent them.
   await preview
     .locator('.hikarinagi-wall')
     .getByText(/浏览器预览不获取社区评分/)
     .waitFor();
-  assert.equal(await preview.locator('.wall-rating').count(), 0);
+  assert.equal(await preview.locator('.wall-score-card').count(), 0);
   writeFileSync(
     resolve(evidence, 'result.json'),
     JSON.stringify(
-      { layouts, requests, errors, previewNoStatistics: true },
+      { layouts, colors, errors, previewNoStatistics: true },
       null,
       2,
     ),
   );
   console.log(
-    `Hikarinagi wall detail/browser regressions passed; evidence: ${evidence}`,
+    `Community ratings, review dialog and responsive layout passed; evidence: ${evidence}`,
   );
 } finally {
   await browser.close();

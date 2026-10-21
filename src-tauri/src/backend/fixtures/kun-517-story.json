@@ -1,0 +1,3022 @@
+{
+  "id": "517",
+  "object": "work",
+  "medium": "galgame",
+  "refs": [
+    {
+      "source": "bangumi",
+      "external_id": "345691"
+    },
+    {
+      "source": "curated",
+      "external_id": "517"
+    },
+    {
+      "source": "dmm",
+      "external_id": "next_0370"
+    },
+    {
+      "source": "erogamescape",
+      "external_id": "33621"
+    },
+    {
+      "source": "vndb",
+      "external_id": "v31813"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r106061"
+    },
+    {
+      "source": "dmm",
+      "external_id": "1937apc14269"
+    },
+    {
+      "source": "getchu",
+      "external_id": "1210314"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r81797"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r140022"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r124354"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r143010"
+    },
+    {
+      "source": "dmm",
+      "external_id": "1937apc14268"
+    },
+    {
+      "source": "getchu",
+      "external_id": "1210315"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r101747"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r116913"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r113878"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r113877"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r101749"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r107318"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r116182"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r131473"
+    },
+    {
+      "source": "vndb",
+      "external_id": "r163478"
+    }
+  ],
+  "characters": [
+    {
+      "object": "character",
+      "id": "181856",
+      "display_name": "和倉 賢一",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Wakura Ken'ichi",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "和倉 賢一",
+          "is_machine": false
+        }
+      },
+      "roster_role": "main",
+      "spoiler": "none",
+      "identity": "roster:181856",
+      "voices": [],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/1c/d0/1cd06897750e8491f978404ee743cda49f9082d0fae46932534f4637fc8b447d.webp",
+        "hash": "1cd06897750e8491f978404ee743cda49f9082d0fae46932534f4637fc8b447d",
+        "width": 194,
+        "height": 300,
+        "thumbhash": "3BeGCwJGS2WqB6dqY69H9giGdXmGiHc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "154810",
+      "display_name": "地獄谷 咲來",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Jigokudani Sara",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "地獄谷 咲來",
+          "is_machine": false
+        }
+      },
+      "roster_role": "main",
+      "spoiler": "none",
+      "identity": "roster:154810",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "697",
+          "display_name": "山岡ゆり",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "山冈百合",
+              "is_machine": false
+            }
+          },
+          "person_id": "118"
+        },
+        {
+          "object": "credit_name",
+          "id": "138314",
+          "display_name": "游木 凛々",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "118"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/59/7b/597bdaa96dbd33d312005d9cf12e62f4e7a49e7891eab9967de58dc2b1ce6660.webp",
+        "hash": "597bdaa96dbd33d312005d9cf12e62f4e7a49e7891eab9967de58dc2b1ce6660",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "pweGBABGh+kpFbZ0f/qIunePcIl3aYeHBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "9508",
+      "display_name": "氷見山玲",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Himiyama Rei",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "冰见山玲",
+          "is_machine": false
+        }
+      },
+      "roster_role": "main",
+      "spoiler": "none",
+      "identity": "roster:9508",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "270",
+          "display_name": "浅川悠",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "47"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "47"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/33/f0/33f011ed3a865f8c5e8526378f0c9a4d9895720e0c7406e6d885cc7dba610d83.webp",
+        "hash": "33f011ed3a865f8c5e8526378f0c9a4d9895720e0c7406e6d885cc7dba610d83",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "HTiGDAJIiAend7h4hguIuYB8gEd4iIh3Bg==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/32/ff/32ffef47d915fcddcc9251cd56d1eabff418de0ae93e5eb3f67ba18160120c66.webp",
+        "hash": "32ffef47d915fcddcc9251cd56d1eabff418de0ae93e5eb3f67ba18160120c66",
+        "width": 131,
+        "height": 476,
+        "thumbhash": "nxeGCQA4mH01CUdFcIowhwdpindlWIg=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "9507",
+      "display_name": "蔦町ちとせ",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Tsutamachi Chitose",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "茑町千岁",
+          "is_machine": false
+        }
+      },
+      "roster_role": "main",
+      "spoiler": "none",
+      "identity": "roster:9507",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "1757",
+          "display_name": "岡本理絵",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "冈本理绘",
+              "is_machine": false
+            }
+          },
+          "person_id": "459"
+        },
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "459"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/a3/77/a37715de82556d878c71af918f3a5484efbbb307bfaa60c7793950a37712aac6.webp",
+        "hash": "a37715de82556d878c71af918f3a5484efbbb307bfaa60c7793950a37712aac6",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "cTgKFgT4l9eXeIdnaIh4iJh3B4pzIHg=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/97/d1/97d1e84b1398368325af908602b4b455bf6107eb46893ed1fdbbfb04a7732742.webp",
+        "hash": "97d1e84b1398368325af908602b4b455bf6107eb46893ed1fdbbfb04a7732742",
+        "width": 164,
+        "height": 449,
+        "thumbhash": "oxeGEgI5mXj3V0h4fo/15whYd3ZziEg=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "9506",
+      "display_name": "黒姫結灯",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Kurohime Yuuhi",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "黑姬结灯",
+          "is_machine": false
+        }
+      },
+      "roster_role": "main",
+      "spoiler": "none",
+      "identity": "roster:9506",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "2299"
+        },
+        {
+          "object": "credit_name",
+          "id": "36851",
+          "display_name": "長谷川育美",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "长谷川育美",
+              "is_machine": false
+            }
+          },
+          "person_id": "2299"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/31/dd/31dd097f97e03236ec4b40fc83a230fb82835e3cd7c0affd9c389ae67bb0f5b0.webp",
+        "hash": "31dd097f97e03236ec4b40fc83a230fb82835e3cd7c0affd9c389ae67bb0f5b0",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "nEiCBAJFhop5NLdynwa4WICJcGqHaIeHBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/2e/80/2e8025c696b7d710b09259569adc1b06e493d6a8c7c769b8d03f1766418da5ad.webp",
+        "hash": "2e8025c696b7d710b09259569adc1b06e493d6a8c7c769b8d03f1766418da5ad",
+        "width": 168,
+        "height": 482,
+        "thumbhash": "JSiGAgA2hoWJiQiFhW9AWAZoipV0WXc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "155770",
+      "display_name": "ちはや",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Chihaya",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "千早",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:155770",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "459"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/be/b5/beb5eb4d5e2c9e2e3b37b166ac02b6b317ab0a8429c198e36ad51e7c68257dc4.webp",
+        "hash": "beb5eb4d5e2c9e2e3b37b166ac02b6b317ab0a8429c198e36ad51e7c68257dc4",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "q1gGDgRxFvSBZMl0lMSyXVmVPb/6gFw=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "107614",
+      "display_name": "のどか",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Nodoka",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:107614",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "47"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/ee/08/ee08670baf4ca347cc82fa5365c1fa85dc268582da6ef2146e692aaa83b972be.webp",
+        "hash": "ee08670baf4ca347cc82fa5365c1fa85dc268582da6ef2146e692aaa83b972be",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "JSgGFgJwOMyodEZIio5zdvlqol9b7vc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "3977",
+      "display_name": "一ノ瀬穂波",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Ichinose Honami",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "一之濑穗波",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:3977",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "442",
+          "display_name": "中島沙樹",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "中岛沙树",
+              "is_machine": false
+            }
+          },
+          "person_id": "80"
+        },
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "80"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/db/fe/dbfe9b77142bf40f76e8d7942b58f9ddce524a211a2cc30461dfe47bb27dd0f1.webp",
+        "hash": "dbfe9b77142bf40f76e8d7942b58f9ddce524a211a2cc30461dfe47bb27dd0f1",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "XyiCBABFS7BHiZV2xkP2D1Z+gHqHWJiIBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/2e/57/2e5738683f9eaa3f5254cbe751bb8d9fd334acf75ad63ae07ecce55ef1727bfd.webp",
+        "hash": "2e5738683f9eaa3f5254cbe751bb8d9fd334acf75ad63ae07ecce55ef1727bfd",
+        "width": 328,
+        "height": 466,
+        "thumbhash": "XSiCBAAkqvqLdHeB+3+H/M3LGJCKFllXCQ==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "2988",
+      "display_name": "上林聖",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Kanbayashi Mizuki",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "上林聖",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:2988",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "582",
+          "display_name": "櫻井浩美",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "樱井浩美",
+              "is_machine": false
+            }
+          },
+          "person_id": "5740"
+        },
+        {
+          "object": "credit_name",
+          "id": "14747",
+          "display_name": "真中海",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "5740"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/69/0e/690e3fea1afa32a46a2fbe020f9f3d28af9b08622046d38ec77aa90c4ffdbf53.webp",
+        "hash": "690e3fea1afa32a46a2fbe020f9f3d28af9b08622046d38ec77aa90c4ffdbf53",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "JQiCDABHJ/g6ZbZ1fPeoiX6PcHiHeIiHBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/61/86/6186dd8ec758bb021be9e24713b8382fd8a7bc9da23a9a6af0e370b88032d015.webp",
+        "hash": "6186dd8ec758bb021be9e24713b8382fd8a7bc9da23a9a6af0e370b88032d015",
+        "width": 780,
+        "height": 497,
+        "thumbhash": "axiGA4IWgKuIh5gNeLVwVwaDqWVQZ1c=",
+        "sexual": "suggestive",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "81596",
+      "display_name": "和倉さん",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Mrs. Wakura",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "和仓小姐",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:81596",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "47"
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "85271",
+      "display_name": "咲來の姉",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Sara's Sister",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "咲来的姐姐",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:85271",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1299"
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "105671",
+      "display_name": "咲來の姉の夫",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Sara's Brother-in-Law",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:105671",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "48279",
+          "display_name": "昼海大吉",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "145658",
+      "display_name": "地獄谷 高秀",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Jigokudani Takahide",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "地獄谷 高秀",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:145658",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "24514",
+          "display_name": "策真彦",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "171543",
+      "display_name": "実來",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Miku",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "実來",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:171543",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "138314",
+          "display_name": "游木 凛々",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "118"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/9e/4c/9e4cd337af014fb501089ddb596c1a7383d1aaec1abb4148a9c34f39e7baa751.webp",
+        "hash": "9e4cd337af014fb501089ddb596c1a7383d1aaec1abb4148a9c34f39e7baa751",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "pTgGHgRneao8ZwlpmXJqm0mJ45SATAs=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "126016",
+      "display_name": "志賀 浩輔",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Shiga Kousuke",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "志賀 浩輔",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:126016",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "138315",
+          "display_name": "二刀 ナガレ",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/a5/38/a538d90fdafbd7cc3ad8ecd1c15817bb53461f4dfce4ad5a937a5e6fcfd5c430.webp",
+        "hash": "a538d90fdafbd7cc3ad8ecd1c15817bb53461f4dfce4ad5a937a5e6fcfd5c430",
+        "width": 253,
+        "height": 300,
+        "thumbhash": "KxgKHgS3plm3trl2R6CJq/hWJ5ClAGs=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "117138",
+      "display_name": "志賀 澪香",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Shiga Reika",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "志賀 澪香",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:117138",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "8910",
+          "display_name": "一色ヒカル",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1190"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/d5/db/d5db67960d1bbb606158590ce654d6eba4f14b1e18b47bbd30efc42406aaf767.webp",
+        "hash": "d5db67960d1bbb606158590ce654d6eba4f14b1e18b47bbd30efc42406aaf767",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "pjgGFgYbXrspqSilmXmIYKd4iCdvqvI=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "110301",
+      "display_name": "志賀 静雫",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Shiga Shizuku",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "志賀 静雫",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:110301",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "9119",
+          "display_name": "松田理沙",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1699"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/1b/8b/1b8b6c29082bc1b62d782423e03b94ed6b7683eac97ad63c83d0ed1fcc00ba61.webp",
+        "hash": "1b8b6c29082bc1b62d782423e03b94ed6b7683eac97ad63c83d0ed1fcc00ba61",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "6UgKFgRwJmaSV8ZYqFh2mWincoADGos=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "2989",
+      "display_name": "星川こはる",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Hoshikawa Koharu",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "星川小春",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:2989",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "1676",
+          "display_name": "あさみほとり",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "秋野花",
+              "is_machine": false
+            }
+          },
+          "person_id": "1845"
+        },
+        {
+          "object": "credit_name",
+          "id": "15806",
+          "display_name": "秋野花",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1845"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/6b/d7/6bd7eaf4f2e1ca5467db22301a8499b0def869a617a3410a50429d70e248c5c9.webp",
+        "hash": "6bd7eaf4f2e1ca5467db22301a8499b0def869a617a3410a50429d70e248c5c9",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "bygKDgLoiPe4d4d3eIh1iJiICHSHAIc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/ec/49/ec495507058b7fb38ae2074f062f7c1b07cf62c67ee80df114d78affe9332d52.webp",
+        "hash": "ec495507058b7fb38ae2074f062f7c1b07cf62c67ee80df114d78affe9332d52",
+        "width": 795,
+        "height": 500,
+        "thumbhash": "bBiGC4IXoEh0mZh/ivimeDeFl3dgWmg=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "136800",
+      "display_name": "望",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Nozomi",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "望",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:136800",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "14747",
+          "display_name": "真中海",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "5740"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/68/1f/681fd9a0c2497c30c84d690cef20271b7e33b3bba64efb3974e425d2a1c63f89.webp",
+        "hash": "681fd9a0c2497c30c84d690cef20271b7e33b3bba64efb3974e425d2a1c63f89",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "pDgKDgIGmIaVeEd2hnl5eUiY/0dcXp8=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "174899",
+      "display_name": "歩愛",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Ayuna",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "歩愛",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:174899",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1299"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/64/9d/649d84140b1aa695d8a6442da309170802cb3b9ac065e0149551dac2f9245efd.webp",
+        "hash": "649d84140b1aa695d8a6442da309170802cb3b9ac065e0149551dac2f9245efd",
+        "width": 210,
+        "height": 300,
+        "thumbhash": "ZHkKHQIJilBmWahHiYZYaP9Dyk9o",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "38220",
+      "display_name": "沓野 奏",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Kutsuno Kanade",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "沓野 奏",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:38220",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1299"
+        },
+        {
+          "object": "credit_name",
+          "id": "1440",
+          "display_name": "長妻樹里",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "长妻树里",
+              "is_machine": false
+            }
+          },
+          "person_id": "1299"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/96/97/9697045e4c8ce030cce88d34871df80d24faa52768516391236677399ff7d22b.webp",
+        "hash": "9697045e4c8ce030cce88d34871df80d24faa52768516391236677399ff7d22b",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "LhgKDgLYhveZd6dWaImHZoiXfUC6AIQ=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/cf/71/cf71ea23ace4fc40b3521e7e82398ae9cd7b27005a60a2bac801afd56689e0fb.webp",
+        "hash": "cf71ea23ace4fc40b3521e7e82398ae9cd7b27005a60a2bac801afd56689e0fb",
+        "width": 379,
+        "height": 416,
+        "thumbhash": "JCiCBQAXxZmvo5j7mA1S2XCjEUznzPK7Jw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "137031",
+      "display_name": "淵上 駿太郎",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Fuchigami Shuntarou",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "淵上 駿太郎",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:137031",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "48279",
+          "display_name": "昼海大吉",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "120711",
+      "display_name": "灯向",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Hinata",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "灯向",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:120711",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "2299"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/94/e1/94e1cdd70ffb6648c11b12da8d6ee9f1a2fa6911f79a0510b1ba2d687bc04793.webp",
+        "hash": "94e1cdd70ffb6648c11b12da8d6ee9f1a2fa6911f79a0510b1ba2d687bc04793",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "oWkKHgKgm6mWamealWt1jYZ4oF8M/Hc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "87065",
+      "display_name": "真波",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Manami",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "真波",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:87065",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "80"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/9a/0b/9a0bec9da2f7f1d5eee14877a29b1909c5507bb12a00ae0c419efe3d08fcee7a.webp",
+        "hash": "9a0bec9da2f7f1d5eee14877a29b1909c5507bb12a00ae0c419efe3d08fcee7a",
+        "width": 218,
+        "height": 300,
+        "thumbhash": "6hcKHQaAdaKLbKSod4OYlliftPQI",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "3980",
+      "display_name": "硯川・e・涙香",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Suzurikawa Euphrasie Ruika",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "砚川·e·泪香",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:3980",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "8910",
+          "display_name": "一色ヒカル",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1190"
+        },
+        {
+          "object": "credit_name",
+          "id": "532",
+          "display_name": "田中涼子",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "田中凉子",
+              "is_machine": false
+            }
+          },
+          "person_id": "1190"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/45/de/45dec7d28fb022e2b10dc901cdb4af5a8f4951ff0242560d1a5cde524ffc3403.webp",
+        "hash": "45dec7d28fb022e2b10dc901cdb4af5a8f4951ff0242560d1a5cde524ffc3403",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "6QeGDAI5ifcWObmWjOUGN3tQcBhpaIeJBg==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/3e/48/3e48f9f5f7decdfcec05b2b310557b7e9f55880d0f966951ecf733b09a31bfdb.webp",
+        "hash": "3e48f9f5f7decdfcec05b2b310557b7e9f55880d0f966951ecf733b09a31bfdb",
+        "width": 365,
+        "height": 488,
+        "thumbhash": "IxiCBAAklPl8w01m9wWhP0bLBpFqFYlIBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "100973",
+      "display_name": "蔦町氏",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Mr. Tsutamachi",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "蔦町氏",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:100973",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "54666",
+          "display_name": "深川緑",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "597"
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "95472",
+      "display_name": "螢雪楼の女将",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Landlady of Keisetsurou",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:95472",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "80"
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "108057",
+      "display_name": "須賀川 ひより",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Sugagawa Hiyori",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "须贺川日和",
+          "is_machine": true
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:108057",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "8948",
+          "display_name": "風音",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "5740"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/80/56/805667f56a04fe3eb88f94009dd3b223564545e4bca9815df72468b32e728c63.webp",
+        "hash": "805667f56a04fe3eb88f94009dd3b223564545e4bca9815df72468b32e728c63",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "JSkGBgRAc5aHiYiHpntYmBebWuC8u48=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "18469",
+      "display_name": "須賀川勇希",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Sugagawa Yuuki",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "須賀川勇希",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:18469",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "138068",
+          "display_name": "黒井 多飛岡",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "6030"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/ba/4f/ba4f0980f0da99fe1dd8c77b594cdf67a78a0d4d0a843e5cbc464a30a0680016.webp",
+        "hash": "ba4f0980f0da99fe1dd8c77b594cdf67a78a0d4d0a843e5cbc464a30a0680016",
+        "width": 239,
+        "height": 300,
+        "thumbhash": "KBgOFgR7iQh4mIiYh4poiYZoB25ToEU=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "180921",
+      "display_name": "高社 恋雪",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Takayashiro Koyuki",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "高社 恋雪",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:180921",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": null,
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "85016",
+      "display_name": "高社 美雪",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Takayashiro Miyuki",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "高社 美雪",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:85016",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/d2/8e/d28eea481703eb1d486123ebfd4e7cc21b0adcd2a63f04bbc475269b428d7cc2.webp",
+        "hash": "d28eea481703eb1d486123ebfd4e7cc21b0adcd2a63f04bbc475269b428d7cc2",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "6icGFgT2m+i2damJWZZWjJV1lYCt9pc=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "38221",
+      "display_name": "高社 雪静",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Takayashiro Yuzuka",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "高社 雪静",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:38221",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "481",
+          "display_name": "力丸乃りこ",
+          "latin": null,
+          "lang": "ja",
+          "localized": {
+            "zh-Hans": {
+              "value": "力丸乃梨子",
+              "is_machine": false
+            }
+          },
+          "person_id": "1699"
+        },
+        {
+          "object": "credit_name",
+          "id": "9119",
+          "display_name": "松田理沙",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1699"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/58/79/58795a991f8f5165c9ee7be66f31b09312945b3c5863e2b624c650e81fae0a3b.webp",
+        "hash": "58795a991f8f5165c9ee7be66f31b09312945b3c5863e2b624c650e81fae0a3b",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "HRiGDABEd1io9xeBiTf4h4R/kHuHaIiIBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/57/b4/57b47c2c2d88597d69a5fa9de11511538cb7953043165d3a2a5c5f31b29ef14e.webp",
+        "hash": "57b47c2c2d88597d69a5fa9de11511538cb7953043165d3a2a5c5f31b29ef14e",
+        "width": 293,
+        "height": 455,
+        "thumbhash": "IRiGAwAkeiKG6G+JEIcIku8GqHeSpoQ=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "2987",
+      "display_name": "高社紗雪",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Takayashiro Sayuki",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "高社紗雪",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:2987",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "439",
+          "display_name": "いのくちゆか",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1174"
+        },
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": null
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/c3/68/c36820dc6fc7467fe279be32ea5c8c3c9fdc60264019462931e7cd69ccc517f0.webp",
+        "hash": "c36820dc6fc7467fe279be32ea5c8c3c9fdc60264019462931e7cd69ccc517f0",
+        "width": 250,
+        "height": 300,
+        "thumbhash": "nAeGDAA5B4abVcSGnqBXCYt2gDdnh5iHBw==",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": {
+        "url": "https://image.kungal.iloveren.link/17/8b/178b1eca3722fcd577978ca78bd320eb16b81d1edd8488ad5dc60bfa70fd46b3.webp",
+        "hash": "178b1eca3722fcd577978ca78bd320eb16b81d1edd8488ad5dc60bfa70fd46b3",
+        "width": 791,
+        "height": 494,
+        "thumbhash": "6heGA4IXUKiWmocGcdhAZwaEZHVSaVk=",
+        "sexual": "suggestive",
+        "violence": null,
+        "source": ""
+      }
+    },
+    {
+      "object": "character",
+      "id": "117359",
+      "display_name": "麻灯",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Asahi",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "麻灯",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "minor",
+      "identity": "roster:117359",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "2299"
+        }
+      ],
+      "image": {
+        "url": "https://image.kungal.iloveren.link/51/9d/519d8c5f1398e880ef8ea71ca967c2ccc2c78da5c1d09f15011865a9d2a6ba02.webp",
+        "hash": "519d8c5f1398e880ef8ea71ca967c2ccc2c78da5c1d09f15011865a9d2a6ba02",
+        "width": 256,
+        "height": 300,
+        "thumbhash": "m0gKDgIDmhiGicVomY5lh4eoIlfPLYA=",
+        "sexual": "safe",
+        "violence": null,
+        "source": ""
+      },
+      "figure": null
+    },
+    {
+      "object": "character",
+      "id": "173509",
+      "display_name": "黒姫氏",
+      "latin": null,
+      "localized": {
+        "ja": {
+          "value": "Mr. Kurohime",
+          "is_machine": false
+        },
+        "zh-Hans": {
+          "value": "黒姫氏",
+          "is_machine": false
+        }
+      },
+      "roster_role": "appears",
+      "spoiler": "none",
+      "identity": "roster:173509",
+      "voices": [
+        {
+          "object": "credit_name",
+          "id": "554",
+          "display_name": "杉崎亮",
+          "latin": null,
+          "lang": "ja",
+          "localized": {},
+          "person_id": "1722"
+        }
+      ],
+      "image": null,
+      "figure": null
+    }
+  ],
+  "credits": [
+    {
+      "role_key": "voice-actor",
+      "role_name": "声优",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "270",
+          "display_name": "浅川悠",
+          "latin": null,
+          "localized": {},
+          "character_id": "9508",
+          "identity": "credit:1:270:9508"
+        },
+        {
+          "object": "credit_name",
+          "id": "439",
+          "display_name": "いのくちゆか",
+          "latin": null,
+          "localized": {},
+          "character_id": "2987",
+          "identity": "credit:1:439:2987"
+        },
+        {
+          "object": "credit_name",
+          "id": "442",
+          "display_name": "中島沙樹",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "中岛沙树",
+              "is_machine": false
+            }
+          },
+          "character_id": "3977",
+          "identity": "credit:1:442:3977"
+        },
+        {
+          "object": "credit_name",
+          "id": "481",
+          "display_name": "力丸乃りこ",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "力丸乃梨子",
+              "is_machine": false
+            }
+          },
+          "character_id": "38221",
+          "identity": "credit:1:481:38221"
+        },
+        {
+          "object": "credit_name",
+          "id": "532",
+          "display_name": "田中涼子",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "田中凉子",
+              "is_machine": false
+            }
+          },
+          "character_id": "3980",
+          "identity": "credit:1:532:3980"
+        },
+        {
+          "object": "credit_name",
+          "id": "582",
+          "display_name": "櫻井浩美",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "樱井浩美",
+              "is_machine": false
+            }
+          },
+          "character_id": "2988",
+          "identity": "credit:1:582:2988"
+        },
+        {
+          "object": "credit_name",
+          "id": "697",
+          "display_name": "山岡ゆり",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "山冈百合",
+              "is_machine": false
+            }
+          },
+          "character_id": "154810",
+          "identity": "credit:1:697:154810"
+        },
+        {
+          "object": "credit_name",
+          "id": "1440",
+          "display_name": "長妻樹里",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "长妻树里",
+              "is_machine": false
+            }
+          },
+          "character_id": "38220",
+          "identity": "credit:1:1440:38220"
+        },
+        {
+          "object": "credit_name",
+          "id": "1676",
+          "display_name": "あさみほとり",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "秋野花",
+              "is_machine": false
+            }
+          },
+          "character_id": "2989",
+          "identity": "credit:1:1676:2989"
+        },
+        {
+          "object": "credit_name",
+          "id": "1757",
+          "display_name": "岡本理絵",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "冈本理绘",
+              "is_machine": false
+            }
+          },
+          "character_id": "9507",
+          "identity": "credit:1:1757:9507"
+        },
+        {
+          "object": "credit_name",
+          "id": "36851",
+          "display_name": "長谷川育美",
+          "latin": null,
+          "localized": {
+            "zh-Hans": {
+              "value": "长谷川育美",
+              "is_machine": false
+            }
+          },
+          "character_id": "9506",
+          "identity": "credit:1:36851:9506"
+        },
+        {
+          "object": "credit_name",
+          "id": "8910",
+          "display_name": "一色ヒカル",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:8910:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "8948",
+          "display_name": "風音",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:8948:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:8975:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "9119",
+          "display_name": "松田理沙",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:9119:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:14659:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "14747",
+          "display_name": "真中海",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:14747:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "15806",
+          "display_name": "秋野花",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:15806:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:16624:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:16626:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "19268",
+          "display_name": "綾音まこ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:19268:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:19967:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:25292:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "138314",
+          "display_name": "游木 凛々",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:1:138314:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "554",
+          "display_name": "杉崎亮",
+          "latin": null,
+          "localized": {},
+          "character_id": "173509",
+          "identity": "credit:1:554:173509"
+        },
+        {
+          "object": "credit_name",
+          "id": "8910",
+          "display_name": "一色ヒカル",
+          "latin": null,
+          "localized": {},
+          "character_id": "3980",
+          "identity": "credit:1:8910:3980"
+        },
+        {
+          "object": "credit_name",
+          "id": "8910",
+          "display_name": "一色ヒカル",
+          "latin": null,
+          "localized": {},
+          "character_id": "117138",
+          "identity": "credit:1:8910:117138"
+        },
+        {
+          "object": "credit_name",
+          "id": "8948",
+          "display_name": "風音",
+          "latin": null,
+          "localized": {},
+          "character_id": "108057",
+          "identity": "credit:1:8948:108057"
+        },
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "localized": {},
+          "character_id": "2987",
+          "identity": "credit:1:8975:2987"
+        },
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "localized": {},
+          "character_id": "85016",
+          "identity": "credit:1:8975:85016"
+        },
+        {
+          "object": "credit_name",
+          "id": "8975",
+          "display_name": "木村あやか",
+          "latin": null,
+          "localized": {},
+          "character_id": "180921",
+          "identity": "credit:1:8975:180921"
+        },
+        {
+          "object": "credit_name",
+          "id": "9119",
+          "display_name": "松田理沙",
+          "latin": null,
+          "localized": {},
+          "character_id": "38221",
+          "identity": "credit:1:9119:38221"
+        },
+        {
+          "object": "credit_name",
+          "id": "9119",
+          "display_name": "松田理沙",
+          "latin": null,
+          "localized": {},
+          "character_id": "110301",
+          "identity": "credit:1:9119:110301"
+        },
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "localized": {},
+          "character_id": "3977",
+          "identity": "credit:1:14659:3977"
+        },
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "localized": {},
+          "character_id": "87065",
+          "identity": "credit:1:14659:87065"
+        },
+        {
+          "object": "credit_name",
+          "id": "14659",
+          "display_name": "波奈束風景",
+          "latin": null,
+          "localized": {},
+          "character_id": "95472",
+          "identity": "credit:1:14659:95472"
+        },
+        {
+          "object": "credit_name",
+          "id": "14747",
+          "display_name": "真中海",
+          "latin": null,
+          "localized": {},
+          "character_id": "2988",
+          "identity": "credit:1:14747:2988"
+        },
+        {
+          "object": "credit_name",
+          "id": "14747",
+          "display_name": "真中海",
+          "latin": null,
+          "localized": {},
+          "character_id": "136800",
+          "identity": "credit:1:14747:136800"
+        },
+        {
+          "object": "credit_name",
+          "id": "15806",
+          "display_name": "秋野花",
+          "latin": null,
+          "localized": {},
+          "character_id": "2989",
+          "identity": "credit:1:15806:2989"
+        },
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "localized": {},
+          "character_id": "38220",
+          "identity": "credit:1:16624:38220"
+        },
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "localized": {},
+          "character_id": "85271",
+          "identity": "credit:1:16624:85271"
+        },
+        {
+          "object": "credit_name",
+          "id": "16624",
+          "display_name": "桃山いおん",
+          "latin": null,
+          "localized": {},
+          "character_id": "174899",
+          "identity": "credit:1:16624:174899"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "localized": {},
+          "character_id": "9508",
+          "identity": "credit:1:16626:9508"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "localized": {},
+          "character_id": "81596",
+          "identity": "credit:1:16626:81596"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "localized": {},
+          "character_id": "107614",
+          "identity": "credit:1:16626:107614"
+        },
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "localized": {},
+          "character_id": "9507",
+          "identity": "credit:1:19967:9507"
+        },
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "localized": {},
+          "character_id": "155770",
+          "identity": "credit:1:19967:155770"
+        },
+        {
+          "object": "credit_name",
+          "id": "24514",
+          "display_name": "策真彦",
+          "latin": null,
+          "localized": {},
+          "character_id": "145658",
+          "identity": "credit:1:24514:145658"
+        },
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "localized": {},
+          "character_id": "9506",
+          "identity": "credit:1:25292:9506"
+        },
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "localized": {},
+          "character_id": "117359",
+          "identity": "credit:1:25292:117359"
+        },
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "localized": {},
+          "character_id": "120711",
+          "identity": "credit:1:25292:120711"
+        },
+        {
+          "object": "credit_name",
+          "id": "48279",
+          "display_name": "昼海大吉",
+          "latin": null,
+          "localized": {},
+          "character_id": "105671",
+          "identity": "credit:1:48279:105671"
+        },
+        {
+          "object": "credit_name",
+          "id": "48279",
+          "display_name": "昼海大吉",
+          "latin": null,
+          "localized": {},
+          "character_id": "137031",
+          "identity": "credit:1:48279:137031"
+        },
+        {
+          "object": "credit_name",
+          "id": "54666",
+          "display_name": "深川緑",
+          "latin": null,
+          "localized": {},
+          "character_id": "100973",
+          "identity": "credit:1:54666:100973"
+        },
+        {
+          "object": "credit_name",
+          "id": "138068",
+          "display_name": "黒井 多飛岡",
+          "latin": null,
+          "localized": {},
+          "character_id": "18469",
+          "identity": "credit:1:138068:18469"
+        },
+        {
+          "object": "credit_name",
+          "id": "138314",
+          "display_name": "游木 凛々",
+          "latin": null,
+          "localized": {},
+          "character_id": "154810",
+          "identity": "credit:1:138314:154810"
+        },
+        {
+          "object": "credit_name",
+          "id": "138314",
+          "display_name": "游木 凛々",
+          "latin": null,
+          "localized": {},
+          "character_id": "171543",
+          "identity": "credit:1:138314:171543"
+        },
+        {
+          "object": "credit_name",
+          "id": "138315",
+          "display_name": "二刀 ナガレ",
+          "latin": null,
+          "localized": {},
+          "character_id": "126016",
+          "identity": "credit:1:138315:126016"
+        }
+      ]
+    },
+    {
+      "role_key": "other-staff",
+      "role_name": "其他",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "2041",
+          "display_name": "塩澤良憲",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:2041:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "2401",
+          "display_name": "龍岳来",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:2401:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "18118",
+          "display_name": "岡部順",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:18118:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "20283",
+          "display_name": "cao.(*PetitBrain)",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:20283:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87038",
+          "display_name": "やけざけ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:87038:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "99408",
+          "display_name": "chiki-co",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:99408:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "101187",
+          "display_name": "あおきゅん",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:101187:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "766",
+          "display_name": "Duca",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:766:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "22141",
+          "display_name": "玄米爺",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:22141:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87026",
+          "display_name": "cao.",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:87026:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "91122",
+          "display_name": "土井 潤一",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:91122:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "99005",
+          "display_name": "ピロ水",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:99005:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "107389",
+          "display_name": "三原 典子",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:2:107389:0"
+        }
+      ]
+    },
+    {
+      "role_key": "qa",
+      "role_name": "QA",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "87037",
+          "display_name": "華見 酒",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:5:87037:0"
+        }
+      ]
+    },
+    {
+      "role_key": "animation-work",
+      "role_name": "动画制作",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "101391",
+          "display_name": "gram6design",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:114:101391:0"
+        }
+      ]
+    },
+    {
+      "role_key": "arrange",
+      "role_name": "编曲",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "7696",
+          "display_name": "安瀬聖(ANZE HIJIRI、ANZIE)",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:115:7696:0"
+        }
+      ]
+    },
+    {
+      "role_key": "character-design",
+      "role_name": "人物设定",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "99005",
+          "display_name": "ピロ水",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:145:99005:0"
+        }
+      ]
+    },
+    {
+      "role_key": "composer",
+      "role_name": "作曲",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "7696",
+          "display_name": "安瀬聖(ANZE HIJIRI、ANZIE)",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:158:7696:0"
+        }
+      ]
+    },
+    {
+      "role_key": "developer",
+      "role_name": "开发",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "2724",
+          "display_name": "あざらしそふと",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:170:2724:0"
+        }
+      ]
+    },
+    {
+      "role_key": "director",
+      "role_name": "导演",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "87038",
+          "display_name": "やけざけ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:173:87038:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "101187",
+          "display_name": "あおきゅん",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:173:101187:0"
+        }
+      ]
+    },
+    {
+      "role_key": "illustration",
+      "role_name": "插画",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "2041",
+          "display_name": "塩澤良憲",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:184:2041:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "95356",
+          "display_name": "茜屋",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:184:95356:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "99005",
+          "display_name": "ピロ水",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:184:99005:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "99408",
+          "display_name": "chiki-co",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:184:99408:0"
+        }
+      ]
+    },
+    {
+      "role_key": "lyric",
+      "role_name": "作词",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "766",
+          "display_name": "Duca",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:199:766:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "2091",
+          "display_name": "大島はるな",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:199:2091:0"
+        }
+      ]
+    },
+    {
+      "role_key": "music",
+      "role_name": "音乐",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "3604",
+          "display_name": "sawamurah",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:209:3604:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "104819",
+          "display_name": "ANZIE",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:209:104819:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "111160",
+          "display_name": "オトロジック",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:209:111160:0"
+        }
+      ]
+    },
+    {
+      "role_key": "program",
+      "role_name": "程序",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "87022",
+          "display_name": "古月 瓜",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:238:87022:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "111807",
+          "display_name": "花 さいこ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:238:111807:0"
+        }
+      ]
+    },
+    {
+      "role_key": "recording-studio",
+      "role_name": "录音工作室",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "96543",
+          "display_name": "株式会社ブレイブハーツ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:246:96543:0"
+        }
+      ]
+    },
+    {
+      "role_key": "scenario",
+      "role_name": "脚本",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "2401",
+          "display_name": "龍岳来",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:247:2401:0"
+        }
+      ]
+    },
+    {
+      "role_key": "sd原画",
+      "role_name": "SD原画",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "95356",
+          "display_name": "茜屋",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:252:95356:0"
+        }
+      ]
+    },
+    {
+      "role_key": "special-thanks",
+      "role_name": "特别鸣谢",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "87017",
+          "display_name": "IWAKO",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:87017:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87027",
+          "display_name": "まろたろ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:87027:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87028",
+          "display_name": "葵 樹",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:87028:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87036",
+          "display_name": "まついさん",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:87036:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "90059",
+          "display_name": "柚坂 みる",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:90059:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "101945",
+          "display_name": "天海 向日葵",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:267:101945:0"
+        }
+      ]
+    },
+    {
+      "role_key": "theme-song-lyrics",
+      "role_name": "主题歌作词",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "2091",
+          "display_name": "大島はるな",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:279:2091:0"
+        }
+      ]
+    },
+    {
+      "role_key": "vocal",
+      "role_name": "声乐",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "766",
+          "display_name": "Duca",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:286:766:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "2091",
+          "display_name": "大島はるな",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:286:2091:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "16626",
+          "display_name": "神代岬",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:286:16626:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "19967",
+          "display_name": "歩サラ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:286:19967:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "25292",
+          "display_name": "明羽杏子",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:286:25292:0"
+        }
+      ]
+    },
+    {
+      "role_key": "美工",
+      "role_name": "美工",
+      "credits": [
+        {
+          "object": "credit_name",
+          "id": "1329",
+          "display_name": "あにぃ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:1329:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "21205",
+          "display_name": "NK",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:21205:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "21656",
+          "display_name": "斑木鶉",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:21656:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87023",
+          "display_name": "パープルソフトウェア",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:87023:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87031",
+          "display_name": "水瀬 くうる",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:87031:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "87035",
+          "display_name": "カズオ",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:87035:0"
+        },
+        {
+          "object": "credit_name",
+          "id": "99408",
+          "display_name": "chiki-co",
+          "latin": null,
+          "localized": {},
+          "character_id": null,
+          "identity": "credit:316:99408:0"
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "relation_type": "fandisc_of",
+      "phrase": "是…的 Fandisc",
+      "work": {
+        "object": "work",
+        "id": "509",
+        "medium": "galgame",
+        "display_name": "アマカノ２",
+        "latin": null,
+        "localized": {
+          "en": {
+            "value": "Amakano 2",
+            "is_machine": false
+          },
+          "ja": {
+            "value": "アマカノ２",
+            "is_machine": false
+          },
+          "zh-Hans": {
+            "value": "甜蜜女友2",
+            "is_machine": false
+          }
+        },
+        "olang": "ja",
+        "content_rating": "r18",
+        "content_limit": "sfw",
+        "release_date": "2019-12-20",
+        "release_date_precision": "day",
+        "release_status": "released",
+        "cover": {
+          "url": "https://image.kungal.iloveren.link/95/65/9565d3a9dd7f82ea346594a2ef9ca8dc2f82e6de9e4e08eebb26f036797254a2.webp",
+          "hash": "9565d3a9dd7f82ea346594a2ef9ca8dc2f82e6de9e4e08eebb26f036797254a2",
+          "width": 847,
+          "height": 1080,
+          "thumbhash": "pTgGFQKMJ6Sn+VJ8aXeVg5myzwtq",
+          "sexual": "safe",
+          "violence": null,
+          "source": "vndb",
+          "origin": "cover"
+        },
+        "banner": null,
+        "claim": {
+          "site": "kungal",
+          "site_work_id": "509",
+          "state": "live",
+          "content_limit": "sfw"
+        },
+        "created_at": "2026-07-06T10:45:38Z",
+        "updated_at": "2026-10-17T21:20:02Z"
+      }
+    },
+    {
+      "relation_type": "same_setting",
+      "phrase": "同世界观",
+      "work": {
+        "object": "work",
+        "id": "4145",
+        "medium": "galgame",
+        "display_name": "アマカノ３",
+        "latin": null,
+        "localized": {
+          "en": {
+            "value": "Amakano 3",
+            "is_machine": false
+          },
+          "ja": {
+            "value": "アマカノ３",
+            "is_machine": false
+          },
+          "zh-Hans": {
+            "value": "甜蜜女友 3",
+            "is_machine": false
+          },
+          "zh-Hant": {
+            "value": "甜蜜女友 3",
+            "is_machine": false
+          }
+        },
+        "olang": "ja",
+        "content_rating": "r18",
+        "content_limit": "sfw",
+        "release_date": "2025-06-13",
+        "release_date_precision": "day",
+        "release_status": "released",
+        "cover": {
+          "url": "https://image.kungal.iloveren.link/81/0e/810e0472da01c554ce7e57afcc703fdb31a911709544fa2e16da240846db140f.webp",
+          "hash": "810e0472da01c554ce7e57afcc703fdb31a911709544fa2e16da240846db140f",
+          "width": 256,
+          "height": 144,
+          "thumbhash": "tEgGHIaHeLd2eHd/h5rQiXKoCA==",
+          "sexual": "safe",
+          "violence": null,
+          "source": "vndb",
+          "origin": "cover"
+        },
+        "banner": null,
+        "claim": {
+          "site": "kungal",
+          "site_work_id": "4145",
+          "state": "live",
+          "content_limit": "sfw"
+        },
+        "created_at": "2026-07-06T10:45:58Z",
+        "updated_at": "2026-10-14T06:34:13Z"
+      }
+    },
+    {
+      "relation_type": "sequel_of",
+      "phrase": "是…的续作",
+      "work": {
+        "object": "work",
+        "id": "509",
+        "medium": "galgame",
+        "display_name": "アマカノ２",
+        "latin": null,
+        "localized": {
+          "en": {
+            "value": "Amakano 2",
+            "is_machine": false
+          },
+          "ja": {
+            "value": "アマカノ２",
+            "is_machine": false
+          },
+          "zh-Hans": {
+            "value": "甜蜜女友2",
+            "is_machine": false
+          }
+        },
+        "olang": "ja",
+        "content_rating": "r18",
+        "content_limit": "sfw",
+        "release_date": "2019-12-20",
+        "release_date_precision": "day",
+        "release_status": "released",
+        "cover": {
+          "url": "https://image.kungal.iloveren.link/95/65/9565d3a9dd7f82ea346594a2ef9ca8dc2f82e6de9e4e08eebb26f036797254a2.webp",
+          "hash": "9565d3a9dd7f82ea346594a2ef9ca8dc2f82e6de9e4e08eebb26f036797254a2",
+          "width": 847,
+          "height": 1080,
+          "thumbhash": "pTgGFQKMJ6Sn+VJ8aXeVg5myzwtq",
+          "sexual": "safe",
+          "violence": null,
+          "source": "vndb",
+          "origin": "cover"
+        },
+        "banner": null,
+        "claim": {
+          "site": "kungal",
+          "site_work_id": "509",
+          "state": "live",
+          "content_limit": "sfw"
+        },
+        "created_at": "2026-07-06T10:45:38Z",
+        "updated_at": "2026-10-17T21:20:02Z"
+      }
+    }
+  ],
+  "series": [
+    {
+      "object": "series",
+      "id": "631",
+      "display_name": "甜蜜女友",
+      "source": "curated",
+      "member_count": 7
+    }
+  ],
+  "playtimes": [
+    {
+      "source": "vndb",
+      "minutes": 1875,
+      "vote_count": 21
+    },
+    {
+      "source": "erogamescape",
+      "minutes": 1380,
+      "vote_count": 0
+    }
+  ]
+}

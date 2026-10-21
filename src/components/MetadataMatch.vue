@@ -5,6 +5,7 @@ import {
   metadataFields,
   effectiveOrder,
   providerLabels,
+  normalizeBackgroundArt,
   type MetadataField,
 } from '../services/metadataPolicy';
 import { loadMetadataSources, metadataConfig } from '../stores/metadataSources';
@@ -23,6 +24,7 @@ const query = ref(props.title);
 const dialog = ref<HTMLDialogElement>();
 const localOrders = ref<Partial<Record<MetadataField, MetadataProvider[]>>>({});
 const preset = ref('mixed');
+const backgroundArt = ref(normalizeBackgroundArt());
 // Remount the field plan on every open so expansion and grouping state from a
 // previous scrape never leaks into the next dialog.
 const planKey = ref(0);
@@ -108,6 +110,7 @@ async function openSearch() {
     return;
   }
   if (disposed || version !== searchVersion) return;
+  backgroundArt.value = normalizeBackgroundArt(metadataConfig().background_art);
   applyPreset('mixed');
   planKey.value += 1;
   candidates.value = [];
@@ -177,6 +180,7 @@ async function confirm(candidate: MetadataCandidate) {
   try {
     const match = await api('confirm_metadata_selection', {
       game_id: gameId,
+      background_art: backgroundArt.value,
       title_hint: candidate.title,
       provider: candidate.provider,
       remote_id: candidate.remote_id,
@@ -316,9 +320,11 @@ onBeforeUnmount(() => {
         <MetadataFieldPlan
           :key="planKey"
           :orders="localOrders"
+          :background-policy="backgroundArt"
           :fallback="[]"
           :disabled="!!confirming"
           selective
+          @change-background="backgroundArt = $event"
           @change="changeOrder"
           @toggle="toggleField"
         />

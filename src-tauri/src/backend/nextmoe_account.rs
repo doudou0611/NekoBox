@@ -60,7 +60,8 @@ fn vault(backend: &Backend) -> Result<NativeVault> {
 }
 pub(super) fn client() -> Result<reqwest::blocking::Client> {
     super::network::builder()
-        .timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("GalgameManager/0.1 (account and play data)")
         .build()
@@ -188,22 +189,44 @@ fn parse_credential(value: &Value) -> Result<Credential> {
     })
 }
 fn exchange(form: &[(&str, &str)]) -> Result<Credential> {
-    let mut encoded = reqwest::Url::parse(TOKEN_URL).map_err(|_| invalid("授权地址无效。"))?;
+    exchange_at(&client()?, TOKEN_URL, form)
+}
+fn exchange_at(
+    client: &reqwest::blocking::Client,
+    url: &str,
+    form: &[(&str, &str)],
+) -> Result<Credential> {
+    let mut encoded = reqwest::Url::parse(url).map_err(|_| invalid("授权地址无效。"))?;
     encoded
         .query_pairs_mut()
         .extend_pairs(form.iter().copied())
         .append_pair("client_id", CLIENT_ID);
-    let response = client()?
-        .post(TOKEN_URL)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(encoded.query().unwrap_or("").to_owned())
-        .send()
-        .map_err(|_| {
-            ServiceError(
-                ErrorCode::NetworkUnavailable,
-                "账户授权暂时无法连接，请重新登录。",
-            )
-        })?;
+    let body = encoded.query().unwrap_or("");
+    let send = || {
+        client
+            .post(url)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body.to_owned())
+            .send()
+    };
+    let response = match send() {
+        // A connect/TLS failure occurs before the grant is sent. Never replay a
+        // timed-out response: authorization codes and refresh tokens are one-use.
+        Err(error) if error.is_connect() => send(),
+        result => result,
+    }
+    .map_err(|error| {
+        ServiceError(
+            ErrorCode::NetworkUnavailable,
+            if error.is_timeout() {
+                "NextMoe 令牌交换超时，请检查网络或软件代理设置后重新登录。"
+            } else if error.is_connect() {
+                "无法建立 NextMoe 授权安全连接，请检查网络或软件代理设置后重新登录。"
+            } else {
+                "NextMoe 令牌交换连接中断，请重新登录。"
+            },
+        )
+    })?;
     if response.status().as_u16() == 429 || response.status().is_server_error() {
         return Err(response_error(response.status().as_u16()));
     }
@@ -651,6 +674,90 @@ fn open_browser(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn token_server(delay: Duration) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut request = Vec::new();
+            loop {
+                let mut buffer = [0; 1024];
+                let n = stream.read(&mut buffer).unwrap();
+                assert_ne!(n, 0);
+                request.extend_from_slice(&buffer[..n]);
+                if let Some(end) = request.windows(4).position(|v| v == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&request[..end]);
+                    let length: usize = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            key.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse().unwrap())
+                        })
+                        .unwrap();
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            std::thread::sleep(delay);
+            let body = serde_json::json!({"access_token":"access-fixture", "refresh_token":"refresh-fixture", "expires_in":900, "scope":SCOPES}).to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            drop(stream);
+            listener.set_nonblocking(true).unwrap();
+            assert!(
+                matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+                "a one-use grant must not be replayed after a response timeout"
+            );
+            String::from_utf8(request).unwrap()
+        });
+        (url, worker)
+    }
+    #[test]
+    fn token_exchange_accepts_responses_slower_than_the_old_eight_second_limit() {
+        let (url, worker) = token_server(Duration::from_secs(9));
+        let token = exchange_at(
+            &client().unwrap(),
+            &url,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", "fixture+code&value"),
+                ("redirect_uri", "http://127.0.0.1:54321/callback"),
+                ("code_verifier", "fixture-verifier"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(token.access_token, "access-fixture");
+        let request = worker.join().unwrap();
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        let url = reqwest::Url::parse(&format!("http://localhost/?{body}")).unwrap();
+        let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs["client_id"], CLIENT_ID);
+        assert_eq!(pairs["code"], "fixture+code&value");
+        assert_eq!(pairs["redirect_uri"], "http://127.0.0.1:54321/callback");
+        assert_eq!(pairs["code_verifier"], "fixture-verifier");
+        assert!(!pairs.contains_key("client_secret"));
+    }
+    #[test]
+    fn token_exchange_does_not_replay_one_use_grants_after_response_timeout() {
+        for grant in ["authorization_code", "refresh_token"] {
+            let (url, worker) = token_server(Duration::from_millis(250));
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_millis(100))
+                .build()
+                .unwrap();
+            let error = exchange_at(&client, &url, &[("grant_type", grant)])
+                .err()
+                .unwrap();
+            assert_eq!(error.0, ErrorCode::NetworkUnavailable);
+            assert!(error.1.contains("超时"));
+            worker.join().unwrap();
+        }
+    }
     #[test]
     fn listener_rejects_unrelated_requests_and_handles_consent_denial() {
         let root = std::env::temp_dir().join(format!("nekobox-nextmoe-callback-{}", id()));

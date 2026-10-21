@@ -176,6 +176,38 @@ try {
   );
   await avatar().click();
   await inside('.sidebar-quick-panel');
+  const centers = await page.evaluate(() => {
+    const avatar = document
+      .querySelector('.sidebar-menu-avatar')
+      .getBoundingClientRect();
+    const cover = document
+      .querySelector('.compact-games .group-cover')
+      .getBoundingClientRect();
+    return {
+      avatar: avatar.x + avatar.width / 2,
+      cover: cover.x + cover.width / 2,
+    };
+  });
+  assert(Math.abs(centers.avatar - centers.cover) < 1, JSON.stringify(centers));
+  for (const material of ['macos-vibrancy', 'windows-acrylic']) {
+    const blur = await page.evaluate((material) => {
+      const root = document.documentElement;
+      const previous = { ...root.dataset };
+      root.dataset.windowMaterial = material;
+      root.dataset.globalGlass = 'on';
+      root.dataset.renderProfile = 'default';
+      const blur = getComputedStyle(
+        document.querySelector('.sidebar-quick-panel'),
+      ).backdropFilter;
+      for (const key of ['windowMaterial', 'globalGlass', 'renderProfile']) {
+        if (previous[key] === undefined) delete root.dataset[key];
+        else root.dataset[key] = previous[key];
+      }
+      return blur;
+    }, material);
+    assert.match(blur, /blur\([1-9]/, `${material}: ${blur}`);
+  }
+  passed.push('收起封面与头像中心对齐；两种原生材质模式保留快捷菜单局部模糊');
   assert.equal(await menu().locator('.sidebar-tool').count(), 4);
   await menu().getByRole('button', { name: '切换主题', exact: true }).click();
   await menu().waitFor();

@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { ExternalSource, GameDetail } from '../types/domain';
-import { mergedMetadataSources } from '../services/metadataContributions';
+import {
+  mergedMetadataSources,
+  type LandscapeArtwork,
+} from '../services/metadataContributions';
 const props = defineProps<{
   game?: Partial<GameDetail>;
   links?: ExternalSource[];
   opening?: string;
+  artwork?: LandscapeArtwork | null;
 }>();
 const emit = defineEmits<{ open: [source: ExternalSource] }>();
-const sources = computed(() => mergedMetadataSources(props.game, props.links));
+const sources = computed(() =>
+  mergedMetadataSources(props.game, props.links, props.artwork),
+);
 </script>
 
 <template>
@@ -40,8 +46,11 @@ const sources = computed(() => mergedMetadataSources(props.game, props.links));
               :key="field.key"
               class="source-field"
               :class="{ 'is-adopted': field.adopted }"
+              :aria-label="
+                field.adopted ? `${field.label}，已采用` : field.label
+              "
             >
-              {{ field.label }}<span v-if="field.adopted">当前采用</span>
+              {{ field.label }}
             </li>
           </ul>
         </div>
@@ -142,10 +151,6 @@ const sources = computed(() => mergedMetadataSources(props.game, props.links));
   border-color: color-mix(in srgb, var(--accent) 25%, var(--border));
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
-}
-.source-field > span {
-  font-size: 0.85em;
-  opacity: 0.8;
 }
 .source-no-fields {
   margin-top: 2px;
