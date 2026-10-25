@@ -301,6 +301,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
         "hikarifield" => super::hikarifield::trusted_image(url),
         "hikarinagi" => super::hikarinagi::trusted_image(url),
         "steam" => super::steam::trusted_steam_image(url),
+        "potatovn" => super::potatovn_art::trusted_image(url),
         "ymgal" => super::ymgal::trusted_image(url),
         "kun" => super::kun::trusted_image(url),
         "nextmoe" => super::nextmoe_account::trusted_avatar(url),
@@ -320,7 +321,12 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
     } else {
         url.to_owned()
     };
-    let response = client()?
+    let http = if provider == "potatovn" {
+        super::potatovn_art::client()?
+    } else {
+        client()?
+    };
+    let response = http
         .get(&resolved)
         .timeout(super::metadata_sources::remaining(backend))
         .send()
@@ -330,6 +336,12 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
                 "封面下载失败，请检查网络后重试。",
             )
         })?;
+    if provider == "potatovn" && response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(ServiceError(
+            ErrorCode::NotFound,
+            "此作品尚无 PotatoVN 横幅。",
+        ));
+    }
     if !response.status().is_success() {
         return Err(ServiceError(
             ErrorCode::NetworkUnavailable,
@@ -346,6 +358,7 @@ pub(crate) fn cache_image_for(backend: &Backend, provider: &str, url: &str) -> R
             "hikarifield" => super::hikarifield::trusted_image(&final_url),
             "hikarinagi" => super::hikarinagi::trusted_image(&final_url),
             "steam" => super::steam::trusted_steam_image(&final_url),
+            "potatovn" => super::potatovn_art::trusted_image(&final_url),
             "ymgal" => super::ymgal::trusted_image(&final_url),
             "kun" => super::kun::trusted_image(&final_url),
             "nextmoe" => super::nextmoe_account::trusted_avatar(&final_url),
@@ -1078,9 +1091,10 @@ mod tests {
             )?;
             assert_eq!(saved.summary.name, "搜索期间创建的分组");
             let mut config = super::super::metadata_sources::Config::default();
-            config.sources[1].enabled = true;
-            config.sources.swap(0, 1);
-            config.sources[2].enabled = false;
+            for source in &mut config.sources {
+                source.enabled = matches!(source.provider.as_str(), "bangumi" | "hikarinagi");
+            }
+            config.sources.sort_by_key(|s| s.provider != "bangumi");
             super::super::metadata_sources::save(&backend, config)?;
             Ok(Some(
                 json!({"data": [{"id": 123, "type": 4, "name": query}]}),

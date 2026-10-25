@@ -30,6 +30,7 @@ import PreviewIcon from '../components/preview/PreviewIcon.vue';
 import PreviewTooltip from '../components/preview/PreviewTooltip.vue';
 import GameStatusSelect from '../components/GameStatusSelect.vue';
 import DetailCoverBackdrop from '../components/DetailCoverBackdrop.vue';
+import ArtworkCompositionEditor from '../components/ArtworkCompositionEditor.vue';
 import { useDetailArtwork } from '../composables/useDetailArtwork';
 const route = useRoute();
 const game = computed(() =>
@@ -142,6 +143,12 @@ function moveTab(event: KeyboardEvent) {
           :artwork="artwork"
           :portrait="portrait"
           :settled="artSettled"
+        />
+        <ArtworkCompositionEditor
+          :game-id="game.game_id"
+          :title="game.title"
+          :source="artwork?.source ?? portrait"
+          :aspect="artwork?.aspect ?? 0.75"
         />
         <div class="cover-story-edition" aria-hidden="true">
           <span>NEKOBOX / YOUR COLLECTION</span><span>一段值得珍藏的故事</span>
@@ -555,6 +562,7 @@ function moveTab(event: KeyboardEvent) {
 
 <style scoped>
 .cover-detail-page {
+  container: cover-detail / inline-size;
   padding-top: 28px;
 }
 .cover-story-hero {
@@ -563,8 +571,8 @@ function moveTab(event: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  min-height: clamp(520px, 64svh, 720px);
-  padding: clamp(24px, 3.6vw, 54px);
+  min-height: clamp(420px, 16cqw + 46svh, 760px);
+  padding: clamp(22px, 4svh, 54px) clamp(24px, 3.6vw, 54px);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 24px;
@@ -587,7 +595,7 @@ function moveTab(event: KeyboardEvent) {
 .cover-story-heading {
   display: block;
   width: 100%;
-  padding-top: 96px;
+  padding-top: clamp(80px, 10svh, 110px);
 }
 .cover-story-hero .detail-cover-frame {
   position: absolute;
@@ -625,7 +633,7 @@ function moveTab(event: KeyboardEvent) {
   box-shadow: 0 0 0 5px var(--accent-wash);
 }
 .cover-story-hero h1 {
-  font-size: calc(clamp(32px, 3.7vw, 62px) * var(--font-scale, 1));
+  font-size: calc(clamp(30px, min(3.7vw, 6svh), 62px) * var(--font-scale, 1));
   line-height: 1.25;
   margin: 0 0 14px;
   text-wrap: balance;
@@ -633,23 +641,23 @@ function moveTab(event: KeyboardEvent) {
 }
 .cover-story-hero .detail-subtitle {
   color: var(--muted);
-  margin-bottom: 22px;
+  margin-bottom: clamp(12px, 2.2svh, 22px);
 }
 .cover-story-hero .detail-tags {
   max-height: 60px;
   overflow: auto;
-  margin-top: 18px;
+  margin-top: clamp(10px, 1.8svh, 18px);
 }
 .cover-story-hero .detail-intro {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-top: 20px;
+  margin-top: clamp(12px, 2svh, 20px);
   max-width: 58ch;
 }
 .cover-story-hero .detail-actions {
-  margin-top: 24px;
+  margin-top: clamp(14px, 2.4svh, 24px);
   gap: 10px;
 }
 .cover-story-hero .detail-playtime {
@@ -684,7 +692,6 @@ function moveTab(event: KeyboardEvent) {
 }
 @media (max-width: 700px) {
   .cover-story-hero {
-    min-height: 540px;
     padding: 24px;
   }
   .cover-story-heading {

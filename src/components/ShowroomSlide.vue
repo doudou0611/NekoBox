@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router';
 import PreviewIcon from './preview/PreviewIcon.vue';
+import LandscapeArtwork from './LandscapeArtwork.vue';
+import ArtworkCompositionEditor from './ArtworkCompositionEditor.vue';
 import { STATUS_LABELS, type PreviewGame } from '../preview/data';
 import { compactTime } from '../services/homeDashboard';
 
@@ -20,6 +22,7 @@ defineProps<{
   running: boolean;
   launching: boolean;
   desktop: boolean;
+  immersive: boolean;
 }>();
 defineEmits<{ start: [game: PreviewGame]; details: [game: PreviewGame] }>();
 </script>
@@ -39,33 +42,22 @@ defineEmits<{ start: [game: PreviewGame]; details: [game: PreviewGame] }>();
             'is-soft': artwork.soft,
           }"
         >
+          <LandscapeArtwork
+            v-if="artwork.landscape && !artwork.soft"
+            :game-id="artwork.id"
+            :source="artwork.scene"
+            :aspect="artwork.aspect"
+          />
           <img
-            v-if="artwork.landscape"
+            v-else
             :src="artwork.scene"
             alt=""
-            class="showroom-backdrop-image"
+            class="showroom-scene-image"
           />
-          <img :src="artwork.scene" alt="" class="showroom-scene-image" />
-          <div
-            v-if="artwork.landscape"
-            class="showroom-bottom-blur showroom-bottom-blur--soft"
-          >
-            <img class="showroom-blur-image" :src="artwork.scene" alt="" />
-          </div>
-          <div
-            v-if="artwork.landscape"
-            class="showroom-bottom-blur showroom-bottom-blur--deep"
-          >
-            <img class="showroom-blur-image" :src="artwork.scene" alt="" />
-          </div>
-          <div v-if="artwork.landscape" class="showroom-edge-blur">
-            <img class="showroom-blur-image" :src="artwork.scene" alt="" />
-          </div>
         </div>
       </Transition>
       <div class="showroom-wash"></div>
       <div class="showroom-bottom-fade"></div>
-      <div class="showroom-edge-wash"></div>
       <div class="showroom-grain"></div>
     </div>
     <div class="showroom-edition" aria-hidden="true">
@@ -146,6 +138,14 @@ defineEmits<{ start: [game: PreviewGame]; details: [game: PreviewGame] }>();
         <span class="showroom-portrait-shadow"></span>
       </div>
     </Transition>
+    <ArtworkCompositionEditor
+      v-if="!immersive"
+      class="showroom-controls"
+      :game-id="game.game_id"
+      :title="game.title"
+      :source="artwork.scene"
+      :aspect="artwork.aspect"
+    />
     <span class="showroom-scene-caption" aria-hidden="true"
       >STORIES STAY. MOMENTS RETURN.</span
     >

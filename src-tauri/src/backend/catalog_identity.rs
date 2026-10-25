@@ -11,6 +11,42 @@ pub(crate) struct Input {
     titles: Vec<String>,
 }
 impl Input {
+    pub(crate) fn artwork(b: &Backend, game: &str) -> Result<Self> {
+        let mut input = Self::read(b, game)?;
+        if input.anchors.is_empty() && input.titles.is_empty() {
+            // Only matched source titles may resolve an otherwise unbound game;
+            // folder names and manually edited display aliases are not identity.
+            for field in b.database()?.get_game(game)?.metadata.iter().filter(|f| {
+                !f.manually_edited
+                    && f.remote_id.is_some()
+                    && ["hikarinagi", "ymgal", "vndb", "bangumi", "kun"]
+                        .contains(&f.provider.as_str())
+                    && ["title", "title_ja", "title_zh", "title_en"].contains(&f.field.as_str())
+            }) {
+                if let Ok(title) = serde_json::from_str::<String>(&field.value) {
+                    if !title.trim().is_empty() {
+                        input.titles.push(title.trim().to_owned());
+                    }
+                }
+            }
+            input.titles.sort();
+            input.titles.dedup();
+        }
+        Ok(input)
+    }
+    pub(crate) fn vndb_id(&self) -> Option<&str> {
+        self.anchors.get("vndb").map(String::as_str)
+    }
+    pub(crate) fn resolve_artwork(
+        &self,
+        b: &Backend,
+        game: &str,
+        refresh: bool,
+    ) -> Result<BTreeMap<String, String>> {
+        self.resolve_checked(b, game, refresh, true, |scope, anchors, titles| {
+            kun::identity_lookup(scope, anchors, titles, refresh)
+        })
+    }
     pub(crate) fn read(b: &Backend, game: &str) -> Result<Self> {
         let mut anchors = kun_ratings::anchors(b, game)?;
         let detail = b.database()?.get_game(game)?;
@@ -75,7 +111,20 @@ impl Input {
         refresh: bool,
         lookup: impl Fn(&Backend, &BTreeMap<String, String>, &[String]) -> Result<Option<Value>>,
     ) -> Result<BTreeMap<String, String>> {
-        if self.anchors.contains_key("kun") || !self.is_platform() || self.titles.is_empty() {
+        self.resolve_checked(b, game, refresh, false, lookup)
+    }
+    fn resolve_checked(
+        &self,
+        b: &Backend,
+        game: &str,
+        refresh: bool,
+        artwork: bool,
+        lookup: impl Fn(&Backend, &BTreeMap<String, String>, &[String]) -> Result<Option<Value>>,
+    ) -> Result<BTreeMap<String, String>> {
+        if self.anchors.contains_key("kun")
+            || (!artwork && !self.is_platform())
+            || self.titles.is_empty()
+        {
             return Ok(self.anchors.clone());
         }
         // Summary, character roster and reviews may open together. Share one identity lookup.
@@ -125,7 +174,12 @@ impl Input {
             }
             Ok(found.into_values().next())
         })();
-        if Self::read(b, game)? != *self {
+        if (if artwork {
+            Self::artwork(b, game)?
+        } else {
+            Self::read(b, game)?
+        }) != *self
+        {
             return Err(ServiceError(
                 ErrorCode::Cancelled,
                 "平台名称或作品绑定已变化，请重新加载资料。",
@@ -194,6 +248,29 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn artwork_can_resolve_matched_nonplatform_titles_without_rewriting_the_game() {
+        let (b, game, root) = library("hikarinagi");
+        let input = Input::artwork(&b, &game).unwrap();
+        assert!(input.anchors.is_empty());
+        assert_eq!(input.titles, ["平台原始名称"]);
+        let before = b.database().unwrap().get_game(&game).unwrap().summary.title;
+        let work = serde_json::json!({"id":"517","medium":"galgame","refs":[{"source":"vndb","external_id":"v31813"}]});
+        let links = input
+            .resolve_checked(&b, &game, false, true, |_, anchors, titles| {
+                assert!(anchors.is_empty());
+                assert_eq!(titles, ["平台原始名称"]);
+                Ok(Some(work.clone()))
+            })
+            .unwrap();
+        assert_eq!(links.get("kun").map(String::as_str), Some("517"));
+        assert_eq!(
+            b.database().unwrap().get_game(&game).unwrap().summary.title,
+            before
+        );
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     fn library(provider: &str) -> (Backend, String, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!("neko-platform-catalog-{}", id()));
         let b = Backend::open(root.clone()).unwrap();

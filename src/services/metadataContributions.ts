@@ -1,5 +1,9 @@
 import type { ExternalSource, GameDetail, SourcedField } from '../types/domain';
-import { metadataFields, providerLabels } from './metadataPolicy';
+import {
+  metadataFields,
+  providerLabels,
+  backgroundSourceLabels,
+} from './metadataPolicy';
 import type { MetadataProvider } from './metadataScraper';
 import type { CommandResults } from '../types/api';
 export type LandscapeArtwork = NonNullable<
@@ -168,12 +172,19 @@ export function mergedMetadataSources(
     const knownIds = [
       ...new Set(candidates.map((row) => row.remote).filter(Boolean)),
     ];
+    const potatoId =
+      provider === 'potatovn'
+        ? /^https:\/\/statics\.potatovn\.net\/banner\/(v[1-9][0-9]*)\.png$/.exec(
+            artwork.source_url,
+          )?.[1]
+        : undefined;
     const remote =
-      origin && !origin.manually_edited
+      potatoId ??
+      (origin && !origin.manually_edited
         ? (origin.remote_id ?? '')
         : knownIds.length === 1
           ? knownIds[0]!
-          : '';
+          : '');
     const identity = `${provider}:${remote}`;
     let row = [...rows.values()].find(
       (row) => row.provider === provider && row.remote === remote,
@@ -183,13 +194,21 @@ export function mergedMetadataSources(
         provider,
         remote,
         label:
+          backgroundSourceLabels[
+            provider as keyof typeof backgroundSourceLabels
+          ] ??
           providerLabels[provider as MetadataProvider] ??
           (provider === 'steam'
             ? 'Steam'
             : provider === 'local'
               ? '本地封面'
               : provider.toUpperCase()),
-        mark: provider === 'kun' ? '鲲' : provider.slice(0, 1).toUpperCase(),
+        mark:
+          provider === 'potatovn'
+            ? 'PV'
+            : provider === 'kun'
+              ? '鲲'
+              : provider.slice(0, 1).toUpperCase(),
         fetched: null,
         fields: [],
         links: [],

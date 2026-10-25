@@ -215,6 +215,7 @@ pub fn run() {
             commands::get_kun_ratings,
             commands::get_catalog_story,
             commands::get_showroom_art,
+            commands::import_showroom_image,
             commands::get_release_calendar,
             commands::get_catalog_reviews,
             commands::get_catalog_character,

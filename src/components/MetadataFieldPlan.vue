@@ -99,7 +99,10 @@ function order(field: MetadataField) {
                   :enabled="enabled"
                   :disabled="disabled"
                   :label="field.label"
-                  @change="emit('change', field.key, $event)"
+                  :labels="providerLabels"
+                  @change="
+                    emit('change', field.key, $event as MetadataProvider[])
+                  "
                 />
                 <p v-else class="field-empty">
                   {{

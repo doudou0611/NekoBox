@@ -1,6 +1,7 @@
 {
   "id": "fixture-game",
   "title": "星海的回声",
+  "manual_title": true,
   "title_zh": "星海的回声",
   "title_ja": null,
   "title_en": "Echoes of the Stars",

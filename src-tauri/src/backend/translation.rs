@@ -1132,6 +1132,14 @@ mod tests {
     #[test]
     fn saved_translation_is_visible_without_auto_translation_and_source_order_still_applies() {
         with_backend(|backend| {
+            app_settings::save(
+                backend,
+                app_settings::Settings {
+                    primary_title_language: app_settings::TitleLanguage::Chinese,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
             let request = import(
                 backend,
                 &[

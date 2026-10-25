@@ -593,6 +593,7 @@ fn batch_settings_are_snapshotted_even_after_global_reordering() {
     }
     metadata_sources::save(&f.backend, initial.clone()).unwrap();
     let started = begin_batch(&f.backend).unwrap();
+    let expected = initial.enabled();
     let mut changed = initial;
     changed.sources.reverse();
     changed.sources[1].enabled = false;
@@ -601,7 +602,7 @@ fn batch_settings_are_snapshotted_even_after_global_reordering() {
         batch_config(&f.backend, &started.batch_id)
             .unwrap()
             .enabled(),
-        vec!["hikarinagi", "bangumi", "vndb", "ymgal", "kun"]
+        expected
     );
     assert_eq!(
         metadata_sources::get(&f.backend).unwrap().enabled(),
@@ -778,7 +779,7 @@ fn all_catalog_sources_can_prepare_and_commit_manual_and_automatic_imports() {
                     provider,
                     &request.remote_id,
                     &[
-                        ("title".into(), "作品资料".into()),
+                        ("title_ja".into(), "作品资料".into()),
                         ("description_zh".into(), "完整中文简介".into()),
                         ("cover_path".into(), cover),
                     ],

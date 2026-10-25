@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LandscapeArtwork from './LandscapeArtwork.vue';
 import type { DetailArtwork } from '../composables/useDetailArtwork';
 defineProps<{ artwork?: DetailArtwork; portrait: string; settled: boolean }>();
 </script>
@@ -13,17 +14,16 @@ defineProps<{ artwork?: DetailArtwork; portrait: string; settled: boolean }>();
         :data-detail-artwork="artwork.game_id"
         :style="{ '--detail-art-aspect': artwork.aspect }"
       >
-        <img :src="artwork.source" class="detail-cover-ambient" alt="" />
-        <img
+        <LandscapeArtwork
           v-if="artwork.landscape"
-          :src="artwork.source"
-          class="detail-cover-sharp"
-          alt=""
+          :game-id="artwork.game_id"
+          :source="artwork.source"
+          :aspect="artwork.aspect"
         />
+        <img v-else :src="artwork.source" class="detail-cover-ambient" alt="" />
       </div>
     </Transition>
     <div class="detail-cover-shade" />
-    <div class="detail-cover-edge" />
     <Transition name="detail-cover-frame">
       <div
         v-if="settled && portrait && !artwork?.landscape"
@@ -67,22 +67,7 @@ defineProps<{ artwork?: DetailArtwork; portrait: string; settled: boolean }>();
   filter: blur(28px) saturate(0.85);
   opacity: 0.6;
 }
-.detail-cover-sharp {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  translate: 0 -50%;
-  width: min(100cqw, calc(100cqh * var(--detail-art-aspect)));
-  height: min(100cqh, calc(100cqw / var(--detail-art-aspect)));
-  object-fit: contain;
-  object-position: right center;
-  mask-image:
-    linear-gradient(90deg, transparent, #000 12%, #000 96%, transparent),
-    linear-gradient(transparent, #000 4%, #000 90%, transparent);
-  mask-composite: intersect;
-}
-.detail-cover-shade,
-.detail-cover-edge {
+.detail-cover-shade {
   position: absolute;
   inset: 0;
 }
@@ -96,10 +81,6 @@ defineProps<{ artwork?: DetailArtwork; portrait: string; settled: boolean }>();
       transparent
     ),
     linear-gradient(0deg, var(--surface), transparent 70%);
-}
-.detail-cover-edge {
-  box-shadow: inset 0 0 65px 5px
-    color-mix(in srgb, var(--surface) 75%, transparent);
 }
 .detail-cover-keepsake {
   position: absolute;
@@ -166,11 +147,9 @@ defineProps<{ artwork?: DetailArtwork; portrait: string; settled: boolean }>();
 @keyframes detail-cover-reveal {
   from {
     opacity: 0;
-    transform: scale(1.025);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

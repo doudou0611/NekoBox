@@ -3,6 +3,10 @@ import { api, desktop } from './library';
 import { DEFAULT_SETTINGS, type AppSettings } from '../types/settings';
 import { DEFAULT_TYPOGRAPHY } from '../types/fonts';
 import { titlePreferences } from '../services/titlePreferences';
+import {
+  normalizeComposition,
+  type ArtworkComposition,
+} from '../services/artworkComposition';
 
 function normalized(value: Partial<AppSettings>): AppSettings {
   return {
@@ -13,6 +17,11 @@ function normalized(value: Partial<AppSettings>): AppSettings {
         ? 'home'
         : (value.startup_page ?? DEFAULT_SETTINGS.startup_page),
     detail_layout: value.detail_layout === 'cover' ? 'cover' : 'poster',
+    artwork_compositions: Object.fromEntries(
+      Object.entries(value.artwork_compositions ?? {}).map(
+        ([id, composition]) => [id, normalizeComposition(composition)],
+      ),
+    ),
     typography: { ...DEFAULT_TYPOGRAPHY, ...value.typography },
   };
 }
@@ -49,11 +58,29 @@ export async function saveAppSettings(
   value: AppSettings,
   keys: (keyof AppSettings)[] = Object.keys(value) as (keyof AppSettings)[],
 ) {
+  return queueSettings((current) => {
+    const next = { ...current };
+    for (const key of keys) Object.assign(next, { [key]: value[key] });
+    return next;
+  });
+}
+export async function saveArtworkComposition(
+  id: string,
+  value?: ArtworkComposition,
+) {
+  await loadAppSettings();
+  return queueSettings((current) => {
+    const compositions = { ...current.artwork_compositions };
+    if (value) compositions[id] = normalizeComposition(value);
+    else delete compositions[id];
+    return { ...current, artwork_compositions: compositions };
+  });
+}
+function queueSettings(update: (current: AppSettings) => AppSettings) {
   const operation = saving
     .catch(() => {})
     .then(async () => {
-      const next = { ...appSettings.value };
-      for (const key of keys) Object.assign(next, { [key]: value[key] });
+      const next = update(appSettings.value);
       const saved = desktop
         ? await api('save_app_settings', next)
         : JSON.parse(JSON.stringify(next));

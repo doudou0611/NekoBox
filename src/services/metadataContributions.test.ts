@@ -261,4 +261,21 @@ describe('cached landscape contribution', () => {
         ?.fields.some((field) => field.key === 'background_art'),
     ).toBe(false);
   });
+  it('identifies PotatoVN backgrounds by their VNDB key without claiming portrait metadata', () => {
+    expect(
+      mergedMetadataSources(undefined, [], {
+        path: 'covers/banner.png',
+        provider: 'potatovn',
+        source_url: 'https://statics.potatovn.net/banner/v31813.png',
+      }),
+    ).toMatchObject([
+      {
+        provider: 'potatovn',
+        label: 'PotatoVN',
+        remote: 'v31813',
+        mark: 'PV',
+        fields: [{ key: 'background_art', adopted: true }],
+      },
+    ]);
+  });
 });

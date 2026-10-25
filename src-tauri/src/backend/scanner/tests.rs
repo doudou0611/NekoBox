@@ -639,6 +639,63 @@ fn vndb_match_persists_field_provenance_and_aliases() {
 }
 
 #[test]
+fn automatic_scanning_routes_kun_to_its_catalog_and_preserves_ambiguous_matches_for_review() {
+    let f = Fixture::new();
+    let detail = manual_import(
+        &f.backend,
+        &ImportGameRequest {
+            directory: f.game("Kanon").to_str().unwrap().into(),
+            title: "Kanon".into(),
+            game_id: None,
+            skip_metadata: true,
+        },
+    )
+    .unwrap();
+    let mut config = metadata_sources::Config::default();
+    for source in &mut config.sources {
+        source.enabled = source.provider == "kun";
+    }
+    metadata_sources::save(&f.backend, config).unwrap();
+    let raw = serde_json::json!({"object":"list", "items":[
+        {"id":"1","medium":"galgame","display_name":"Kanon"},
+        {"id":"2","medium":"galgame","display_name":"Kanon"}
+    ]})
+    .to_string();
+    f.backend
+        .database()
+        .unwrap()
+        .save_metadata_cache(
+            "kun",
+            "works:titles:Kanon",
+            Some(&raw),
+            "success",
+            None,
+            &now(),
+        )
+        .unwrap();
+    automatic_metadata_match(&f.backend, &detail.summary.id, "Kanon").unwrap();
+    let pending: Vec<crate::domain::models::MetadataCandidate> = f
+        .backend
+        .database()
+        .unwrap()
+        .setting(&format!("metadata.candidates.{}", detail.summary.id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.len(), 2);
+    assert!(pending
+        .iter()
+        .all(|candidate| candidate.provider == "kun" && candidate.cached));
+    assert!(f
+        .backend
+        .database()
+        .unwrap()
+        .get_game(&detail.summary.id)
+        .unwrap()
+        .metadata
+        .is_empty());
+}
+
+#[test]
 fn cached_exact_vndb_match_is_applied_automatically() {
     let f = Fixture::new();
     let game = manual_import(
@@ -682,7 +739,12 @@ fn cached_exact_vndb_match_is_applied_automatically() {
         crate::domain::protocol::MetadataStatus::LocalOnly
     );
     let mut sources = metadata_sources::Config::default();
-    sources.sources[2].enabled = true;
+    sources
+        .sources
+        .iter_mut()
+        .find(|s| s.provider == "vndb")
+        .unwrap()
+        .enabled = true;
     metadata_sources::save(&f.backend, sources).unwrap();
     automatic_metadata_match(&f.backend, &game.summary.id, "Kanon").unwrap();
     let detail = f

@@ -12,6 +12,7 @@ mod installation_versions;
 mod library;
 mod metadata;
 mod migrations;
+mod network_paths;
 mod personal;
 mod playtime;
 pub(crate) mod prepared_import;
@@ -88,6 +89,7 @@ impl Database {
         game: &str,
         language: crate::backend::app_settings::TitleLanguage,
     ) -> Result<()> {
+        metadata::preserve_legacy_title(&self.connection, game)?;
         let title = metadata::projected_title(&self.connection, game, language)?;
         self.connection.execute(
             "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3",
@@ -108,6 +110,7 @@ impl Database {
             rows
         };
         for game in games {
+            metadata::preserve_legacy_title(&transaction, &game)?;
             let title = metadata::projected_title(&transaction, &game, language)?;
             transaction.execute(
                 "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3 AND title<>?1",

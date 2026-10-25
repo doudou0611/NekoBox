@@ -97,6 +97,30 @@ pub(crate) fn manual_title(
         |row| row.get(0),
     )
 }
+
+/// Older libraries could store a custom display name without a manual metadata
+/// row. Recover its ownership before re-projecting, rather than losing it to a scrape.
+pub(super) fn preserve_legacy_title(
+    connection: &rusqlite::Connection,
+    game: &str,
+) -> rusqlite::Result<()> {
+    let title: Option<String> = connection.query_row(
+        "SELECT g.title FROM games g WHERE g.id=?1
+         AND g.title IS NOT g.title_ja AND g.title IS NOT g.title_zh AND g.title IS NOT g.title_en
+         AND NOT EXISTS(SELECT 1 FROM settings WHERE key='metadata.generated_title.'||g.id AND value_json='true')
+         AND NOT EXISTS(SELECT 1 FROM metadata_records WHERE game_id=g.id AND provider='manual' AND field_name='title' AND is_user_edited=1)
+         AND NOT EXISTS(SELECT 1 FROM metadata_records WHERE game_id=g.id AND field_name IN ('title','title_ja','title_zh','title_en','title_alt','title_zh_translation') AND json_extract(value_json,'$')=g.title)
+         AND NOT EXISTS(SELECT 1 FROM game_installations WHERE game_id=g.id AND (folder_name=g.title OR product_name=g.title))",
+        [game], |row| row.get(0),
+    ).optional()?;
+    if let Some(title) = title {
+        connection.execute(
+            "INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited,fetched_at) VALUES(?1,?2,'manual','title',?3,1,?4) ON CONFLICT(game_id,provider,field_name) DO NOTHING",
+            params![backend::id(), game, serde_json::Value::String(title).to_string(), backend::now()],
+        )?;
+    }
+    Ok(())
+}
 // `games.title` is the stable display projection. Metadata refreshes can only
 // replace title lanes through their explicit source order, while title-language
 // preferences change this one column so every backend query follows the choice.
@@ -330,6 +354,7 @@ pub(super) fn merge(
     new: &Projection,
     automatic_description: bool,
 ) -> Result<()> {
+    preserve_legacy_title(tx, game)?;
     let title_projectable = !manual_title(tx, game)?;
     for column in COLUMNS {
         let value = before.get(column).cloned().flatten();

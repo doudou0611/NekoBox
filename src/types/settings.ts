@@ -1,4 +1,5 @@
 import type { PaletteId } from '../preview/palettes';
+import type { ArtworkComposition } from '../services/artworkComposition';
 import { DEFAULT_TYPOGRAPHY, type Typography } from './fonts';
 export const TITLE_LANGUAGES = ['japanese', 'chinese', 'english'] as const;
 export type TitleLanguage = (typeof TITLE_LANGUAGES)[number];
@@ -10,6 +11,7 @@ export interface AppSettings {
   glass_enabled: boolean;
   startup_page: 'home' | 'games' | 'immersive' | 'showroom';
   detail_layout: 'poster' | 'cover';
+  artwork_compositions: Record<string, ArtworkComposition>;
   close_behavior: 'ask' | 'tray' | 'exit';
   typography: Typography;
   gallery_columns: number;
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   glass_enabled: true,
   startup_page: 'home',
   detail_layout: 'poster',
+  artwork_compositions: {},
   close_behavior: 'ask',
   typography: { ...DEFAULT_TYPOGRAPHY },
   gallery_columns: 5,

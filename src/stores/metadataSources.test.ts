@@ -48,7 +48,11 @@ it('other sources can still be enabled while refusing to turn off every source',
     scraper: 'mixed',
     field_orders: {},
     source_timeouts: {},
-    background_art: { cache_on_scrape: true, sources: ['steam', 'kun'] },
+    background_art: {
+      version: 2,
+      cache_on_scrape: true,
+      sources: ['potatovn', 'steam', 'kun'],
+    },
   });
   await expect(
     store.saveMetadataSources(
@@ -108,6 +112,7 @@ it('background policy preserves explicit offline/disabled choices and clones its
   });
   await store.loadMetadataSources();
   expect(store.metadataConfig().background_art).toEqual({
+    version: 2,
     cache_on_scrape: false,
     sources: [],
   });
@@ -118,7 +123,7 @@ it('background policy preserves explicit offline/disabled choices and clones its
   expect(mock.api).toHaveBeenLastCalledWith(
     'save_metadata_sources',
     expect.objectContaining({
-      background_art: { cache_on_scrape: false, sources: [] },
+      background_art: { version: 2, cache_on_scrape: false, sources: [] },
     }),
   );
   const copy = store.metadataConfig();

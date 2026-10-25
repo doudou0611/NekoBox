@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { providerLabels } from '../services/metadataPolicy';
-import type { MetadataProvider } from '../services/metadataScraper';
 const props = defineProps<{
-  order: MetadataProvider[];
-  available: MetadataProvider[];
-  enabled?: MetadataProvider[];
+  order: string[];
+  available: string[];
+  enabled?: string[];
   disabled?: boolean;
   label: string;
+  labels: Record<string, string>;
 }>();
-const emit = defineEmits<{ change: [MetadataProvider[]] }>();
-const dragging = ref<MetadataProvider | null>(null);
-const target = ref<MetadataProvider | null>(null);
+const emit = defineEmits<{ change: [string[]] }>();
+const dragging = ref<string | null>(null);
+const target = ref<string | null>(null);
 const remaining = computed(() =>
   props.available.filter((p) => !props.order.includes(p)),
 );
-function reorder(source: MetadataProvider, index: number) {
+function reorder(source: string, index: number) {
   if (props.disabled) return;
   const order = props.order.filter((p) => p !== source);
   order.splice(index, 0, source);
@@ -31,7 +30,7 @@ function move(event: PointerEvent) {
     row.closest('.source-order-editor') ===
       (event.currentTarget as HTMLElement).closest('.source-order-editor')
   )
-    target.value = row.dataset.orderProvider as MetadataProvider;
+    target.value = row.dataset.orderProvider as string;
 }
 function finish(event: PointerEvent) {
   if (dragging.value && target.value)
@@ -42,7 +41,7 @@ function finish(event: PointerEvent) {
   dragging.value = null;
   target.value = null;
 }
-function start(event: PointerEvent, source: MetadataProvider) {
+function start(event: PointerEvent, source: string) {
   if (props.disabled || event.button !== 0) return;
   event.preventDefault();
   dragging.value = source;
@@ -71,7 +70,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
         <button
           type="button"
           class="chain-handle"
-          :aria-label="`拖动 ${providerLabels[source]} 排序`"
+          :aria-label="`拖动 ${labels[source]} 排序`"
           :disabled="disabled"
           @pointerdown="start($event, source)"
           @pointermove="move"
@@ -89,7 +88,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
         </button>
         <span class="chain-rank">{{ index + 1 }}</span
         ><span class="chain-label"
-          >{{ providerLabels[source]
+          >{{ labels[source]
           }}<small v-if="enabled && !enabled.includes(source)"
             >未启用</small
           ></span
@@ -97,7 +96,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
         <div class="chain-actions">
           <button
             type="button"
-            :aria-label="`${label}：${providerLabels[source]} 上移`"
+            :aria-label="`${label}：${labels[source]} 上移`"
             :disabled="disabled || index === 0"
             @click="reorder(source, index - 1)"
           >
@@ -105,7 +104,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
           </button>
           <button
             type="button"
-            :aria-label="`${label}：${providerLabels[source]} 下移`"
+            :aria-label="`${label}：${labels[source]} 下移`"
             :disabled="disabled || index === order.length - 1"
             @click="reorder(source, index + 1)"
           >
@@ -113,7 +112,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
           </button>
           <button
             type="button"
-            :aria-label="`${label}：移除 ${providerLabels[source]}`"
+            :aria-label="`${label}：移除 ${labels[source]}`"
             :disabled="disabled"
             @click="
               emit(
@@ -140,7 +139,7 @@ function start(event: PointerEvent, source: MetadataProvider) {
         :disabled="disabled"
         @click="emit('change', [...order, source])"
       >
-        ＋ {{ providerLabels[source] }}
+        ＋ {{ labels[source] }}
       </button>
     </div>
   </div>

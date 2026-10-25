@@ -94,6 +94,7 @@ function keepFocus(event: KeyboardEvent) {
 </template>
 <style scoped>
 .startup-loading {
+  --startup-backdrop: blur(24px) saturate(0.85);
   position: fixed;
   inset: 0;
   z-index: 100000;
@@ -102,10 +103,16 @@ function keepFocus(event: KeyboardEvent) {
   overflow: hidden;
   isolation: isolate;
   color: var(--text);
-  background: color-mix(in srgb, var(--surface) 76%, transparent);
-  backdrop-filter: blur(24px) saturate(0.85);
-  -webkit-backdrop-filter: blur(24px) saturate(0.85);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  backdrop-filter: var(--startup-backdrop);
+  -webkit-backdrop-filter: var(--startup-backdrop);
   outline: none;
+}
+/* Native desktop material blurs the desktop, not the app beneath this scrim.
+   Keep this temporary startup layer blurred even under blanket material rules. */
+:global(#startup-loading-host .startup-loading) {
+  backdrop-filter: var(--startup-backdrop) !important;
+  -webkit-backdrop-filter: var(--startup-backdrop) !important;
 }
 .startup-halo {
   position: absolute;
@@ -224,6 +231,7 @@ function keepFocus(event: KeyboardEvent) {
     transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .startup-reveal-leave-to {
+  --startup-backdrop: blur(0) saturate(1);
   opacity: 0;
   backdrop-filter: blur(0) saturate(1);
   -webkit-backdrop-filter: blur(0) saturate(1);

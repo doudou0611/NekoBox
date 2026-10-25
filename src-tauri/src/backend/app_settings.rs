@@ -48,6 +48,45 @@ impl Typography {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomArtwork {
+    pub path: String,
+    pub aspect: f64,
+}
+impl CustomArtwork {
+    fn valid(&self) -> bool {
+        let hash = self
+            .path
+            .strip_prefix("covers/")
+            .and_then(|path| path.strip_suffix(".png"));
+        hash.is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()))
+            && self.aspect.is_finite()
+            && (0.1..=10.0).contains(&self.aspect)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArtworkComposition {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+    pub fit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<CustomArtwork>,
+}
+impl Default for ArtworkComposition {
+    fn default() -> Self {
+        Self {
+            x: 100.0,
+            y: 50.0,
+            zoom: 1.0,
+            fit: "height".into(),
+            image: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: String,
@@ -57,6 +96,7 @@ pub struct Settings {
     pub glass_enabled: bool,
     pub startup_page: String,
     pub detail_layout: String,
+    pub artwork_compositions: std::collections::BTreeMap<String, ArtworkComposition>,
     pub close_behavior: String,
     pub typography: Typography,
     pub gallery_columns: usize,
@@ -85,6 +125,7 @@ impl Default for Settings {
             glass_enabled: true,
             startup_page: "home".into(),
             detail_layout: "poster".into(),
+            artwork_compositions: Default::default(),
             close_behavior: "ask".into(),
             typography: Typography::default(),
             gallery_columns: 5,
@@ -108,6 +149,23 @@ impl Default for Settings {
 impl Settings {
     pub fn validate(&self) -> Result<()> {
         self.typography.validate()?;
+        if self.artwork_compositions.len() > 10000
+            || self.artwork_compositions.iter().any(|(id, value)| {
+                id.is_empty()
+                    || id.len() > 200
+                    || !value.x.is_finite()
+                    || !value.y.is_finite()
+                    || !value.zoom.is_finite()
+                    || !(0.0..=100.0).contains(&value.x)
+                    || !(0.0..=100.0).contains(&value.y)
+                    || !(1.0..=2.0).contains(&value.zoom)
+                    || !["height", "width", "contain", "cover", "stretch"]
+                        .contains(&value.fit.as_str())
+                    || value.image.as_ref().is_some_and(|image| !image.valid())
+            })
+        {
+            return Err(invalid("背景构图设置无效。"));
+        }
         if self.gallery_sort.len() > 1024
             || self.gallery_sort.iter().any(|(scope, mode)| {
                 scope.is_empty()
@@ -297,6 +355,120 @@ mod tests {
         legacy.detail_layout = "unknown".into();
         assert!(legacy.validate().is_err());
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn artwork_fits_survive_reopen_and_legacy_settings_keep_height_fit() {
+        let legacy: ArtworkComposition =
+            serde_json::from_str(r#"{"x":25,"y":75,"zoom":1.3}"#).unwrap();
+        assert_eq!(legacy.fit, "height");
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        let mut settings = Settings::default();
+        for fit in ["height", "width", "contain", "cover", "stretch"] {
+            settings.artwork_compositions.insert(
+                fit.into(),
+                ArtworkComposition {
+                    fit: fit.into(),
+                    ..legacy.clone()
+                },
+            );
+        }
+        save(&b, settings.clone()).unwrap();
+        drop(b);
+        let b = Backend::open(root.join("data")).unwrap();
+        let stored = get(&b).unwrap();
+        for (id, composition) in &stored.artwork_compositions {
+            assert_eq!(&composition.fit, id);
+            assert_eq!(composition.x, 25.0);
+        }
+        settings.artwork_compositions.get_mut("height").unwrap().fit = "unsupported".into();
+        assert!(settings.validate().is_err());
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn artwork_compositions_survive_reopen_and_reject_invalid_geometry() {
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        let mut settings: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(settings.artwork_compositions.is_empty());
+        settings.artwork_compositions.insert(
+            "game-a".into(),
+            ArtworkComposition {
+                x: 0.0,
+                y: 75.0,
+                zoom: 1.4,
+                ..Default::default()
+            },
+        );
+        settings
+            .artwork_compositions
+            .insert("game-b".into(), ArtworkComposition::default());
+        save(&b, settings.clone()).unwrap();
+        drop(b);
+        let b = Backend::open(root.join("data")).unwrap();
+        let stored = get(&b).unwrap();
+        assert_eq!(stored.artwork_compositions["game-a"].zoom, 1.4);
+        assert_eq!(stored.artwork_compositions["game-a"].x, 0.0);
+        assert_eq!(stored.artwork_compositions["game-b"].x, 100.0);
+        assert_eq!(stored.theme, "dark");
+        for invalid in [-1.0, 0.5, 2.1, f64::NAN, f64::INFINITY] {
+            settings
+                .artwork_compositions
+                .get_mut("game-a")
+                .unwrap()
+                .zoom = invalid;
+            assert!(settings.validate().is_err());
+        }
+        settings
+            .artwork_compositions
+            .get_mut("game-a")
+            .unwrap()
+            .zoom = 1.0;
+        settings.artwork_compositions.get_mut("game-a").unwrap().x = 101.0;
+        assert!(settings.validate().is_err());
+        settings.artwork_compositions.remove("game-a");
+        save(&b, settings).unwrap();
+        assert!(!get(&b).unwrap().artwork_compositions.contains_key("game-a"));
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn custom_artwork_settings_only_accept_local_cache_receipts() {
+        let mut settings = Settings::default();
+        for path in [
+            "/private/file.png",
+            "covers/../file.png",
+            "https://example.com/image.png",
+            "covers/not-a-hash.png",
+        ] {
+            settings.artwork_compositions.insert(
+                "a".into(),
+                ArtworkComposition {
+                    image: Some(CustomArtwork {
+                        path: path.into(),
+                        aspect: 1.7,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert!(settings.validate().is_err());
+        }
+        let image = CustomArtwork {
+            path: format!("covers/{}.png", "a".repeat(64)),
+            aspect: 1.7,
+        };
+        settings.artwork_compositions.get_mut("a").unwrap().image = Some(image);
+        assert!(settings.validate().is_ok());
+        settings
+            .artwork_compositions
+            .get_mut("a")
+            .unwrap()
+            .image
+            .as_mut()
+            .unwrap()
+            .aspect = f64::NAN;
+        assert!(settings.validate().is_err());
     }
     #[test]
     fn immersive_startup_page_survives_reopen() {

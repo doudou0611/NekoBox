@@ -19,6 +19,33 @@
   gap: 20px;
   transition: inset 700ms var(--showroom-ease);
 }
+.showroom-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 320px;
+  flex-shrink: 0;
+}
+.showroom-page .showroom-header-actions > .showroom-mode {
+  box-sizing: border-box;
+  width: 148px;
+  height: 42px;
+  min-height: 42px;
+  flex: 0 0 148px;
+  justify-content: center;
+  padding: 8px 12px;
+  font-size: 12px;
+  gap: 8px;
+}
+.showroom-page .showroom-header-actions > .artwork-compose-button {
+  width: 42px;
+  height: 42px;
+  min-height: 42px;
+  flex: 0 0 42px;
+  padding: 0;
+}
 .showroom-heading {
   display: flex;
   align-items: center;
@@ -71,6 +98,7 @@
   color: var(--muted);
 }
 .showroom-scene {
+  container: showcase-scene / size;
   position: absolute;
   inset: 112px 36px 252px;
   overflow: hidden;
@@ -128,47 +156,6 @@
   filter: none;
   transform: none;
 }
-/* The ambient copy fills the canvas; the sharp copy keeps the whole composition.
-   Both modes anchor the composition at the right edge while resizing. */
-.showroom-backdrop-image {
-  position: absolute;
-  inset: -32px;
-  width: calc(100% + 64px);
-  height: calc(100% + 64px);
-  max-width: none;
-  object-fit: cover;
-  object-position: right center;
-  filter: blur(24px) saturate(0.8);
-  opacity: 0.72;
-}
-.showroom-art-layer.is-landscape:not(.is-soft) .showroom-scene-image,
-.showroom-art-layer.is-landscape:not(.is-soft) .showroom-blur-image {
-  inset: 50% 0 auto auto;
-  translate: 0 -50%;
-  width: min(100cqw, calc(100cqh * var(--showroom-image-aspect, 1.777778)));
-  height: min(100cqh, calc(100cqw / var(--showroom-image-aspect, 1.777778)));
-  object-fit: contain;
-  object-position: right center;
-  mask-image:
-    linear-gradient(90deg, transparent, #000 8%, #000 98%, transparent),
-    linear-gradient(transparent, #000 4%, #000 94%, transparent);
-  mask-composite: intersect;
-}
-.showroom-bottom-blur {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  mask-image: linear-gradient(to bottom, transparent 48%, #000 85%);
-}
-.showroom-bottom-blur--deep {
-  mask-image: linear-gradient(to bottom, transparent 68%, #000 98%);
-}
-.showroom-blur-image {
-  filter: blur(8px);
-}
-.showroom-bottom-blur--deep .showroom-blur-image {
-  filter: blur(22px);
-}
 .showroom-bottom-fade {
   position: absolute;
   inset: 0;
@@ -190,41 +177,6 @@
   border-radius: 0;
   border-color: transparent;
   box-shadow: none;
-}
-.showroom-edge-blur {
-  position: absolute;
-  inset: 0;
-  mask-image:
-    linear-gradient(90deg, #000, transparent 10%, transparent 90%, #000),
-    linear-gradient(#000, transparent 12%, transparent 84%, #000);
-  transition: opacity 650ms ease;
-}
-.showroom-edge-blur .showroom-blur-image {
-  filter: blur(18px);
-}
-.showroom-edge-wash {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--showroom-paper) 25%, transparent),
-      transparent 8%,
-      transparent 92%,
-      color-mix(in srgb, var(--showroom-paper) 25%, transparent)
-    ),
-    linear-gradient(
-      color-mix(in srgb, var(--showroom-paper) 20%, transparent),
-      transparent 12%,
-      transparent 85%,
-      color-mix(in srgb, var(--showroom-paper) 22%, transparent)
-    );
-  transition: opacity 650ms ease;
-}
-.showroom-page.is-immersive .showroom-edge-blur,
-.showroom-page.is-immersive .showroom-edge-wash {
-  opacity: 0;
 }
 .showroom-wash {
   background:
@@ -304,7 +256,7 @@
 }
 .showroom-copy h2 {
   font-family: var(--font-display);
-  font-size: calc(clamp(29px, 3.4vw, 52px) * var(--font-scale, 1));
+  font-size: calc(clamp(28px, min(3.4vw, 9cqh), 52px) * var(--font-scale, 1));
   font-weight: var(--title-weight, 500);
   line-height: 1.35;
   letter-spacing: 0.035em;
@@ -444,7 +396,7 @@
 .showroom-scene-caption {
   position: absolute;
   bottom: 20px;
-  right: 28px;
+  right: 82px;
   font-size: 8px;
   letter-spacing: 0.2em;
   color: var(--muted);
@@ -723,8 +675,9 @@
   --showcase-shelf-space: 236px;
 }
 .showroom-mount.is-embedded {
+  /* Width sets the composition; viewport height keeps short windows usable. */
   --showcase-height: calc(
-    clamp(400px, 48cqw, 640px) + var(--showcase-shelf-space)
+    clamp(320px, 16cqw + 46svh - 140px, 640px) + var(--showcase-shelf-space)
   );
   height: var(--showcase-height);
   min-height: 0;
@@ -743,6 +696,16 @@
 }
 .showroom-page.is-morphing .showroom-scene,
 .showroom-page.is-morphing .showroom-shelf {
+  transition: none;
+}
+.showroom-page.is-resizing
+  :is(
+    .showroom-header,
+    .showroom-scene,
+    .showroom-copy,
+    .showroom-shelf,
+    .showroom-portrait
+  ) {
   transition: none;
 }
 .showroom-frame-enter-active,
@@ -1018,7 +981,41 @@
     font-size: calc(34px * var(--font-scale, 1));
   }
 }
+@media (max-height: 800px) {
+  .showroom-page.is-immersive .showroom-copy {
+    top: 42%;
+    transform: translateY(-50%);
+  }
+  .showroom-page.is-immersive .showroom-copy h2 {
+    font-size: calc(clamp(28px, min(4.2vw, 5svh), 40px) * var(--font-scale, 1));
+    -webkit-line-clamp: 2;
+  }
+  .showroom-page.is-immersive .showroom-tags,
+  .showroom-page.is-immersive .showroom-playtime {
+    display: none;
+  }
+  .showroom-page.is-immersive .showroom-kicker {
+    margin-bottom: 10px;
+  }
+  .showroom-page.is-immersive .showroom-actions {
+    margin-top: 16px;
+  }
+}
 @media (max-height: 700px) {
+  .showroom-mount.is-embedded,
+  .showroom-page.is-embedded {
+    --showcase-shelf-space: 212px;
+  }
+  .showroom-page.is-embedded:not(.is-immersive) .showroom-tile-cover {
+    height: 96px;
+  }
+  .showroom-page.is-embedded:not(.is-immersive) .showroom-tile {
+    width: 73px;
+    flex-basis: 73px;
+  }
+  .showroom-page.is-embedded:not(.is-immersive) .showroom-rail {
+    min-height: 130px;
+  }
   .showroom-page.is-immersive .showroom-tile-cover {
     height: 90px;
   }
@@ -1029,24 +1026,31 @@
   .showroom-page.is-immersive .showroom-rail {
     min-height: 120px;
   }
-  .showroom-page.is-immersive .showroom-copy {
-    top: 42%;
-  }
   .showroom-page.is-immersive .showroom-copy h2 {
     font-size: calc(32px * var(--font-scale, 1));
   }
-  .showroom-page.is-immersive .showroom-kicker {
-    margin-bottom: 10px;
-  }
-  .showroom-page.is-immersive .showroom-tags,
-  .showroom-page.is-immersive .showroom-playtime {
-    display: none;
-  }
-  .showroom-page.is-immersive .showroom-actions {
-    margin-top: 16px;
-  }
   .showroom-page.is-immersive .showroom-edition {
     top: 83px;
+  }
+}
+@container showcase-scene (max-height: 440px) {
+  .showroom-page:not(.is-immersive) .showroom-copy {
+    top: 54%;
+    transform: translateY(-50%);
+  }
+  .showroom-page:not(.is-immersive) .showroom-copy h2 {
+    -webkit-line-clamp: 2;
+    margin-bottom: 12px;
+  }
+  .showroom-page:not(.is-immersive) .showroom-kicker {
+    margin-bottom: 10px;
+  }
+  .showroom-page:not(.is-immersive) .showroom-actions {
+    margin-top: 18px;
+  }
+  .showroom-page:not(.is-immersive)
+    :is(.showroom-tags, .showroom-playtime, .showroom-scene-caption) {
+    display: none;
   }
 }
 @container showroom (max-width: 760px) {

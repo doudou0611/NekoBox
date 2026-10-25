@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
+import MetadataSourceOrder from './MetadataSourceOrder.vue';
 import {
   normalizeBackgroundArt,
+  backgroundSourceLabels,
   type BackgroundArtPolicy,
 } from '../services/metadataPolicy';
 const props = defineProps<{
@@ -13,7 +15,8 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [BackgroundArtPolicy] }>();
 const open = ref(false);
 const policy = computed(() => normalizeBackgroundArt(props.policy));
-const sourceLabels = { steam: 'Steam', kun: '鲲 Galgame' };
+const sourceLabels = backgroundSourceLabels;
+const sourceList = Object.keys(backgroundSourceLabels);
 const summary = computed(() =>
   policy.value.sources.length
     ? policy.value.sources.map((source) => sourceLabels[source]).join(' → ')
@@ -55,27 +58,20 @@ function change(value: Partial<BackgroundArtPolicy>) {
     <div class="background-field-expand" :inert="!open">
       <div>
         <div class="background-field-editor">
-          <p>用于首页与沉浸模式，与上方游戏库封面分别保存。</p>
-          <label class="background-source-choice"
-            >横版封面来源<select
-              aria-label="横版封面来源"
-              :value="policy.sources.join(',')"
+          <p>用于首页、沉浸模式与封面详情页，与上方游戏库封面分别保存。</p>
+          <div class="background-source-choice">
+            <span>横版封面来源</span>
+            <MetadataSourceOrder
+              :order="policy.sources"
+              :available="sourceList"
               :disabled="disabled"
+              label="横版封面"
+              :labels="sourceLabels"
               @change="
-                change({
-                  sources: ($event.target as HTMLSelectElement).value
-                    .split(',')
-                    .filter(Boolean) as BackgroundArtPolicy['sources'],
-                })
+                change({ sources: $event as BackgroundArtPolicy['sources'] })
               "
-            >
-              <option value="steam,kun">Steam → 鲲 Galgame</option>
-              <option value="kun,steam">鲲 Galgame → Steam</option>
-              <option value="steam">仅 Steam</option>
-              <option value="kun">仅鲲 Galgame</option>
-              <option value="">保留现有横版封面，不联网获取</option>
-            </select></label
-          >
+            />
+          </div>
           <SettingsSwitch
             v-if="!selective"
             :model-value="policy.cache_on_scrape"
@@ -84,7 +80,8 @@ function change(value: Partial<BackgroundArtPolicy>) {
             @update:model-value="change({ cache_on_scrape: $event })"
           />
           <p>
-            开启后在刮削时提前下载；展示时优先使用本地图片，下载失败保留已有横版封面。
+            PotatoVN 使用 Catalog 关联的 VNDB
+            编号获取专用横幅，无图时按顺序尝试下一来源。开启缓存后，刮削时提前下载，展示时优先读取本地图片；下载失败保留已有背景。
           </p>
         </div>
       </div>
@@ -170,23 +167,12 @@ function change(value: Partial<BackgroundArtPolicy>) {
 .background-source-choice {
   display: grid;
   gap: 9px;
-  max-width: 420px;
   color: var(--muted);
   font-size: var(--type-small);
   margin-bottom: 12px;
 }
-.background-source-choice select {
-  font: inherit;
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--surface-hover);
-  padding: 11px 12px;
-  width: 100%;
-  min-width: 0;
-}
 .background-field-heading:focus-visible,
-.background-source-choice select:focus-visible {
+.background-source-choice :deep(button:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }

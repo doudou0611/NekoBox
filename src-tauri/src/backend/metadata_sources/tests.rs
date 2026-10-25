@@ -94,6 +94,10 @@ fn candidate(provider: &str, remote: &str) -> MetadataCandidate {
 // Multi-source scenarios explicitly opt in instead of depending on production defaults.
 fn all_sources() -> Config {
     let mut config = Config::default();
+    // Scenarios below intentionally use this order, independently of new-user defaults.
+    config
+        .sources
+        .sort_by_key(|s| PROVIDERS.iter().position(|p| *p == s.provider).unwrap());
     for source in &mut config.sources {
         source.enabled = !matches!(source.provider.as_str(), "ymgal" | "kun");
     }
@@ -329,7 +333,7 @@ fn default_only_enables_hikarinagi_and_saved_preferences_survive_reopen() {
             .iter()
             .map(|s| s.provider.as_str())
             .collect::<Vec<_>>(),
-        vec!["hikarinagi", "bangumi", "vndb", "ymgal", "kun"]
+        vec!["kun", "hikarinagi", "ymgal", "vndb", "bangumi"]
     );
     assert!(b
         .database()
@@ -366,7 +370,7 @@ fn config_requires_exact_providers_and_one_enabled() {
     assert!(c.validate().is_err());
     c.sources[0].enabled = true;
     assert!(c.validate().is_ok());
-    c.sources[1].provider = "hikarinagi".into();
+    c.sources[0].provider = "hikarinagi".into();
     assert!(c.validate().is_err());
 }
 #[test]

@@ -40,6 +40,7 @@ pub mod personal;
 #[cfg(any(windows, test))]
 mod play_clock;
 pub mod playtime;
+pub(crate) mod potatovn_art;
 pub mod process_monitor;
 pub mod process_selection;
 pub mod release_calendar;

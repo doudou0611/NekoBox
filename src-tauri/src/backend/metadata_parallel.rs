@@ -159,7 +159,7 @@ mod tests {
             let mut config = metadata_sources::Config::default();
             config.sources.iter_mut().for_each(|s| s.enabled = true);
             config.field_orders.insert(
-                "title".into(),
+                "title_ja".into(),
                 vec![
                     "bangumi".into(),
                     "vndb".into(),
@@ -195,7 +195,7 @@ mod tests {
             provider,
             "1",
             &[
-                ("title".into(), format!("{provider} title")),
+                ("title_ja".into(), format!("{provider} title")),
                 ("description".into(), format!("{provider} summary")),
             ],
             &[],

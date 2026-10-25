@@ -65,7 +65,7 @@ pub const EVENTS: [(&str, &str); 6] = [
     ("download_progress", "download:progress"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 159] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 160] = [
     "add_play_session",
     "preview_relocation",
     "confirm_relocation",
@@ -180,6 +180,7 @@ pub const IMPLEMENTED_COMMANDS: [&str; 159] = [
     "get_kun_ratings",
     "get_catalog_story",
     "get_showroom_art",
+    "import_showroom_image",
     "get_release_calendar",
     "get_catalog_reviews",
     "get_catalog_character",

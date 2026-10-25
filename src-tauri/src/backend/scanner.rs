@@ -482,12 +482,7 @@ fn automatic_metadata_match(backend: &Backend, game_id: &str, query: &str) -> Re
             providers: vec![provider.clone()],
             cache: true,
         };
-        let mut found = match provider.as_str() {
-            "bangumi" => bangumi::search_metadata(backend, &request),
-            "hikarinagi" => super::hikarinagi::search(backend, &request),
-            _ => vndb::search(backend, &request),
-        }
-        .unwrap_or_default();
+        let mut found = super::metadata_sources::search_one(backend, &request).unwrap_or_default();
         found.sort_by(|left, right| right.confidence.total_cmp(&left.confidence));
         if let Some(best) = automatic_candidate(&found) {
             let request = crate::domain::requests::ConfirmMetadataMatchRequest {

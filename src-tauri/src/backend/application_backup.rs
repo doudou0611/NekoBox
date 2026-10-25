@@ -406,6 +406,9 @@ fn add(entries: &mut BTreeMap<String, Vec<u8>>, name: String, bytes: Vec<u8>) ->
 fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
     categories(&chosen)?;
     let mut data = b.database()?.export_application_data(&chosen)?;
+    if !selected(&chosen, "covers") {
+        strip_custom_artwork(&mut data)?;
+    }
     let mut attachments = BTreeMap::new();
     let mut current_save_paths = BTreeMap::new();
     // Only referenced content is captured, never the entire application directory.
@@ -450,6 +453,7 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
                 }
             }
         }
+        paths.extend(custom_artwork_paths(&data)?);
         for path in data.collection_covers.values().flatten() {
             paths.insert(path.clone());
         }
@@ -1153,6 +1157,9 @@ pub fn cancel_restore(b: &Backend) -> Result<bool> {
     Ok(true)
 }
 fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<()> {
+    if !selected(chosen, "covers") {
+        strip_custom_artwork(&mut pack.data)?;
+    }
     for (name, bytes) in &pack.attachments {
         if name.starts_with("current-saves/") {
             continue;
@@ -1572,11 +1579,61 @@ pub fn scheduler(b: &Backend) {
     });
 }
 
+fn custom_artwork_paths(data: &Data) -> Result<Vec<String>> {
+    let mut paths = Vec::new();
+    for row in data.tables.get("settings").into_iter().flatten() {
+        if row.get("key").and_then(serde_json::Value::as_str) == Some(app_settings::KEY) {
+            let settings: app_settings::Settings = serde_json::from_str(
+                row.get("value_json")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| invalid("应用偏好无效。"))?,
+            )
+            .map_err(|_| invalid("应用偏好无效。"))?;
+            settings.validate()?;
+            paths.extend(
+                settings
+                    .artwork_compositions
+                    .values()
+                    .filter_map(|c| c.image.as_ref().map(|image| image.path.clone())),
+            );
+        }
+    }
+    Ok(paths)
+}
+fn strip_custom_artwork(data: &mut Data) -> Result<()> {
+    for row in data.tables.get_mut("settings").into_iter().flatten() {
+        if row.get("key").and_then(serde_json::Value::as_str) == Some(app_settings::KEY) {
+            let mut value: app_settings::Settings = serde_json::from_str(
+                row.get("value_json")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| invalid("应用偏好无效。"))?,
+            )
+            .map_err(|_| invalid("应用偏好无效。"))?;
+            for composition in value.artwork_compositions.values_mut() {
+                composition.image = None;
+            }
+            row.insert(
+                "value_json".into(),
+                serde_json::to_string(&value)
+                    .map_err(|_| invalid("应用偏好无效。"))?
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn validate_package_references(
     manifest: &Manifest,
     data: &Data,
     attachments: &BTreeMap<String, Vec<u8>>,
 ) -> Result<()> {
+    if custom_artwork_paths(data)?
+        .iter()
+        .any(|path| !attachments.contains_key(path))
+    {
+        return Err(invalid("自定义背景附件缺失。"));
+    }
     if data
         .collection_covers
         .values()
@@ -2347,6 +2404,70 @@ mod tests {
         drop(db);
         drop(target);
         drop(source);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn custom_artwork_survives_backup_and_respects_omitted_images() {
+        let root = root();
+        let b = Backend::open(root.join("source")).unwrap();
+        let game = b
+            .database()
+            .unwrap()
+            .import_installation(
+                "/fixture/custom-art",
+                "custom",
+                None,
+                crate::domain::protocol::InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        let source = root.join("art.png");
+        image::RgbImage::new(960, 540).save(&source).unwrap();
+        let image = showroom_art::import_image(
+            &b,
+            showroom_art::ImportImage {
+                game_id: game.clone(),
+                path: source.to_string_lossy().into(),
+            },
+        )
+        .unwrap();
+        let mut settings = app_settings::get(&b).unwrap();
+        settings.artwork_compositions.insert(
+            game.clone(),
+            app_settings::ArtworkComposition {
+                image: Some(image.clone()),
+                ..Default::default()
+            },
+        );
+        app_settings::save(&b, settings).unwrap();
+        let chosen = export_categories();
+        let pack = capture(&b, chosen.clone(), "manual").unwrap();
+        assert!(pack.attachments.contains_key(&image.path));
+        let bytes = encode(pack, None).unwrap();
+        let mut recovered = decode(&bytes, None).unwrap();
+        let target = Backend::open(root.join("target")).unwrap();
+        restore_assets(&target, &mut recovered, &chosen).unwrap();
+        target
+            .database()
+            .unwrap()
+            .restore_application_data(&recovered.data, &chosen)
+            .unwrap();
+        assert!(target.data_directory.join(&image.path).exists());
+        assert_eq!(
+            app_settings::get(&target).unwrap().artwork_compositions[&game]
+                .image
+                .as_ref()
+                .unwrap()
+                .path,
+            image.path
+        );
+        let without_images = capture(&b, vec!["settings".into()], "manual").unwrap();
+        assert!(custom_artwork_paths(&without_images.data)
+            .unwrap()
+            .is_empty());
+        drop(target);
+        drop(b);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
@@ -30,14 +31,54 @@ try {
       hash,
       `protected source: ${path}`,
     );
-  for (const theme of ['light', 'dark'])
-    for (const width of [800, 1280, 1920])
+  // Archived after/before images alone cannot validate today's rendering.
+  for (const theme of ['light', 'dark']) {
+    for (const width of [800, 1280, 1920]) {
+      // Match the baseline's initial viewport; resizing can change glyph rasterization.
+      const poster = await browser.newPage({
+        viewport: { width, height: 1000 },
+        reducedMotion: 'reduce',
+      });
+      listen(poster);
+      await poster.goto(`${base}/#/games/demo-shore`);
+      await poster.locator('.detail-page').waitFor();
+      await poster.evaluate(async (theme) => {
+        (await import('/src/stores/library.ts')).preview.theme = theme;
+      }, theme);
+      await poster.waitForTimeout(600);
+      const current = await poster.locator('.detail-page').evaluate((el) => ({
+        text: el.innerText,
+        width: el.getBoundingClientRect().width,
+        height: el.getBoundingClientRect().height,
+      }));
       assert.deepEqual(
-        await readFile(`${evidence}/poster-after-${theme}-${width}.png`),
-        await readFile(`${evidence}/poster-before-${theme}-${width}.png`),
-        `poster pixel regression: ${theme}/${width}`,
+        current,
+        JSON.parse(
+          await readFile(
+            `${evidence}/poster-before-${theme}-${width}.json`,
+            'utf8',
+          ),
+        ),
       );
-  console.log('通过：原详情页及全局样式不变；六幅海报模式截图像素完全一致');
+      const actual = `${evidence}/poster-review-${theme}-${width}.png`;
+      await poster
+        .locator('.detail-page')
+        .screenshot({ path: actual, animations: 'disabled' });
+      const pixels = spawnSync(
+        'python3',
+        [
+          '-c',
+          'from PIL import Image, ImageChops; import sys; a=Image.open(sys.argv[1]).convert("RGB"); b=Image.open(sys.argv[2]).convert("RGB"); assert a.size==b.size and ImageChops.difference(a,b).getbbox() is None, "Poster pixels changed"',
+          `${evidence}/poster-before-${theme}-${width}.png`,
+          actual,
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(pixels.status, 0, pixels.stderr);
+      await poster.close();
+    }
+  }
+  console.log('通过：当前原详情页与历史基准的六组布局、文本、截图像素完全一致');
   if (!process.env.DETAIL_ART_ONLY) {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
@@ -86,7 +127,7 @@ try {
         await page.setViewportSize({ width, height: 1000 });
         await page.waitForTimeout(600);
         const frame = await page
-          .locator('.detail-cover-sharp')
+          .locator('.detail-cover-art .landscape-sharp')
           .evaluate((img) => {
             const a = img.getBoundingClientRect(),
               b = img.parentElement.getBoundingClientRect();
@@ -292,6 +333,7 @@ try {
       body: `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="test-root"></div><script type="module">
     import{createApp}from'${vue}';import{createRouter,createMemoryHistory,RouterView}from'${router}';import Detail from'/src/views/GameDetailPage.vue';import{preview,local}from'${libraryPath}';import{appSettings}from'${settingsPath}';import{PREVIEW_GAMES}from'/src/preview/data.ts';import'/src/style.css';import'/src/appearance.css';import'/src/detail-workspace.css';
     preview.games=structuredClone(PREVIEW_GAMES.slice(0,2));window.artRecords=Object.fromEntries(preview.games.map(g=>[g.game_id,{...g,id:g.game_id,total_playtime_seconds:0,added_at:'2026-10-20T00:00:00Z',last_played_at:null,description:g.description,installations:[],metadata:[],tags:[],external_sources:[]} ]));for(const[id,record]of Object.entries(window.artRecords))local.records[id]=record;
+    window.artRefresh=()=>{preview.games=preview.games.map(g=>({...g,duration_minutes:g.duration_minutes+1}))};window.artMetadataRefresh=()=>local.metadata_revision++;
     appSettings.value.detail_layout='cover';document.documentElement.dataset.theme='dark';document.documentElement.dataset.motion='reduced';const r=createRouter({history:createMemoryHistory(),routes:[{path:'/games/:game_id',component:Detail}]});window.artRouter=r;window.switchDetailMode=mode=>appSettings.value.detail_layout=mode;await r.push('/games/demo-shore');await r.isReady();createApp(RouterView).use(r).mount('#test-root');
   </script></body></html>`,
     }),
@@ -325,6 +367,54 @@ try {
   assert.match(
     await native.locator('[data-detail-heading]').innerText(),
     /森林/,
+  );
+  await native.evaluate(() => {
+    window.originalDetailArtwork = document.querySelector('.detail-cover-art');
+    window.artRefreshRequestCount = window.artCalls.filter(
+      (c) => c.command === 'get_showroom_art',
+    ).length;
+    window.detailArtworkRemovals = 0;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.removedNodes)
+          if (node instanceof Element && node.matches('.detail-cover-art'))
+            window.detailArtworkRemovals++;
+    }).observe(document.querySelector('.detail-cover-backdrop'), {
+      childList: true,
+    });
+  });
+  for (let i = 0; i < 3; i++) {
+    await native.evaluate(() => window.artRefresh());
+    await native.waitForTimeout(50);
+  }
+  assert(
+    await native.evaluate(
+      () =>
+        window.originalDetailArtwork ===
+          document.querySelector('.detail-cover-art') &&
+        window.artRefreshRequestCount ===
+          window.artCalls.filter((c) => c.command === 'get_showroom_art')
+            .length &&
+        window.detailArtworkRemovals === 0,
+    ),
+    'unchanged library polling must neither reload nor remove the background',
+  );
+  await native.evaluate(() => window.artMetadataRefresh());
+  await native.waitForTimeout(150);
+  assert(
+    await native.evaluate(
+      () =>
+        window.originalDetailArtwork ===
+          document.querySelector('.detail-cover-art') &&
+        window.detailArtworkRemovals === 0 &&
+        document
+          .querySelector('.cover-story-hero')
+          .getAttribute('aria-busy') === 'false',
+    ),
+    'metadata refresh must keep the decoded image visible until ready',
+  );
+  console.log(
+    '通过：桌面资料定时刷新不重载背景；元数据重读保留当前画面，无背景节点移除',
   );
   await native.evaluate(() => {
     window.noLandscape = true;

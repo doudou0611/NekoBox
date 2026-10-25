@@ -176,6 +176,26 @@ try {
       await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
       /blur\(24px\)/,
     );
+    // Reproduce Windows native material and the optional rendering profile:
+    // neither blanket rule may suppress this temporary startup backdrop.
+    await page.evaluate(() => {
+      document.documentElement.dataset.windowMaterial = 'windows-acrylic';
+      document.documentElement.dataset.globalGlass = 'on';
+    });
+    assert.match(
+      await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
+      /blur\(24px\)/,
+    );
+    await page.evaluate(() => {
+      document.documentElement.dataset.renderProfile = 'virtual-machine';
+    });
+    assert.match(
+      await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
+      /blur\(24px\)/,
+    );
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.renderProfile;
+    });
     await page.screenshot({
       path: `${folder}/${scenario.theme}-${scenario.failure ? 'error-path' : 'loading'}${scenario.reduced ? '-reduced' : ''}.png`,
     });

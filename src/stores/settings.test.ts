@@ -111,3 +111,56 @@ it('an unsupported stored layout falls back to the existing poster page', async 
   await store.loadAppSettings();
   expect(store.appSettings.value.detail_layout).toBe('poster');
 });
+
+it('per-game compositions merge with queued unrelated settings and survive reload/reset', async () => {
+  let saved = structuredClone(DEFAULT_SETTINGS);
+  state.api.mockImplementation(async (command, value) => {
+    if (command === 'save_app_settings')
+      saved = JSON.parse(JSON.stringify(value));
+    return structuredClone(saved);
+  });
+  await store.loadAppSettings();
+  await Promise.all([
+    store.saveArtworkComposition('a', { x: 0, y: 75, zoom: 1.4, fit: 'cover' }),
+    store.saveArtworkComposition('b', {
+      x: 50,
+      y: 20,
+      zoom: 1.2,
+      fit: 'contain',
+    }),
+    store.saveAppSettings({ ...store.appSettings.value, theme: 'dark' }, [
+      'theme',
+    ]),
+  ]);
+  store.appSettings.loaded = false;
+  await store.loadAppSettings();
+  expect(store.appSettings.value.artwork_compositions).toEqual({
+    a: { x: 0, y: 75, zoom: 1.4, fit: 'cover' },
+    b: { x: 50, y: 20, zoom: 1.2, fit: 'contain' },
+  });
+  expect(saved.theme).toBe('dark');
+  await store.saveArtworkComposition('a');
+  expect(saved.artwork_compositions.a).toBeUndefined();
+  expect(saved.artwork_compositions.b.zoom).toBe(1.2);
+});
+
+it('custom image receipts survive settings reload and unrelated preferences', async () => {
+  let saved = structuredClone(DEFAULT_SETTINGS);
+  state.api.mockImplementation(async (command, value) => {
+    if (command === 'save_app_settings')
+      saved = JSON.parse(JSON.stringify(value));
+    return structuredClone(saved);
+  });
+  await store.loadAppSettings();
+  const image = { path: `covers/${'a'.repeat(64)}.png`, aspect: 16 / 9 };
+  await Promise.all([
+    store.saveArtworkComposition('a', { x: 100, y: 50, zoom: 1, image }),
+    store.saveAppSettings({ ...store.appSettings.value, theme: 'dark' }, [
+      'theme',
+    ]),
+  ]);
+  store.appSettings.loaded = false;
+  await store.loadAppSettings();
+  expect(store.appSettings.value.artwork_compositions.a.image).toEqual(image);
+  expect(store.appSettings.value.theme).toBe('dark');
+});

@@ -189,6 +189,10 @@ fn favorite_changes_do_not_lock_scraped_names_and_manual_rename_is_preserved() {
         false,
     )
     .unwrap();
+    // Adding a Chinese title must not override the user's default Japanese preference.
+    assert_eq!(db.get_game(&game).unwrap().summary.title, "日本語名");
+    db.project_titles(backend::app_settings::TitleLanguage::Chinese)
+        .unwrap();
     assert_eq!(db.get_game(&game).unwrap().summary.title, "中文名");
     let renamed = db.update_game(&request("我自定义的名称")).unwrap();
     assert!(renamed
@@ -221,6 +225,11 @@ fn favorite_changes_do_not_lock_scraped_names_and_manual_rename_is_preserved() {
 
     // Legacy custom names were stored before manual/title provenance existed.
     let legacy = create(&mut db, "/fixture/Another Folder", "原有自定义名称");
+    db.delete_setting(&format!("metadata.generated_title.{legacy}"))
+        .unwrap();
+    db.project_titles(backend::app_settings::TitleLanguage::Japanese)
+        .unwrap();
+    assert!(db.get_game(&legacy).unwrap().summary.manual_title);
     db.apply_remote_fields(
         &legacy,
         "vndb",
@@ -286,8 +295,22 @@ fn favorite_changes_do_not_lock_scraped_names_and_manual_rename_is_preserved() {
 #[test]
 fn legacy_empty_priority_uses_settings_and_later_sources_only_fill_missing_facts() {
     let mut db = Database::in_memory().unwrap();
+    db.put_setting(
+        backend::app_settings::KEY,
+        &backend::app_settings::Settings {
+            primary_title_language: backend::app_settings::TitleLanguage::English,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let game = create(&mut db, "/fixture/source-order", "source-order");
     let mut config = backend::metadata_sources::Config::default();
+    config.sources.sort_by_key(|s| {
+        backend::metadata_sources::PROVIDERS
+            .iter()
+            .position(|p| *p == s.provider)
+            .unwrap()
+    });
     for source in &mut config.sources {
         source.enabled = true;
     }

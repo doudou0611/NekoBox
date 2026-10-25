@@ -302,6 +302,12 @@ command!(
     |b, q, _| backend::showroom_art::get(&b, q)
 );
 command!(
+    import_showroom_image,
+    backend::showroom_art::ImportImage,
+    backend::app_settings::CustomArtwork,
+    |b, q, _| backend::showroom_art::import_image(&b, q)
+);
+command!(
     get_hikarinagi_rates,
     backend::hikarinagi_rates::Request,
     backend::hikarinagi_rates::Response,

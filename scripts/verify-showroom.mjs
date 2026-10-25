@@ -62,136 +62,131 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900"><
 const landscape =
   'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
 try {
-  await scenario(
-    '首页整合、四周模糊封边、展开动画和原位返回',
-    {},
-    async (page) => {
-      await page.goto(base);
-      await page.locator('.showroom-copy h2').waitFor();
-      assert.deepEqual(
-        await page
-          .locator('.home-welcome-actions button')
-          .allTextContents()
-          .then((labels) => labels.map((label) => label.trim())),
-        ['搜索游戏', '沉浸模式', '添加游戏'],
-      );
-      await page.locator('.showroom-tile .preview-cover img').first().waitFor();
-      assert.equal(
-        await page.locator('.showroom-tile .preview-cover').count(),
-        await page.locator('.showroom-tile').count(),
-      );
-      assert.equal(
-        await page.getByRole('link', { name: '进入展厅', exact: true }).count(),
-        0,
-      );
-      assert.equal(
-        await page
-          .getByRole('heading', { name: '最近游玩', exact: true })
-          .count(),
-        0,
-      );
-      assert.equal(await page.locator('.home-dashboard').count(), 1);
-      assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
-      await page.evaluate(async (source) => {
-        const { preview } = await import('/src/stores/library.ts');
-        const id = document.querySelector('.showroom-tile.is-selected').dataset
-          .showroomGame;
-        preview.games.find((g) => g.game_id === id).cover_url = source;
-      }, landscape);
-      await page.locator('.showroom-scene.has-landscape').waitFor();
-      await page.waitForTimeout(1000);
-      const border = await page.locator('.showroom-scene').evaluate((el) => {
-        const s = getComputedStyle(el);
-        return {
-          bottom: s.borderBottomStyle,
-          width: parseFloat(s.borderBottomWidth),
-          radius: parseFloat(s.borderBottomLeftRadius),
-        };
-      });
-      assert.equal(border.bottom, 'solid');
-      assert(border.width > 0 && border.radius > 0);
-      assert.equal(await page.locator('.showroom-edge-blur').count(), 1);
-      await page.evaluate(() => scrollTo(0, 40));
-      const original = await page.locator('.showroom-page').boundingBox();
-      const originalScene = await page.locator('.showroom-scene').boundingBox();
-      const originalSidebar = await page
-        .locator('#navigation-rail')
-        .boundingBox();
-      const scroll = await page.evaluate(() => scrollY);
-      await page.evaluate(() => {
-        window.showcaseImage = document.querySelector('.showroom-scene-image');
-      });
-      await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
-      await page.waitForTimeout(150);
-      const between = await page.locator('.showroom-scene').boundingBox();
-      assert.deepEqual(
-        await page.locator('#navigation-rail').boundingBox(),
-        originalSidebar,
-        'sidebar must stay stationary',
-      );
-      assert(
-        between.width > originalScene.width && between.width < 1440,
-        'expansion must animate between the card and window',
-      );
-      await page.waitForTimeout(850);
-      assert(
-        await page.evaluate(
-          () =>
-            window.showcaseImage ===
-            document.querySelector('.showroom-scene-image'),
-        ),
-        'image must survive the mode switch',
-      );
-      assert(await page.locator('.home-dashboard').evaluate((el) => el.inert));
-      await page.keyboard.press('Escape');
-      await page.waitForFunction(
+  await scenario('首页整合、清晰主体、展开动画和原位返回', {}, async (page) => {
+    await page.goto(base);
+    await page.locator('.showroom-copy h2').waitFor();
+    assert.deepEqual(
+      await page
+        .locator('.home-welcome-actions button')
+        .allTextContents()
+        .then((labels) => labels.map((label) => label.trim())),
+      ['搜索游戏', '沉浸模式', '添加游戏'],
+    );
+    await page.locator('.showroom-tile .preview-cover img').first().waitFor();
+    assert.equal(
+      await page.locator('.showroom-tile .preview-cover').count(),
+      await page.locator('.showroom-tile').count(),
+    );
+    assert.equal(
+      await page.getByRole('link', { name: '进入展厅', exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page
+        .getByRole('heading', { name: '最近游玩', exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(await page.locator('.home-dashboard').count(), 1);
+    assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
+    await page.evaluate(async (source) => {
+      const { preview } = await import('/src/stores/library.ts');
+      const id = document.querySelector('.showroom-tile.is-selected').dataset
+        .showroomGame;
+      preview.games.find((g) => g.game_id === id).cover_url = source;
+    }, landscape);
+    await page.locator('.showroom-scene.has-landscape').waitFor();
+    await page.waitForTimeout(1000);
+    const border = await page.locator('.showroom-scene').evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        bottom: s.borderBottomStyle,
+        width: parseFloat(s.borderBottomWidth),
+        radius: parseFloat(s.borderBottomLeftRadius),
+      };
+    });
+    assert.equal(border.bottom, 'solid');
+    assert(border.width > 0 && border.radius > 0);
+    assert.equal(await page.locator('.showroom-edge-blur').count(), 0);
+    await page.evaluate(() => scrollTo(0, 40));
+    const original = await page.locator('.showroom-page').boundingBox();
+    const originalScene = await page.locator('.showroom-scene').boundingBox();
+    const originalSidebar = await page
+      .locator('#navigation-rail')
+      .boundingBox();
+    const scroll = await page.evaluate(() => scrollY);
+    await page.evaluate(() => {
+      window.showcaseImage = document.querySelector('.landscape-sharp');
+    });
+    await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
+    await page.waitForTimeout(150);
+    const between = await page.locator('.showroom-scene').boundingBox();
+    assert.deepEqual(
+      await page.locator('#navigation-rail').boundingBox(),
+      originalSidebar,
+      'sidebar must stay stationary',
+    );
+    assert(
+      between.width > originalScene.width && between.width < 1440,
+      'expansion must animate between the card and window',
+    );
+    await page.waitForTimeout(850);
+    assert(
+      await page.evaluate(
         () =>
-          !document
-            .querySelector('.showroom-page')
-            .classList.contains('is-overlay'),
-      );
-      const restored = await page.locator('.showroom-page').boundingBox();
-      for (const key of ['x', 'y', 'width', 'height'])
-        assert(Math.abs(restored[key] - original[key]) < 1, key);
-      assert.equal(await page.evaluate(() => scrollY), scroll);
-      assert.equal(
-        await page.locator('.home-dashboard').evaluate((el) => el.inert),
-        false,
-      );
-      assert(
-        await page
-          .locator('[data-home-immersive]')
-          .evaluate((el) => el === document.activeElement),
-      );
-      // Escape during the expansion cancels cleanly and never leaves a teleported stage.
-      await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
-      await page.waitForTimeout(100);
-      await page.keyboard.press('Escape');
-      await page.waitForFunction(
-        () =>
-          !document
-            .querySelector('.showroom-page')
-            .classList.contains('is-overlay'),
-      );
-      assert.equal(await page.evaluate(() => document.body.style.overflow), '');
-      await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
-      await page.waitForTimeout(950);
-      await page.setViewportSize({ width: 1024, height: 720 });
-      await page.keyboard.press('Escape');
-      await page.waitForFunction(
-        () =>
-          !document
-            .querySelector('.showroom-page')
-            .classList.contains('is-overlay'),
-      );
-      const afterResize = await page.locator('.showroom-page').boundingBox();
-      const anchor = await page.locator('.showroom-mount').boundingBox();
-      assert(
-        Math.abs(afterResize.x - anchor.x) < 1 &&
-          Math.abs(afterResize.width - anchor.width) < 1,
-      );
-    },
-  );
+          window.showcaseImage === document.querySelector('.landscape-sharp'),
+      ),
+      'image must survive the mode switch',
+    );
+    assert(await page.locator('.home-dashboard').evaluate((el) => el.inert));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector('.showroom-page')
+          .classList.contains('is-overlay'),
+    );
+    const restored = await page.locator('.showroom-page').boundingBox();
+    for (const key of ['x', 'y', 'width', 'height'])
+      assert(Math.abs(restored[key] - original[key]) < 1, key);
+    assert.equal(await page.evaluate(() => scrollY), scroll);
+    assert.equal(
+      await page.locator('.home-dashboard').evaluate((el) => el.inert),
+      false,
+    );
+    assert(
+      await page
+        .locator('[data-home-immersive]')
+        .evaluate((el) => el === document.activeElement),
+    );
+    // Escape during the expansion cancels cleanly and never leaves a teleported stage.
+    await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector('.showroom-page')
+          .classList.contains('is-overlay'),
+    );
+    assert.equal(await page.evaluate(() => document.body.style.overflow), '');
+    await page.getByRole('button', { name: '沉浸模式', exact: true }).click();
+    await page.waitForTimeout(950);
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector('.showroom-page')
+          .classList.contains('is-overlay'),
+    );
+    const afterResize = await page.locator('.showroom-page').boundingBox();
+    const anchor = await page.locator('.showroom-mount').boundingBox();
+    assert(
+      Math.abs(afterResize.x - anchor.x) < 1 &&
+        Math.abs(afterResize.width - anchor.width) < 1,
+    );
+  });
   await scenario(
     '首页入口、选中联动、键盘、沉浸切换与闲置唤醒',
     {},
@@ -557,22 +552,15 @@ try {
           const frame = await page
             .locator('.showroom-art-layer:not(.showroom-art-leave-active)')
             .evaluate((layer) => {
-              const image = layer.querySelector('.showroom-scene-image');
-              const backdrop = layer.querySelector('.showroom-backdrop-image');
+              const image = layer.querySelector('.landscape-sharp');
+              const backdrop = layer.querySelector('.landscape-ambient');
               const r = image.getBoundingClientRect();
               const area = layer.getBoundingClientRect();
               const b = backdrop.getBoundingClientRect();
-              const blur = layer
-                .querySelector('.showroom-blur-image')
-                .getBoundingClientRect();
               return {
                 ratio: r.width / r.height,
                 original: image.naturalWidth / image.naturalHeight,
-                contained:
-                  r.left >= area.left - 1 &&
-                  r.right <= area.right + 1 &&
-                  r.top >= area.top - 1 &&
-                  r.bottom <= area.bottom + 1,
+                contained: r.top >= area.top - 1 && r.bottom <= area.bottom + 1,
                 fills:
                   Math.abs(r.width - area.width) < 1 ||
                   Math.abs(r.height - area.height) < 1,
@@ -586,11 +574,6 @@ try {
                   b.right > area.right &&
                   b.top < area.top &&
                   b.bottom > area.bottom,
-                blurAligned:
-                  Math.abs(blur.x - r.x) < 1 &&
-                  Math.abs(blur.y - r.y) < 1 &&
-                  Math.abs(blur.width - r.width) < 1 &&
-                  Math.abs(blur.height - r.height) < 1,
                 mask: getComputedStyle(image).maskImage,
               };
             });
@@ -603,8 +586,7 @@ try {
               frame.fills &&
               frame.rightAligned &&
               frame.centered &&
-              frame.ambient &&
-              frame.blurAligned,
+              frame.ambient,
             JSON.stringify(frame),
           );
           assert.notEqual(frame.mask, 'none');
@@ -634,7 +616,7 @@ try {
             (source) =>
               document
                 .querySelector(
-                  '.showroom-art-layer:not(.showroom-art-leave-active) .showroom-scene-image',
+                  '.showroom-art-layer:not(.showroom-art-leave-active) .landscape-sharp',
                 )
                 ?.getAttribute('src') === source,
             source,
@@ -940,9 +922,10 @@ try {
               data = {
                 ...(games.find((g) => g.id === payload.game_id) ?? game),
                 description:
-                  payload.game_id === 'showroom-second'
+                  window.showroomRefreshedPassage ??
+                  (payload.game_id === 'showroom-second'
                     ? '「这段话只来自第二部作品的本地介绍。」'
-                    : '「这段话只来自第一部作品的本地介绍。」',
+                    : '「这段话只来自第一部作品的本地介绍。」'),
                 metadata: [],
                 installations: [],
                 external_sources: [],
@@ -1030,9 +1013,10 @@ try {
                         'covers/' +
                         (window.showroomBrokenArt
                           ? 'missing'
-                          : (payload.game_id === game.id ? 'a' : 'b').repeat(
-                              64,
-                            )) +
+                          : (payload.game_id === game.id
+                              ? (window.showroomRefreshedArt ?? 'a')
+                              : 'b'
+                            ).repeat(64)) +
                         '.png',
                       provider: 'steam',
                       source_url:
@@ -1132,6 +1116,11 @@ try {
           window.showroomArtDelay = 10000;
         });
       }
+      if (process.env.SHOWROOM_METADATA_REFRESH) {
+        await page.addInitScript(() => {
+          window.showroomCachedArt = true;
+        });
+      }
       await page.addInitScript(() => {
         window.passageFlashes = [];
         new MutationObserver(() => {
@@ -1145,6 +1134,45 @@ try {
         });
       });
       await page.goto(base);
+      if (process.env.SHOWROOM_METADATA_REFRESH) {
+        const image =
+          '.showroom-art-layer:not(.showroom-art-leave-active) .landscape-sharp';
+        await page.waitForFunction(
+          (selector) =>
+            document
+              .querySelector(selector)
+              ?.getAttribute('src')
+              ?.includes('a'.repeat(64)),
+          image,
+        );
+        await page.waitForFunction(() =>
+          document.body.innerText.includes('这段话只来自第一部作品的本地介绍'),
+        );
+        await page.evaluate(async () => {
+          window.showroomRefreshedArt = 'c';
+          window.showroomRefreshedPassage =
+            '「这是重新刮削后更新的作品简介内容。」';
+          await (
+            await import('/src/stores/library.ts')
+          ).refreshLibrary({ reloadDetails: true });
+        });
+        await page.waitForFunction(
+          (selector) =>
+            document
+              .querySelector(selector)
+              ?.getAttribute('src')
+              ?.includes('c'.repeat(64)),
+          image,
+        );
+        await page.waitForFunction(() =>
+          document.body.innerText.includes('这是重新刮削后更新的作品简介内容'),
+        );
+        assert.deepEqual(await page.evaluate(() => window.passageFlashes), []);
+        console.log(
+          '重新刮削后，保持竖封面不变也会立即更新横图与简介，无需重启或切换页面。',
+        );
+        return;
+      }
       if (process.env.SHOWROOM_RESPONSIVE) {
         await page
           .locator('#startup-loading-host')
@@ -1241,13 +1269,46 @@ try {
           await section
             .locator('[data-background-policy] .background-field-heading')
             .click();
-          await page.getByLabel('横版封面来源', { exact: true }).waitFor();
+          await section
+            .locator('.background-source-choice [data-order-provider]')
+            .first()
+            .waitFor();
           await page.waitForTimeout(350);
         };
         await openPolicy();
+        const backgroundSources = () =>
+          page
+            .locator('.background-source-choice [data-order-provider]')
+            .evaluateAll((rows) =>
+              rows.map((row) => row.dataset.orderProvider),
+            );
+        assert.deepEqual(await backgroundSources(), [
+          'potatovn',
+          'steam',
+          'kun',
+        ]);
         await page
-          .getByLabel('横版封面来源', { exact: true })
-          .selectOption('kun,steam');
+          .getByRole('button', { name: '横版封面：移除 Steam' })
+          .click();
+        await page
+          .getByRole('button', { name: '横版封面：移除 鲲 Galgame' })
+          .click();
+        await page.waitForFunction(
+          () =>
+            JSON.parse(
+              localStorage.getItem('showroom-test-policy') || 'null',
+            )?.background_art.sources.join(',') === 'potatovn',
+        );
+        await openPolicy();
+        assert.deepEqual(await backgroundSources(), ['potatovn']);
+        await page.locator('[data-background-policy]').scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: `${evidence}/potatovn-background-policy.png`,
+        });
+        await page.getByRole('button', { name: '添加备选 ＋ Steam' }).click();
+        await page
+          .getByRole('button', { name: '添加备选 ＋ 鲲 Galgame' })
+          .click();
         await page.waitForFunction(
           () =>
             JSON.parse(
@@ -1269,10 +1330,7 @@ try {
           ['hikarinagi'],
         );
         await openPolicy();
-        assert.equal(
-          await page.getByLabel('横版封面来源', { exact: true }).inputValue(),
-          'kun,steam',
-        );
+        assert.deepEqual(await backgroundSources(), ['kun', 'steam']);
         assert.equal(
           await page
             .getByLabel('刮削时缓存横版封面', { exact: true })
@@ -1282,7 +1340,12 @@ try {
         await page.locator('[data-background-policy]').scrollIntoViewIfNeeded();
         await page.waitForTimeout(500);
         await page.screenshot({ path: `${evidence}/background-policy.png` });
-        await page.getByLabel('横版封面来源', { exact: true }).selectOption('');
+        await page
+          .getByRole('button', { name: '横版封面：移除 鲲 Galgame' })
+          .click();
+        await page
+          .getByRole('button', { name: '横版封面：移除 Steam' })
+          .click();
         await page.waitForFunction(
           () =>
             JSON.parse(localStorage.getItem('showroom-test-policy') || 'null')
@@ -1442,7 +1505,7 @@ try {
       await page.locator('.showroom-scene.has-landscape').waitFor();
       assert.equal(await page.locator('.showroom-portrait').count(), 0);
       const shot = await page
-        .locator('.showroom-art-layer.is-landscape > .showroom-scene-image')
+        .locator('.showroom-art-layer.is-landscape .landscape-sharp')
         .getAttribute('src');
       assert.match(shot, /11111111-1111-4111-8111-111111111111/);
       const commands = await page.evaluate(() => window.showroomCommands);
@@ -1452,13 +1515,8 @@ try {
           .every((c) => c.payload.include_spoilers === false),
       );
       assert(!commands.some((c) => c.command === 'launch_game'));
-      assert.equal(await page.locator('.showroom-bottom-blur').count(), 2);
-      assert.match(
-        await page
-          .locator('.showroom-bottom-blur--deep img')
-          .evaluate((el) => getComputedStyle(el).filter),
-        /blur\(22px\)/,
-      );
+      assert.equal(await page.locator('.showroom-bottom-blur').count(), 0);
+      assert.equal(await page.locator('.showroom-bottom-fade').count(), 1);
       await page.waitForTimeout(1000);
       await page.screenshot({
         path: `${evidence}/native-fixture-landscape.png`,
@@ -1484,9 +1542,7 @@ try {
         .click();
       await page.waitForFunction(() =>
         document
-          .querySelector(
-            '.showroom-art-layer.is-landscape > .showroom-scene-image',
-          )
+          .querySelector('.showroom-art-layer.is-landscape .landscape-sharp')
           ?.getAttribute('src')
           ?.includes('a'.repeat(64)),
       );
@@ -1655,7 +1711,7 @@ try {
       );
       const fit = async () => {
         const image = await page
-          .locator(`${currentLayer} > .showroom-scene-image`)
+          .locator(`${currentLayer} .landscape-sharp`)
           .evaluate((el) => {
             const css = getComputedStyle(el);
             const rect = el.getBoundingClientRect();
@@ -1671,10 +1727,7 @@ try {
               frameWidth: frame.width,
               frameHeight: frame.height,
               contained:
-                rect.left >= frame.left - 1 &&
-                rect.top >= frame.top - 1 &&
-                rect.right <= frame.right + 1 &&
-                rect.bottom <= frame.bottom + 1,
+                rect.top >= frame.top - 1 && rect.bottom <= frame.bottom + 1,
             };
           });
         assert.equal(image.fit, 'contain');
@@ -1688,12 +1741,10 @@ try {
           ) < 0.01 &&
             (Math.abs(image.renderedWidth - image.frameWidth) < 1 ||
               Math.abs(image.renderedHeight - image.frameHeight) < 1),
-          'sharp art must preserve its complete aspect ratio and use the full available width or height',
+          'sharp art preserves its ratio and fills the display height; horizontal cropping is allowed',
         );
         assert.equal(
-          await page
-            .locator(`${currentLayer} > .showroom-backdrop-image`)
-            .count(),
+          await page.locator(`${currentLayer} .landscape-ambient`).count(),
           1,
         );
         return image;

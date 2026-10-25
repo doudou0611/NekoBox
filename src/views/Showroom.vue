@@ -18,6 +18,8 @@ import type { GameDetail } from '../types/domain';
 import PreviewCover from '../components/preview/PreviewCover.vue';
 import PreviewIcon from '../components/preview/PreviewIcon.vue';
 import HomeDialog from '../components/home/HomeDialog.vue';
+import ArtworkCompositionEditor from '../components/ArtworkCompositionEditor.vue';
+import { useCustomArtwork } from '../composables/useCustomArtwork';
 import { useHomeDashboard } from '../composables/useHomeDashboard';
 import { motion_mode } from '../composables/useMotionPolicy';
 import {
@@ -86,6 +88,7 @@ const overlay = ref(false);
 const overlayStyle = ref<Record<string, string>>({});
 const modeButton = ref<HTMLButtonElement>();
 const idle = ref(false);
+const resizing = ref(false);
 const launching = ref(false);
 const installGame = ref<PreviewGame>();
 const installs = computed(
@@ -104,7 +107,22 @@ type Artwork = {
   soft?: boolean;
   framed?: boolean;
 };
-const artwork = ref<Artwork>();
+const baseArtwork = ref<Artwork>();
+const customArtwork = useCustomArtwork(() => baseArtwork.value?.id ?? '');
+const artwork = computed<Artwork | undefined>(() => {
+  const base = baseArtwork.value;
+  const custom = customArtwork.value;
+  return base && custom
+    ? {
+        ...base,
+        scene: custom.source,
+        aspect: custom.aspect,
+        landscape: true,
+        soft: false,
+        framed: false,
+      }
+    : base;
+});
 // A presentation owns its game, background and actions together. Slow optional
 // artwork upgrades must never hold the previous game on screen.
 const displayed = computed(() =>
@@ -116,7 +134,9 @@ const displayed = computed(() =>
 const displayedIndex = computed(() =>
   entries.value.findIndex((game) => game.game_id === displayed.value?.game_id),
 );
-type PassageDetail = Pick<GameDetail, 'id' | 'description'>;
+type PassageDetail = Pick<GameDetail, 'id' | 'description'> & {
+  revision: number;
+};
 const passageDetails = ref<Record<string, PassageDetail>>({});
 const passageRequests = new Map<string, Promise<void>>();
 const passageLoading = ref('');
@@ -125,24 +145,41 @@ const localPassageDetail = computed(() => {
   return record && 'description' in record ? record : undefined;
 });
 function readPassage(id: string) {
-  if (passageDetails.value[id]) return Promise.resolve();
-  const existing = passageRequests.get(id);
+  const revision = local.metadata_revision;
+  if (passageDetails.value[id]?.revision === revision) return Promise.resolve();
+  const key = JSON.stringify([id, revision]);
+  const existing = passageRequests.get(key);
   if (existing) return existing;
   const request = api('get_game', { game_id: id })
     .then((detail) => {
-      if (alive && detail.id === id)
-        passageDetails.value[id] = { id, description: detail.description };
+      if (alive && detail.id === id && revision === local.metadata_revision)
+        passageDetails.value[id] = {
+          id,
+          description: detail.description,
+          revision,
+        };
     })
     .catch(() => {})
-    .finally(() => passageRequests.delete(id));
-  passageRequests.set(id, request);
+    .finally(() => passageRequests.delete(key));
+  passageRequests.set(key, request);
   return request;
 }
 watch(
-  [() => displayed.value?.game_id, localPassageDetail],
-  ([id, cached], _, cleanup) => {
+  [
+    () => displayed.value?.game_id,
+    localPassageDetail,
+    () => local.metadata_revision,
+  ],
+  ([id, cached, revision], previous, cleanup) => {
     passageLoading.value = '';
-    if (!desktop || !id || cached || passageDetails.value[id]) return;
+    const refreshed = previous[2] !== undefined && previous[2] !== revision;
+    if (
+      !desktop ||
+      !id ||
+      (cached && !refreshed) ||
+      passageDetails.value[id]?.revision === revision
+    )
+      return;
     let current = true;
     passageLoading.value = id;
     void readPassage(id).finally(() => {
@@ -157,8 +194,11 @@ watch(
 const passagePending = computed(() => !!passageLoading.value);
 const passage = computed(() => {
   const game = displayed.value;
+  const cached = game && passageDetails.value[game.game_id];
   const detail =
-    localPassageDetail.value ?? (game && passageDetails.value[game.game_id]);
+    cached?.revision === local.metadata_revision
+      ? cached
+      : (localPassageDetail.value ?? cached);
   // A summary is not an empty introduction. Wait for the local detail before
   // publishing absence, and never keep a different game's words on screen.
   return desktop && !detail ? null : gamePassage(game, detail);
@@ -174,8 +214,21 @@ const screenshotCache = new Map<string, string[]>();
 const artworkCache = new Map<string, Artwork>();
 const localArtRequests = new Map<string, Promise<Artwork | undefined>>();
 const onlineArtRequests = new Map<string, Promise<Artwork | undefined>>();
+watch(
+  () => local.metadata_revision,
+  () => {
+    artworkCache.clear();
+    screenshotCache.clear();
+  },
+  { flush: 'sync' },
+);
 function artworkKey(game: PreviewGame) {
-  return JSON.stringify([game.game_id, game.cover_url, preview.missing_cover]);
+  return JSON.stringify([
+    game.game_id,
+    game.cover_url,
+    preview.missing_cover,
+    local.metadata_revision,
+  ]);
 }
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   return new Promise((resolve) => {
@@ -248,7 +301,7 @@ async function cachedArtwork(game: PreviewGame): Promise<Artwork | undefined> {
       landscape: true,
       aspect: image.naturalWidth / image.naturalHeight,
     };
-    if (alive) artworkCache.set(key, art);
+    if (alive && key === artworkKey(game)) artworkCache.set(key, art);
     return art;
   })()
     .catch(() => undefined)
@@ -268,6 +321,7 @@ function warmNearby() {
   }
 }
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let resizeTimer: ReturnType<typeof setTimeout> | undefined;
 let alive = true;
 let oldOverflow = '';
 let modeRevision = 0;
@@ -343,6 +397,7 @@ watch(
     selected.value?.game_id,
     selected.value?.cover_url,
     preview.missing_cover,
+    local.metadata_revision,
   ],
   async () => {
     const owner = ++artRevision.value;
@@ -350,14 +405,14 @@ watch(
     const current = () => alive && owner === artRevision.value;
     artBusy.value = true;
     if (!game) {
-      artwork.value = undefined;
+      baseArtwork.value = undefined;
       artBusy.value = false;
       return;
     }
     const cacheKey = artworkKey(game);
     const cached = artworkCache.get(cacheKey);
     if (cached) {
-      artwork.value = cached;
+      baseArtwork.value = cached;
       artBusy.value = false;
       return;
     }
@@ -365,11 +420,11 @@ watch(
     // switches the selected game's own presentation within 120 ms, without a frame flash.
     const reveal = setTimeout(() => {
       if (current() && artwork.value?.id !== game.game_id)
-        artwork.value = readyCover(game);
+        baseArtwork.value = readyCover(game);
     }, 120);
     try {
       await resolveArtwork(game, current, (art) => {
-        if (current()) artwork.value = art;
+        if (current()) baseArtwork.value = art;
       });
     } finally {
       clearTimeout(reveal);
@@ -390,14 +445,15 @@ async function resolveArtwork(
   current: () => boolean,
   publish: (art: Artwork) => void,
 ) {
+  const key = artworkKey(game);
   let rank = -1;
   let fallback: Artwork | undefined;
   const update = (art: Artwork, priority: number) => {
-    if (!current() || priority < rank) return;
+    if (!current() || key !== artworkKey(game) || priority < rank) return;
     rank = priority;
     if (priority === 0) fallback = art;
     publish(art);
-    if (priority >= 2) artworkCache.set(artworkKey(game), art);
+    if (priority >= 2) artworkCache.set(key, art);
   };
   // Start the cover independently; it cannot block a cached/official landscape.
   const cover = (async () => {
@@ -434,7 +490,6 @@ async function resolveArtwork(
   }
   await new Promise((resolve) => setTimeout(resolve, 180));
   if (!current()) return;
-  const key = artworkKey(game);
   let online = onlineArtRequests.get(key);
   if (!online) {
     online = (async () => {
@@ -451,7 +506,7 @@ async function resolveArtwork(
         landscape: true,
         aspect: image.naturalWidth / image.naturalHeight,
       };
-      if (alive) artworkCache.set(key, art);
+      if (alive && key === artworkKey(game)) artworkCache.set(key, art);
       return art;
     })()
       .catch(() => undefined)
@@ -474,6 +529,7 @@ async function resolveArtwork(
         .filter((shot) => !shot.is_spoiler)
         .slice(0, 3)
         .map((shot) => screenshotResource(shot.image_url));
+      if (!current() || key !== artworkKey(game)) return;
       screenshotCache.set(game.game_id, candidates);
     }
     for (const source of candidates) {
@@ -496,14 +552,14 @@ async function resolveArtwork(
     }
   })();
   await within(Promise.allSettled([cover, official, screenshots]), 12000);
-  if (!current() || rank >= 2) return;
+  if (!current() || key !== artworkKey(game) || rank >= 2) return;
   if (rank < 0) update(readyCover(game), 0);
   // No frame during discovery. Its decoded image shares the exact scene owner,
   // and is retained for subsequent visits even when the network is unavailable.
   if (fallback?.scene && fallback.soft) {
     const framed = { ...fallback, framed: true };
     publish(framed);
-    artworkCache.set(artworkKey(game), framed);
+    artworkCache.set(key, framed);
   }
 }
 
@@ -518,6 +574,7 @@ function wake() {
   clearTimeout(idleTimer);
   if (showroom.immersive && !installGame.value)
     idleTimer = setTimeout(() => {
+      if (document.querySelector('dialog[open]')) return;
       const focused = document.activeElement;
       if (
         focused instanceof HTMLElement &&
@@ -576,11 +633,12 @@ async function animateMode(immersive: boolean) {
           anchor.width - 72,
           anchor.height - 364,
         );
-  const duration = reducedMotion()
-    ? 0
-    : motion_mode.value === 'light'
-      ? 360
-      : 800;
+  const duration =
+    resizing.value || reducedMotion()
+      ? 0
+      : motion_mode.value === 'light'
+        ? 360
+        : 800;
   const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
   modeAnimation = scene.animate(
     [
@@ -658,6 +716,14 @@ watch(
   },
 );
 function resizeMode() {
+  resizing.value = true;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizing.value = false;
+  }, 150);
+  wake();
+  // A dragged window must settle at its new geometry immediately, including
+  // when it interrupts an expansion or return animation.
   if (showroom.transitioning) void animateMode(showroom.immersive);
 }
 function choose(game: PreviewGame, focus = false) {
@@ -681,7 +747,10 @@ function choose(game: PreviewGame, focus = false) {
 }
 function pointerClick(event: MouseEvent) {
   // Mouse focus should not pin idle controls; keyboard focus always stays visible.
-  if (event.detail > 0)
+  if (
+    event.detail > 0 &&
+    !(event.target as HTMLElement)?.closest('.artwork-compose-button')
+  )
     (event.target as HTMLElement)?.closest<HTMLElement>('button,a')?.blur();
 }
 function navigate(offset: number, focus = false) {
@@ -766,6 +835,7 @@ onBeforeUnmount(() => {
   showroom.transitioning = false;
   artRevision.value++;
   clearTimeout(idleTimer);
+  clearTimeout(resizeTimer);
   document.body.style.overflow = oldOverflow;
   showroom.immersive = false;
   window.removeEventListener('keydown', keydown);
@@ -786,6 +856,7 @@ onBeforeUnmount(() => {
           'is-embedded': embedded,
           'is-overlay': overlay,
           'is-morphing': showroom.transitioning,
+          'is-resizing': resizing,
         }"
         :style="overlay ? overlayStyle : undefined"
         @pointermove="wake"
@@ -810,22 +881,33 @@ onBeforeUnmount(() => {
               <GamePassage :passage="passage" :pending="passagePending" />
             </div>
           </div>
-          <button
-            ref="modeButton"
-            type="button"
-            class="showroom-mode secondary-button"
-            :aria-pressed="showroom.immersive"
-            @click="
-              toggleImmersive();
-              ($event.currentTarget as HTMLButtonElement).blur();
-            "
-          >
-            <PreviewIcon
-              :name="showroom.immersive ? 'minimize' : 'expand'"
-              :size="17"
-            />{{ showroom.immersive ? '退出沉浸' : '沉浸模式'
-            }}<kbd v-if="showroom.immersive">Esc</kbd>
-          </button>
+          <div class="showroom-header-actions">
+            <ArtworkCompositionEditor
+              v-if="showroom.immersive && artwork && displayed"
+              :key="displayed.game_id"
+              inline
+              :game-id="displayed.game_id"
+              :title="displayed.title"
+              :source="artwork.scene"
+              :aspect="artwork.aspect"
+            />
+            <button
+              ref="modeButton"
+              type="button"
+              class="showroom-mode secondary-button"
+              :aria-pressed="showroom.immersive"
+              @click="
+                toggleImmersive();
+                ($event.currentTarget as HTMLButtonElement).blur();
+              "
+            >
+              <PreviewIcon
+                :name="showroom.immersive ? 'minimize' : 'expand'"
+                :size="17"
+              />{{ showroom.immersive ? '退出沉浸' : '沉浸模式'
+              }}<kbd v-if="showroom.immersive">Esc</kbd>
+            </button>
+          </div>
         </header>
 
         <section
@@ -859,6 +941,7 @@ onBeforeUnmount(() => {
               :running="running"
               :launching="launching"
               :desktop="desktop"
+              :immersive="showroom.immersive"
               @start="start"
               @details="details"
             />

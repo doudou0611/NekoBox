@@ -85,6 +85,8 @@ pub fn cache_image(b: &super::Backend, q: ImageRequest) -> super::Result<String>
         "ymgal"
     } else if super::steam::trusted_steam_image(&q.url) {
         "steam"
+    } else if super::potatovn_art::trusted_image(&q.url) {
+        "potatovn"
     } else {
         return Err(super::invalid("远程图片地址不受信任。"));
     };

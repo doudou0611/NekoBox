@@ -507,6 +507,7 @@ describe('detail survives summary refresh', () => {
     ).toHaveLength(1);
   });
   it('refreshes loaded description and metadata after a metadata operation, while routine refresh remains light', async () => {
+    const before = local.metadata_revision;
     const summary = game('a');
     const detail: GameDetail = {
       ...summary,
@@ -515,6 +516,7 @@ describe('detail survives summary refresh', () => {
     };
     backend(summary, detail);
     await refreshLibrary();
+    expect(local.metadata_revision).toBe(before);
     await loadDetail('a');
     backend(summary, {
       ...detail,
@@ -522,6 +524,7 @@ describe('detail survives summary refresh', () => {
       metadata_locked: true,
     });
     await refreshLibrary({ reloadDetails: true });
+    expect(local.metadata_revision).toBe(before + 1);
     expect(local.records.a).toMatchObject({
       description: 'Fresh description',
       metadata_locked: true,

@@ -24,10 +24,7 @@ import {
   useSidebarLayout,
   sidebar_layout,
 } from './composables/useSidebarLayout';
-import {
-  DEFAULT_SIDEBAR_WIDTH,
-  DEFAULT_TOP_RATIO,
-} from './preview/sidebarLayout';
+import { DEFAULT_SIDEBAR_WIDTH } from './preview/sidebarLayout';
 import { useSharedTransitionHost } from './composables/useSharedTransition';
 import PreviewIcon from './components/preview/PreviewIcon.vue';
 import SidebarGameGroups from './components/preview/SidebarGameGroups.vue';
@@ -183,10 +180,8 @@ const upper_navigation = NAVIGATION.filter(
   (item) => !['settings', 'saves'].includes(item.name),
 );
 const {
-  panels,
   width,
   bounds,
-  partition,
   dragging,
   beginResize,
   moveResize,
@@ -304,7 +299,6 @@ onUnmounted(() => {
     }"
     :style="{
       '--rail-user-width': `${expanded ? width : 84}px`,
-      '--sidebar-top-size': `${partition.top}px`,
     }"
   >
     <div class="app-ambience" aria-hidden="true"></div>
@@ -317,7 +311,7 @@ onUnmounted(() => {
         ['home', 'showroom'].includes(String(route.name))
       "
     >
-      <div ref="panels" class="sidebar-panels">
+      <div class="sidebar-panels">
         <div id="sidebar-navigation" class="rail-upper">
           <button
             class="exhibition-mark"
@@ -362,32 +356,7 @@ onUnmounted(() => {
             </RouterLink>
           </nav>
         </div>
-        <div
-          class="sidebar-splitter"
-          role="separator"
-          tabindex="0"
-          aria-label="导航与游戏列表占比"
-          aria-orientation="horizontal"
-          aria-controls="sidebar-navigation sidebar-game-overview"
-          :aria-valuemin="
-            Math.round((partition.min / partition.available) * 100)
-          "
-          :aria-valuemax="
-            Math.round((partition.max / partition.available) * 100)
-          "
-          :aria-valuenow="
-            Math.round((partition.top / partition.available) * 100)
-          "
-          :aria-valuetext="`导航占 ${Math.round((partition.top / partition.available) * 100)}%`"
-          title="拖动调整上下占比；方向键调整，双击恢复"
-          @pointerdown="beginResize('split', $event)"
-          @pointermove="moveResize"
-          @pointerup="endResize"
-          @pointercancel="endResize"
-          @lostpointercapture="endResize"
-          @keydown="onResizeKey('split', $event)"
-          @dblclick="sidebar_layout.top_ratio = DEFAULT_TOP_RATIO"
-        ></div>
+        <div class="sidebar-divider" aria-hidden="true"></div>
         <SidebarGameGroups :expanded="expanded" />
       </div>
       <div class="rail-bottom">
@@ -406,12 +375,12 @@ onUnmounted(() => {
         :aria-valuenow="Math.round(width)"
         :aria-valuetext="`${Math.round(width)} 像素`"
         title="拖动调整侧栏宽度；方向键调整，双击恢复"
-        @pointerdown="beginResize('width', $event)"
+        @pointerdown="beginResize($event)"
         @pointermove="moveResize"
         @pointerup="endResize"
         @pointercancel="endResize"
         @lostpointercapture="endResize"
-        @keydown="onResizeKey('width', $event)"
+        @keydown="onResizeKey($event)"
         @dblclick="sidebar_layout.width = DEFAULT_SIDEBAR_WIDTH"
       ></div>
     </aside>
@@ -471,12 +440,12 @@ onUnmounted(() => {
   }
 }
 .navigation-rail {
-  padding: var(--space-24) var(--space-12) var(--space-20);
+  padding: clamp(12px, 2.6svh, 24px) var(--space-12) var(--space-20);
   overflow: hidden;
 }
 .sidebar-panels {
   display: grid;
-  grid-template-rows: minmax(0, var(--sidebar-top-size)) 12px minmax(0, 1fr);
+  grid-template-rows: max-content 8px minmax(0, 1fr);
   flex: 1;
   width: 100%;
   min-height: 0;
@@ -485,12 +454,11 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  padding-bottom: 4px;
 }
-.rail-upper nav {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+.rail-upper .primary-navigation {
+  flex: 0 0 auto;
+  gap: clamp(2px, 0.4svh, 4px);
 }
 .sidebar-panels :deep(.sidebar-groups) {
   margin-top: 0;
@@ -500,19 +468,18 @@ onUnmounted(() => {
 .rail-bottom {
   padding-top: var(--space-12);
 }
-.sidebar-splitter,
 .sidebar-width-handle {
   position: relative;
   touch-action: none;
 }
-.sidebar-splitter {
+.sidebar-divider {
+  position: relative;
   width: 100%;
-  cursor: row-resize;
 }
-.sidebar-splitter::after {
+.sidebar-divider::after {
   content: '';
   position: absolute;
-  inset: 5px 0;
+  inset: 3px 0;
   background: var(--border-strong);
   border-radius: var(--radius-pill);
 }
@@ -529,8 +496,6 @@ onUnmounted(() => {
   width: 2px;
   background: transparent;
 }
-.sidebar-splitter:hover::after,
-.sidebar-splitter:focus-visible::after,
 .sidebar-width-handle:hover::after,
 .sidebar-width-handle:focus-visible::after {
   background: var(--accent);
@@ -549,8 +514,8 @@ onUnmounted(() => {
 }
 .exhibition-mark {
   flex-shrink: 0;
-  height: 48px;
-  margin-bottom: var(--space-24);
+  height: clamp(40px, 6svh, 48px);
+  margin-bottom: clamp(8px, 1.8svh, 16px);
   justify-content: flex-start;
   padding: 0 var(--space-12);
   border: 0;
@@ -607,5 +572,13 @@ onUnmounted(() => {
     flex-direction: row;
     padding: var(--space-8) var(--space-12);
   }
+}
+.rail-upper .app-brand-icon {
+  width: clamp(32px, 5svh, 40px);
+  height: clamp(32px, 5svh, 40px);
+}
+.rail-upper .primary-navigation a {
+  min-height: clamp(36px, 5.5svh, 42px);
+  flex-shrink: 0;
 }
 </style>

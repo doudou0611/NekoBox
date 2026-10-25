@@ -391,13 +391,26 @@ mod tests {
                         continue;
                     }
                 };
+                socket.set_nonblocking(false).unwrap();
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
                 let mut data = Vec::new();
                 let mut chunk = [0u8; 4096];
                 let boundary = loop {
-                    let n = socket.read(&mut chunk).unwrap();
+                    let n = match socket.read(&mut chunk) {
+                        Ok(n) => n,
+                        Err(error)
+                            if data.is_empty()
+                                && matches!(
+                                    error.kind(),
+                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                                ) =>
+                        {
+                            break 0
+                        }
+                        Err(error) => panic!("HTTP fixture header: {error}"),
+                    };
                     if n == 0 {
                         break 0;
                     }

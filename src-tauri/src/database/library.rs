@@ -389,9 +389,14 @@ impl Database {
                     import_origin: self.installation_origin(&i, id, &source, &path)?,
                     id: i,
                     game_id: id.into(),
-                    path_valid: Path::new(&path).is_dir()
-                        && (source == "steam"
-                            || exe.as_ref().is_none_or(|e| Path::new(e).is_file())),
+                    path_valid: super::network_paths::installation_available(
+                        &path,
+                        if source == "steam" {
+                            None
+                        } else {
+                            exe.as_deref()
+                        },
+                    ),
                     absolute_path: path,
                     executable_path: exe,
                     source: decode(&format!("\"{source}\""))?,
@@ -863,6 +868,12 @@ impl Database {
                     tx.execute(
                         "INSERT INTO games(id,title,status) VALUES(?1,?2,'pending_confirmation')",
                         params![g, title.trim()],
+                    )?;
+                    // New scanner/import titles have known provenance. Only historical
+                    // records without this marker need conservative custom-name recovery.
+                    tx.execute(
+                        "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true')",
+                        params![backend::id(), format!("metadata.generated_title.{g}")],
                     )?;
                     g
                 }

@@ -116,6 +116,7 @@ impl Config {
         Ok(())
     }
     pub fn normalize(&mut self) {
+        self.background_art.normalize();
         for provider in ["ymgal", "kun"] {
             if !self.sources.iter().any(|s| s.provider == provider) {
                 self.sources.push(Source {

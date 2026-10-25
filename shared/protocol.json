@@ -145,6 +145,7 @@
     "get_kun_ratings": "implemented",
     "get_catalog_story": "implemented",
     "get_showroom_art": "implemented",
+    "import_showroom_image": "implemented",
     "get_release_calendar": "implemented",
     "get_catalog_reviews": "implemented",
     "get_catalog_character": "implemented",

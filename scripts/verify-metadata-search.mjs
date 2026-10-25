@@ -149,9 +149,18 @@ try {
     '封面',
   );
   await background.locator('.background-field-heading').click();
+  assert.deepEqual(
+    await background
+      .locator('.background-source-choice [data-order-provider]')
+      .evaluateAll((rows) => rows.map((row) => row.dataset.orderProvider)),
+    ['potatovn', 'steam', 'kun'],
+  );
   await background
-    .getByLabel('横版封面来源', { exact: true })
-    .selectOption('kun');
+    .getByRole('button', { name: '横版封面：移除 Steam' })
+    .click();
+  await background
+    .getByRole('button', { name: '横版封面：移除 鲲 Galgame' })
+    .click();
   await page.getByRole('button', { name: '文字资料', exact: true }).click();
   passed.push('横版封面位于作品信息的封面下方，使用独立的本轮来源策略');
   await choose('Bangumi', 1);

@@ -1,5 +1,6 @@
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { api, coverSource, desktop, preview } from '../stores/library';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { useCustomArtwork } from './useCustomArtwork';
+import { api, coverSource, desktop, local, preview } from '../stores/library';
 import { remoteImage } from '../services/remoteImages';
 import type { PreviewGame } from '../preview/data';
 export interface DetailArtwork {
@@ -17,7 +18,11 @@ async function decode(game_id: string, source: string): Promise<DetailArtwork> {
   return { game_id, source, aspect, landscape: aspect >= 1.35 };
 }
 function background(game: PreviewGame) {
-  const key = `${game.game_id}:${game.cover_url}`;
+  const key = JSON.stringify([
+    game.game_id,
+    game.cover_url,
+    local.metadata_revision,
+  ]);
   let request = images.get(key);
   if (!request) {
     request = (async () => {
@@ -43,24 +48,36 @@ function background(game: PreviewGame) {
 }
 export function useDetailArtwork(game: () => PreviewGame | undefined) {
   const artwork = shallowRef<DetailArtwork>();
+  const customArtwork = useCustomArtwork(() => game()?.game_id ?? '');
   const portrait = ref('');
   const pending = ref(false);
   const settled = ref(false);
   let revision = 0;
   watch(
-    () => [game()?.game_id, game()?.cover_url, preview.missing_cover],
+    [
+      () => game()?.game_id,
+      () => game()?.cover_url,
+      () => preview.missing_cover,
+      () => local.metadata_revision,
+    ],
     (_, __, cleanup) => {
       const owner = ++revision;
       let current = true;
       const owns = () => current && owner === revision;
-      artwork.value = undefined;
-      portrait.value = '';
-      settled.value = false;
       const entry = game();
       if (!entry || preview.missing_cover) {
+        artwork.value = undefined;
+        portrait.value = '';
         pending.value = false;
         settled.value = true;
         return;
+      }
+      // Routine library polling replaces game objects, not their artwork. Watch
+      // scalar identities above and retain this game's decoded frame on refresh.
+      if (artwork.value?.game_id !== entry.game_id) {
+        artwork.value = undefined;
+        portrait.value = '';
+        settled.value = false;
       }
       pending.value = true;
       const cover = remoteImage(entry.cover_url)
@@ -68,7 +85,7 @@ export function useDetailArtwork(game: () => PreviewGame | undefined) {
         .then((art) => {
           if (!owns()) return;
           portrait.value = art.source;
-          if (!artwork.value?.landscape) artwork.value = art;
+          if (!artwork.value?.landscape || !desktop) artwork.value = art;
         })
         .catch(() => {});
       // Portrait decode and the shared local landscape cache are independent.
@@ -97,6 +114,20 @@ export function useDetailArtwork(game: () => PreviewGame | undefined) {
     },
     { immediate: true },
   );
-  onBeforeUnmount(() => revision++);
-  return { artwork, portrait, pending, settled };
+  onScopeDispose(() => revision++);
+  const displayed = computed(() => {
+    const entry = game();
+    const custom = customArtwork.value;
+    return entry && custom
+      ? {
+          game_id: entry.game_id,
+          source: custom.source,
+          aspect: custom.aspect,
+          landscape: true,
+        }
+      : artwork.value?.game_id === entry?.game_id
+        ? artwork.value
+        : undefined;
+  });
+  return { artwork: displayed, portrait, pending, settled };
 }

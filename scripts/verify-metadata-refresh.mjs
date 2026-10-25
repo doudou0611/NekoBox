@@ -180,9 +180,18 @@ try {
         '封面',
       );
       await background.locator('.background-field-heading').click();
+      assert.deepEqual(
+        await background
+          .locator('.background-source-choice [data-order-provider]')
+          .evaluateAll((rows) => rows.map((row) => row.dataset.orderProvider)),
+        ['potatovn', 'steam', 'kun'],
+      );
       await background
-        .getByLabel('横版封面来源', { exact: true })
-        .selectOption('kun');
+        .getByRole('button', { name: '横版封面：移除 Steam' })
+        .click();
+      await background
+        .getByRole('button', { name: '横版封面：移除 鲲 Galgame' })
+        .click();
       await page.screenshot({
         path: `.tools/metadata-refresh-evidence/${theme}-background-field.png`,
       });
@@ -209,7 +218,10 @@ try {
         ),
       );
       assert.equal(start.payload.config.scraper, 'mixed');
-      assert.deepEqual(start.payload.config.background_art.sources, ['kun']);
+      assert.deepEqual(start.payload.config.background_art.sources, [
+        'potatovn',
+      ]);
+      assert.equal(start.payload.config.background_art.version, 2);
       assert.deepEqual(start.payload.config.field_orders.description, []);
       assert.deepEqual(start.payload.config.field_orders.title_ja, [
         'vndb',

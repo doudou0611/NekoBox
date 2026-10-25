@@ -36,21 +36,38 @@ export const metadataFields = [
   { key: 'staff', label: '制作人员', group: '更多资料' },
 ] as const;
 export type MetadataField = (typeof metadataFields)[number]['key'];
+export const backgroundSourceLabels = {
+  potatovn: 'PotatoVN',
+  steam: 'Steam',
+  kun: '鲲 Galgame',
+};
+export type BackgroundArtSource = keyof typeof backgroundSourceLabels;
+export const DEFAULT_BACKGROUND_SOURCES: BackgroundArtSource[] = [
+  'potatovn',
+  'steam',
+  'kun',
+];
 export interface BackgroundArtPolicy {
+  version?: number;
   cache_on_scrape: boolean;
-  sources: ('steam' | 'kun')[];
+  sources: BackgroundArtSource[];
 }
 export function normalizeBackgroundArt(
   value?: Partial<BackgroundArtPolicy>,
 ): BackgroundArtPolicy {
+  let sources = value?.sources
+    ? value.sources.filter(
+        (source, i, all) =>
+          Object.hasOwn(backgroundSourceLabels, source) &&
+          all.indexOf(source) === i,
+      )
+    : [...DEFAULT_BACKGROUND_SOURCES];
+  if ((value?.version ?? 1) < 2 && sources.join(',') === 'steam,kun')
+    sources = [...DEFAULT_BACKGROUND_SOURCES];
   return {
+    version: 2,
     cache_on_scrape: value?.cache_on_scrape ?? true,
-    sources: value?.sources
-      ? value.sources.filter(
-          (source, i, all) =>
-            ['steam', 'kun'].includes(source) && all.indexOf(source) === i,
-        )
-      : ['steam', 'kun'],
+    sources,
   };
 }
 export interface MetadataConfig {

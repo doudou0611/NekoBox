@@ -58,6 +58,7 @@ export const local = reactive({
   recommendation_error: '',
   home_error: '',
   status: null as BackendStatus | null,
+  metadata_revision: 0,
   records: {} as Record<string, GameSummary | GameDetail>,
   collections: {} as Record<string, CollectionDetail>,
   recommendations: [] as Recommendation[],
@@ -91,7 +92,10 @@ export async function api<K extends CommandName>(
   const response = await invokeApi(command, payload, options);
   if (!response.success)
     throw new ApiClientError(response.error_code, response.message);
-  if (libraryWrites.has(command)) libraryRevision++;
+  if (libraryWrites.has(command)) {
+    libraryRevision++;
+    local.metadata_revision++;
+  }
   return response.data;
 }
 export function errorText(error: unknown): string {
@@ -139,13 +143,14 @@ export function displayGame(
   game: GameSummary,
   detail?: GameDetail,
 ): PreviewGame {
-  const titles = (detail && manualTitleOverride(detail))
-    ? { title: game.title, subtitle: '' }
-    : displayTitles(
-        game,
-        titlePreferences.primary,
-        titlePreferences.secondary,
-      );
+  const titles =
+    detail && manualTitleOverride(detail)
+      ? { title: game.title, subtitle: '' }
+      : displayTitles(
+          game,
+          titlePreferences.primary,
+          titlePreferences.secondary,
+        );
   return {
     game_id: game.id,
     hikari_field: game.hikari_field,
@@ -262,6 +267,7 @@ export async function refreshLibrary(
     if (reloadDetails) {
       detailRefreshPending = false;
       libraryRevision++;
+      local.metadata_revision++;
     }
     local.status = status;
     // List responses are summaries, not a signal that detail fields were cleared.

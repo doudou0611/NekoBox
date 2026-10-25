@@ -3,28 +3,44 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 const MIN_LANDSCAPE_ASPECT: f64 = 1.35;
+const SELECTION_REVISION: u64 = 3;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Policy {
+    #[serde(default = "legacy_policy_version")]
+    pub version: u8,
     pub cache_on_scrape: bool,
     pub sources: Vec<String>,
+}
+fn legacy_policy_version() -> u8 {
+    1
 }
 impl Default for Policy {
     fn default() -> Self {
         Self {
+            version: 2,
             cache_on_scrape: true,
-            sources: vec!["steam".into(), "kun".into()],
+            sources: vec!["potatovn".into(), "steam".into(), "kun".into()],
         }
     }
 }
 impl Policy {
+    pub(crate) fn normalize(&mut self) {
+        if self.version < 2 {
+            if self.sources == ["steam", "kun"] {
+                self.sources.insert(0, "potatovn".into());
+            }
+            self.version = 2;
+        }
+    }
     pub fn validate(&self) -> Result<()> {
-        if self.sources.len() > 2
+        if self.version != 2
+            || self.sources.len() > 3
             || self
                 .sources
                 .iter()
-                .any(|p| !["steam", "kun"].contains(&p.as_str()))
+                .any(|p| !["potatovn", "steam", "kun"].contains(&p.as_str()))
             || self
                 .sources
                 .iter()
@@ -33,7 +49,7 @@ impl Policy {
                 != self.sources.len()
         {
             return Err(invalid(
-                "横版背景来源无效，请选择不重复的 Steam 或鲲 Galgame。",
+                "横版背景来源无效，请选择不重复的 PotatoVN、Steam 或鲲 Galgame。",
             ));
         }
         Ok(())
@@ -59,7 +75,65 @@ pub struct Response {
     pub image: Option<Artwork>,
 }
 
-fn usable(b: &Backend, path: &str) -> bool {
+#[derive(Deserialize)]
+pub struct ImportImage {
+    pub game_id: String,
+    pub path: String,
+}
+pub fn import_image(b: &Backend, request: ImportImage) -> Result<app_settings::CustomArtwork> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Cursor, Read};
+    b.database()?.get_game(&request.game_id)?;
+    let path = std::path::Path::new(&request.path);
+    if !path.is_absolute() {
+        return Err(invalid("请选择完整的背景图片路径。"));
+    }
+    let file = std::fs::File::open(path).map_err(|_| invalid("背景图片无法读取。"))?;
+    if !file
+        .metadata()
+        .map_err(|_| invalid("无法读取图片信息。"))?
+        .is_file()
+    {
+        return Err(invalid("请选择背景图片文件。"));
+    }
+    let mut bytes = Vec::new();
+    file.take(32 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid("背景图片读取失败。"))?;
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err(invalid("背景图片不能超过 32 MiB。"));
+    }
+    let image = thumbnails::bounded_image(&bytes).map_err(|_| {
+        invalid("请选择有效的 PNG、JPEG、WebP 或 GIF 图片，图片尺寸过大时请先缩小。")
+    })?;
+    if image.width() < 64
+        || image.height() < 64
+        || !(0.1..=10.0).contains(&(image.width() as f64 / image.height() as f64))
+    {
+        return Err(invalid("图片尺寸过小或比例过于极端，请更换图片。"));
+    }
+    let image = if image.width() > 3840 || image.height() > 2160 {
+        image.thumbnail(3840, 2160)
+    } else {
+        image
+    };
+    let aspect = image.width() as f64 / image.height() as f64;
+    let mut output = Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, image::ImageFormat::Png)
+        .map_err(|_| invalid("无法编码背景图片。"))?;
+    let bytes = output.into_inner();
+    let relative = format!("covers/{:x}.png", Sha256::digest(&bytes));
+    std::fs::create_dir_all(b.data_directory.join("covers"))
+        .map_err(|_| permission("无法创建图片缓存目录。"))?;
+    import_metadata::persist_cover(b, &b.data_directory.join(&relative), &bytes, &relative)?;
+    Ok(app_settings::CustomArtwork {
+        path: relative,
+        aspect,
+    })
+}
+
+pub(crate) fn usable(b: &Backend, path: &str) -> bool {
     // Only the existing content-addressed image cache can be returned over IPC.
     let Some(file) = path.strip_prefix("covers/") else {
         return false;
@@ -89,21 +163,25 @@ fn download(b: &Backend, provider: &str, url: &str) -> Option<Artwork> {
     })
 }
 fn catalog_landscapes(work: &Value) -> Vec<String> {
+    // Explicit catalog banners are chosen for presentation; package fronts are
+    // a last resort even when their pixel count exceeds a dedicated banner.
+    // Screenshots are handled separately with local spoiler policy, never here.
     let mut images = work["covers"]
         .as_array()
         .into_iter()
         .flatten()
+        .map(|image| (image, 1_u8))
         .collect::<Vec<_>>();
     if let Some(cover) = work.get("cover").filter(|v| v.is_object()) {
-        images.push(cover);
+        images.push((cover, 1));
     }
     if let Some(banner) = work
         .get("banner")
         .filter(|v| v.is_object() && v["origin"] == "cover")
     {
-        images.push(banner);
+        images.push((banner, 0));
     }
-    images.retain(|v| {
+    images.retain(|(v, _)| {
         let w = v["width"].as_u64().unwrap_or(0);
         let h = v["height"].as_u64().unwrap_or(0);
         w >= 960
@@ -112,19 +190,32 @@ fn catalog_landscapes(work: &Value) -> Vec<String> {
             && w as f64 / h as f64 <= 3.5
             && v["cover_kind"] != "pkgback"
             && v["origin"] != "censored"
+            && v["origin"] != "screenshot"
             && v["url"].as_str().is_some_and(kun::trusted_image)
     });
-    images.sort_by_key(|v| {
-        std::cmp::Reverse(
-            v["width"]
-                .as_u64()
-                .unwrap_or(0)
-                .saturating_mul(v["height"].as_u64().unwrap_or(0)),
+    images.sort_by_key(|(v, purpose)| {
+        // Only compare resolution after purpose. Unknown cover kinds remain
+        // ordinary cover candidates rather than being guessed as background art.
+        let purpose = if *purpose == 0 {
+            0
+        } else if v["cover_kind"] == "pkgfront" {
+            2
+        } else {
+            1
+        };
+        (
+            purpose,
+            std::cmp::Reverse(
+                v["width"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .saturating_mul(v["height"].as_u64().unwrap_or(0)),
+            ),
         )
     });
     let mut urls = images
         .into_iter()
-        .filter_map(|v| v["url"].as_str().map(str::to_owned))
+        .filter_map(|(v, _)| v["url"].as_str().map(str::to_owned))
         .collect::<Vec<_>>();
     let mut seen = std::collections::HashSet::new();
     urls.retain(|url| seen.insert(url.clone()));
@@ -147,25 +238,42 @@ fn select_sources(
 }
 
 pub fn get(b: &Backend, request: Request) -> Result<Response> {
-    let identity = catalog_identity::Input::read(b, &request.game_id)?;
+    let identity = catalog_identity::Input::artwork(b, &request.game_id)?;
     let key = format!("showroom-art:v1:{}", identity.key());
+    // Offline display stays independent of source settings. Online scraping must
+    // re-evaluate a previously cached selection after its source order changes.
+    let policy = if request.cache_only {
+        None
+    } else {
+        Some(metadata_sources::get(b)?.background_art)
+    };
     let cached = b
         .database()?
         .metadata_cache_response("kun", &key)?
         .and_then(|(raw, at)| {
             serde_json::from_str::<Option<Artwork>>(&raw)
                 .ok()
-                .map(|image| (image, at))
+                .map(|image| {
+                    let current = policy
+                        .as_ref()
+                        .is_some_and(|policy| receipt_matches(&raw, policy));
+                    (image, at, current)
+                })
         });
     if !request.refresh {
-        if let Some((image, at)) = cached {
-            let recent = chrono::DateTime::parse_from_rfc3339(&at).is_ok_and(|at| {
+        if let Some((image, at, current)) = &cached {
+            let recent = chrono::DateTime::parse_from_rfc3339(at).is_ok_and(|at| {
                 (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).num_seconds() < 86400
             });
-            if image.as_ref().is_some_and(|image| usable(b, &image.path))
-                || (image.is_none() && recent)
+            // Old selections remain instant/offline. The next scrape or explicit
+            // online refresh re-evaluates their purpose without deleting the file.
+            if (request.cache_only || *current)
+                && (image.as_ref().is_some_and(|image| usable(b, &image.path))
+                    || (image.is_none() && recent))
             {
-                return Ok(Response { image });
+                return Ok(Response {
+                    image: image.clone(),
+                });
             }
         }
     }
@@ -185,40 +293,56 @@ pub fn get(b: &Backend, request: Request) -> Result<Response> {
             });
         return Ok(Response { image: local });
     }
-    let policy = metadata_sources::get(b)?.background_art;
+    let policy = policy.unwrap_or_default();
     let mut catalog = None;
+    let mut catalog_attempted = false;
     let mut image = select_sources(&policy, |provider| {
         b.ensure_search_active()?;
         let scope = metadata_sources::source_scope(b, provider)?;
-        let candidates = if provider == "kun" {
-            let bindings = match identity.resolve(&scope, &request.game_id, request.refresh) {
-                Ok(bindings) => bindings,
-                Err(e) if e.0 == ErrorCode::Cancelled => return Err(e),
-                _ => return Ok(None),
-            };
-            if bindings.is_empty() {
-                return Ok(None);
+        if provider == "potatovn" {
+            if let Some(id) = identity.vndb_id() {
+                return super::potatovn_art::fetch(&scope, id, request.refresh);
             }
-            match kun::catalog_art_work(&scope, &bindings) {
-                Ok(Some(work)) => {
-                    let urls = catalog_landscapes(&work);
-                    catalog = Some(work);
-                    urls
-                }
-                Err(e) if e.0 == ErrorCode::Cancelled => return Err(e),
-                _ => return Ok(None),
+            load_catalog(
+                &scope,
+                &request,
+                &identity,
+                &mut catalog_attempted,
+                &mut catalog,
+            )?;
+            return match catalog
+                .as_ref()
+                .and_then(|work| unique_reference(work, "vndb"))
+            {
+                Some(id) => super::potatovn_art::fetch(&scope, &id, request.refresh),
+                None => Ok(None),
+            };
+        }
+        let candidates = if provider == "kun" {
+            load_catalog(
+                &scope,
+                &request,
+                &identity,
+                &mut catalog_attempted,
+                &mut catalog,
+            )?;
+            match &catalog {
+                Some(work) => catalog_landscapes(work),
+                None => return Ok(None),
             }
         } else {
-            let catalog_steam = catalog.as_ref().and_then(|work| {
-                let ids = work["refs"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|r| r["source"] == "steam")
-                    .filter_map(|r| r["external_id"].as_str())
-                    .collect::<std::collections::BTreeSet<_>>();
-                (ids.len() == 1).then(|| ids.into_iter().next().unwrap().to_owned())
-            });
+            if identity.steam_id().is_none() {
+                load_catalog(
+                    &scope,
+                    &request,
+                    &identity,
+                    &mut catalog_attempted,
+                    &mut catalog,
+                )?;
+            }
+            let catalog_steam = catalog
+                .as_ref()
+                .and_then(|work| unique_reference(work, "steam"));
             let Some(steam_id) = identity.steam_id().map(str::to_owned).or(catalog_steam) else {
                 return Ok(None);
             };
@@ -242,10 +366,7 @@ pub fn get(b: &Backend, request: Request) -> Result<Response> {
     })?;
     // A Catalog-only binding can reveal a Steam ID after its first lane was
     // skipped. Resume that allowed fallback without guessing ambiguous refs.
-    if image.is_none()
-        && identity.steam_id().is_none()
-        && policy.sources.iter().any(|s| s == "steam")
-    {
+    if needs_discovered_steam(&policy, image.as_ref()) && identity.steam_id().is_none() {
         if let Some(work) = &catalog {
             let ids = work["refs"]
                 .as_array()
@@ -273,7 +394,7 @@ pub fn get(b: &Backend, request: Request) -> Result<Response> {
         }
     }
     b.ensure_search_active()?;
-    if catalog_identity::Input::read(b, &request.game_id)? != identity {
+    if catalog_identity::Input::artwork(b, &request.game_id)? != identity {
         return Err(ServiceError(
             ErrorCode::Cancelled,
             "作品绑定已变化，背景未应用。",
@@ -281,16 +402,73 @@ pub fn get(b: &Backend, request: Request) -> Result<Response> {
     }
     // Failed downloads must not persist as "this game has no background".
     if image.is_some() {
+        let mut receipt = serde_json::to_value(&image).unwrap();
+        receipt["selection_revision"] = SELECTION_REVISION.into();
+        receipt["policy_sources"] = serde_json::json!(policy.sources);
         b.database()?.save_metadata_cache(
             "kun",
             &key,
-            Some(&serde_json::to_string(&image).unwrap()),
+            Some(&serde_json::to_string(&receipt).unwrap()),
             "success",
             None,
             &now(),
         )?;
     }
-    Ok(Response { image })
+    Ok(Response {
+        image: image
+            .or_else(|| cached.and_then(|(image, _, _)| image.filter(|art| usable(b, &art.path)))),
+    })
+}
+
+fn receipt_matches(raw: &str, policy: &Policy) -> bool {
+    serde_json::from_str::<Value>(raw)
+        .ok()
+        .is_some_and(|value| {
+            value["selection_revision"].as_u64() == Some(SELECTION_REVISION)
+                && value["policy_sources"] == serde_json::json!(policy.sources)
+        })
+}
+
+fn needs_discovered_steam(policy: &Policy, image: Option<&Artwork>) -> bool {
+    let Some(steam) = policy.sources.iter().position(|source| source == "steam") else {
+        return false;
+    };
+    image.is_none()
+        || image.is_some_and(|art| {
+            policy
+                .sources
+                .iter()
+                .position(|source| source == &art.provider)
+                .is_some_and(|current| steam < current)
+        })
+}
+
+fn unique_reference(work: &Value, provider: &str) -> Option<String> {
+    let ids = work["refs"]
+        .as_array()?
+        .iter()
+        .filter(|r| r["source"] == provider)
+        .filter_map(|r| r["external_id"].as_str())
+        .filter(|id| provider != "vndb" || super::potatovn_art::banner_url(id).is_some())
+        .collect::<std::collections::BTreeSet<_>>();
+    (ids.len() == 1).then(|| ids.into_iter().next().unwrap().to_owned())
+}
+fn load_catalog(
+    b: &Backend,
+    request: &Request,
+    identity: &catalog_identity::Input,
+    attempted: &mut bool,
+    catalog: &mut Option<Value>,
+) -> Result<()> {
+    if *attempted {
+        return Ok(());
+    }
+    *attempted = true;
+    let bindings = identity.resolve_artwork(b, &request.game_id, request.refresh)?;
+    if !bindings.is_empty() {
+        *catalog = kun::catalog_art_work(b, &bindings)?;
+    }
+    Ok(())
 }
 
 /// Runs inside the scraper's staged database, so cancellation or a conflicting
@@ -325,7 +503,7 @@ fn prefetch_with(
 /// Prepared imports keep metadata isolated; a content-addressed image receipt
 /// can safely enter the shared cache before the new game receives its final ID.
 pub(crate) fn copy_prepared_cache(stage: &Backend, live: &Backend, game: &str) -> Result<()> {
-    let identity = catalog_identity::Input::read(stage, game)?;
+    let identity = catalog_identity::Input::artwork(stage, game)?;
     let key = format!("showroom-art:v1:{}", identity.key());
     let cached = stage.database()?.metadata_cache_response("kun", &key)?;
     if let Some((raw, at)) = cached {
@@ -345,6 +523,136 @@ pub(crate) fn copy_prepared_cache(stage: &Backend, live: &Backend, game: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog_vndb_ref_selects_potatovn_cache_and_preserves_portrait_and_offline_art() {
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.clone()).unwrap();
+        let game = game(&b);
+        let cached = put_art(&b, &game);
+        let work = serde_json::json!({"object":"work","id":"517","medium":"galgame","refs":[{"source":"vndb","external_id":"v31813"}],"covers":[]});
+        assert_eq!(unique_reference(&work, "vndb").as_deref(), Some("v31813"));
+        assert!(unique_reference(&serde_json::json!({"refs":[{"source":"vndb","external_id":"v1"},{"source":"vndb","external_id":"v2"}]}),"vndb").is_none());
+        b.database()
+            .unwrap()
+            .save_metadata_cache(
+                "kun",
+                "showroom-catalog:v1:517",
+                Some(&work.to_string()),
+                "success",
+                None,
+                &now(),
+            )
+            .unwrap();
+        let receipt = serde_json::json!({"path":cached.path});
+        b.database()
+            .unwrap()
+            .save_metadata_cache(
+                "potatovn",
+                "potatovn-banner:v1:v31813",
+                Some(&receipt.to_string()),
+                "success",
+                None,
+                &now(),
+            )
+            .unwrap();
+        let selected = get(
+            &b,
+            Request {
+                game_id: game.clone(),
+                refresh: false,
+                cache_only: false,
+            },
+        )
+        .unwrap()
+        .image
+        .unwrap();
+        assert_eq!(selected.provider, "potatovn");
+        assert_eq!(
+            selected.source_url,
+            "https://statics.potatovn.net/banner/v31813.png"
+        );
+        assert_eq!(
+            b.database()
+                .unwrap()
+                .get_game(&game)
+                .unwrap()
+                .summary
+                .cover_url
+                .as_deref(),
+            Some("covers/portrait.png")
+        );
+        assert_eq!(
+            get(
+                &b,
+                Request {
+                    game_id: game,
+                    refresh: false,
+                    cache_only: true
+                }
+            )
+            .unwrap()
+            .image
+            .unwrap()
+            .provider,
+            "potatovn"
+        );
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn steam_discovered_in_catalog_still_respects_the_selected_provider_priority() {
+        let art = Artwork {
+            path: "covers/fixture.png".into(),
+            provider: "kun".into(),
+            source_url: String::new(),
+        };
+        let mut policy = Policy::default();
+        assert!(needs_discovered_steam(&policy, Some(&art)));
+        policy.sources.reverse();
+        assert!(!needs_discovered_steam(&policy, Some(&art)));
+        assert!(needs_discovered_steam(&policy, None));
+        policy.sources = vec!["kun".into()];
+        assert!(!needs_discovered_steam(&policy, None));
+    }
+    #[test]
+    fn changing_background_priority_invalidates_online_selection_without_losing_offline_art() {
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.clone()).unwrap();
+        let game = game(&b);
+        let art = put_art(&b, &game);
+        let mut policy = Policy::default();
+        let mut receipt = serde_json::to_value(&art).unwrap();
+        receipt["selection_revision"] = SELECTION_REVISION.into();
+        receipt["policy_sources"] = serde_json::json!(policy.sources);
+        let raw = receipt.to_string();
+        assert!(receipt_matches(&raw, &policy));
+        policy.sources.reverse();
+        assert!(!receipt_matches(&raw, &policy));
+        assert!(!receipt_matches(
+            &serde_json::to_string(&art).unwrap(),
+            &policy
+        ));
+        let mut config = metadata_sources::get(&b).unwrap();
+        config.background_art = policy;
+        metadata_sources::save(&b, config).unwrap();
+        assert_eq!(
+            get(
+                &b,
+                Request {
+                    game_id: game,
+                    cache_only: true,
+                    refresh: false
+                }
+            )
+            .unwrap()
+            .image
+            .unwrap()
+            .path,
+            art.path
+        );
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
     fn game(b: &Backend) -> String {
         let game = b
             .database()
@@ -416,7 +724,14 @@ mod tests {
         legacy.as_object_mut().unwrap().remove("background_art");
         let loaded: metadata_sources::Config = serde_json::from_value(legacy).unwrap();
         assert!(loaded.background_art.cache_on_scrape);
-        assert_eq!(loaded.background_art.sources, ["steam", "kun"]);
+        assert_eq!(loaded.background_art.sources, ["potatovn", "steam", "kun"]);
+        let mut old: Policy =
+            serde_json::from_str(r#"{"cache_on_scrape":true,"sources":["steam","kun"]}"#).unwrap();
+        old.normalize();
+        assert_eq!(old.sources, ["potatovn", "steam", "kun"]);
+        old.sources = vec!["steam".into(), "kun".into()];
+        old.normalize();
+        assert_eq!(old.sources, ["steam", "kun"]);
         for sources in [vec!["kun".into(), "kun".into()], vec!["unknown".into()]] {
             c.background_art.sources = sources;
             assert!(metadata_sources::save(&b, c.clone()).is_err());
@@ -424,6 +739,7 @@ mod tests {
         c.background_art = Policy {
             cache_on_scrape: false,
             sources: vec![],
+            ..Default::default()
         };
         metadata_sources::save(&b, c).unwrap();
         drop(b);
@@ -439,6 +755,9 @@ mod tests {
         let mut calls = vec![];
         let art = select_sources(&policy, |source| {
             calls.push(source.to_owned());
+            if source == "potatovn" {
+                return Ok(None);
+            }
             if source == "steam" {
                 return Err(ServiceError(ErrorCode::NetworkUnavailable, "fixture"));
             }
@@ -450,7 +769,7 @@ mod tests {
         })
         .unwrap()
         .unwrap();
-        assert_eq!(calls, ["steam", "kun"]);
+        assert_eq!(calls, ["potatovn", "steam", "kun"]);
         assert_eq!(art.provider, "kun");
         policy.sources.reverse();
         calls.clear();
@@ -642,9 +961,9 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn banner_candidates_use_resolution_and_do_not_automatically_include_story_screenshots() {
+    fn banner_candidates_prioritize_purpose_before_resolution_and_exclude_story_screenshots() {
         let work = serde_json::json!({"banner":{"url":"https://image.kungal.iloveren.link/banner.webp","origin":"cover","width":1920,"height":1080},"covers":[
-            {"url":"https://image.kungal.iloveren.link/wide.webp","width":2400,"height":800}
+            {"url":"https://image.kungal.iloveren.link/wide.webp","width":4800,"height":2400}
         ]});
         assert_eq!(
             catalog_landscapes(&work)[0],
@@ -660,6 +979,21 @@ mod tests {
         assert_eq!(
             catalog_landscapes(&cover),
             ["https://image.kungal.iloveren.link/amaka.webp"]
+        );
+    }
+    #[test]
+    fn package_front_is_a_fallback_after_suitable_presentation_covers() {
+        let work = serde_json::json!({"covers": [
+            {"url":"https://image.kungal.iloveren.link/package.webp", "width":6000,"height":4000,"cover_kind":"pkgfront"},
+            {"url":"https://image.kungal.iloveren.link/art.webp", "width":1600,"height":900},
+            {"url":"https://image.kungal.iloveren.link/shot.webp", "width":4000,"height":2000,"origin":"screenshot"}
+        ]});
+        assert_eq!(
+            catalog_landscapes(&work),
+            [
+                "https://image.kungal.iloveren.link/art.webp",
+                "https://image.kungal.iloveren.link/package.webp"
+            ]
         );
     }
     #[test]
@@ -775,6 +1109,80 @@ mod tests {
             catalog_landscapes(&work),
             ["https://image.kungal.iloveren.link/good.jpg"]
         );
+    }
+    #[test]
+    fn custom_image_import_is_portable_and_preserves_the_library_cover() {
+        let root = std::env::temp_dir().join(id());
+        let b = Backend::open(root.join("data")).unwrap();
+        let game = game(&b);
+        let original = b
+            .database()
+            .unwrap()
+            .get_game(&game)
+            .unwrap()
+            .summary
+            .cover_url;
+        let source = root.join("user-art.png");
+        image::RgbImage::new(1600, 900).save(&source).unwrap();
+        let imported = import_image(
+            &b,
+            ImportImage {
+                game_id: game.clone(),
+                path: source.to_string_lossy().into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(imported.aspect, 1600.0 / 900.0);
+        std::fs::remove_file(source).unwrap();
+        assert!(b.data_directory.join(&imported.path).is_file());
+        let mut settings = app_settings::get(&b).unwrap();
+        settings.artwork_compositions.insert(
+            game.clone(),
+            app_settings::ArtworkComposition {
+                image: Some(imported.clone()),
+                ..Default::default()
+            },
+        );
+        app_settings::save(&b, settings).unwrap();
+        assert_eq!(
+            b.database()
+                .unwrap()
+                .get_game(&game)
+                .unwrap()
+                .summary
+                .cover_url,
+            original
+        );
+        drop(b);
+        let b = Backend::open(root.join("data")).unwrap();
+        assert_eq!(
+            app_settings::get(&b).unwrap().artwork_compositions[&game]
+                .image
+                .as_ref()
+                .unwrap()
+                .path,
+            imported.path
+        );
+        let invalid = root.join("bad.png");
+        std::fs::write(&invalid, b"not an image").unwrap();
+        assert!(import_image(
+            &b,
+            ImportImage {
+                game_id: game.clone(),
+                path: invalid.to_string_lossy().into()
+            }
+        )
+        .is_err());
+        assert!(import_image(
+            &b,
+            ImportImage {
+                game_id: game,
+                path: "relative.png".into()
+            }
+        )
+        .is_err());
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn cached_art_survives_reopen_without_replacing_the_library_cover() {

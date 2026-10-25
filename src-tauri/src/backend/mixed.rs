@@ -252,6 +252,7 @@ mod tests {
         task.background_art = Some(super::super::showroom_art::Policy {
             cache_on_scrape: false,
             sources: vec!["kun".into()],
+            ..Default::default()
         });
         confirm_with(&b, task, |stage, q| {
             let policy = metadata_sources::get(stage)?.background_art;

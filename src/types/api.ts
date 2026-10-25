@@ -181,6 +181,7 @@ export interface CommandPayloads {
   install_app_update: { confirmed: true };
   open_app_update_release: { download: boolean };
   cache_remote_image: { url: string; avatar: boolean };
+  import_showroom_image: { game_id: string; path: string };
   open_bangumi_login: Record<string, never>;
   preview_metadata_refresh: { config?: MetadataConfig };
   start_metadata_refresh: {
@@ -466,6 +467,7 @@ export interface CommandResults {
   install_app_update: AppUpdateStatus;
   open_app_update_release: boolean;
   cache_remote_image: string;
+  import_showroom_image: { path: string; aspect: number };
   open_bangumi_login: boolean;
   preview_metadata_refresh: MetadataRefreshStatus;
   start_metadata_refresh: MetadataRefreshStatus;
@@ -692,6 +694,7 @@ export const IMPLEMENTED_COMMANDS = [
   'get_kun_ratings',
   'get_catalog_story',
   'get_showroom_art',
+  'import_showroom_image',
   'get_release_calendar',
   'get_catalog_reviews',
   'get_catalog_character',
