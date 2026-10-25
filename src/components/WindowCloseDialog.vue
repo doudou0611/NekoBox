@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
 }
-:root[data-motion="reduced"] .close-option {
+:root[data-motion='reduced'] .close-option {
   transition: none;
   transform: none;
 }

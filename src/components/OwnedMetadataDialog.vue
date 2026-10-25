@@ -456,10 +456,10 @@ h2 {
   color: var(--muted);
   flex-shrink: 0;
 }
-.owned-item[data-status="completed"] .owned-status {
+.owned-item[data-status='completed'] .owned-status {
   color: var(--success);
 }
-.owned-item:is([data-status="failed"], [data-status="no_match"]) .owned-status {
+.owned-item:is([data-status='failed'], [data-status='no_match']) .owned-status {
   color: var(--warning);
 }
 .owned-item.active .owned-status {
@@ -554,8 +554,8 @@ footer > div {
     transition: none !important;
   }
 }
-:global(:root[data-motion="reduced"] .owned-metadata-dialog),
-:global(:root[data-motion="reduced"] .owned-metadata-dialog *) {
+:global(:root[data-motion='reduced'] .owned-metadata-dialog),
+:global(:root[data-motion='reduced'] .owned-metadata-dialog *) {
   animation: none !important;
   transition: none !important;
 }

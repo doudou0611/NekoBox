@@ -4,6 +4,28 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const repository = 'https://github.com/doudou0611/NekoBox';
+export function readRepositoryVersion(root) {
+  const read = (path) => readFileSync(join(root, path), 'utf8');
+  const json = JSON.parse(read('src-tauri/tauri.conf.json')).version;
+  const npm = JSON.parse(read('package.json')).version;
+  const cargo = read('src-tauri/Cargo.toml')
+    .match(/^version\s*=\s*"([^"]+)"/m)
+    ?.at(1);
+  const lock = read('src-tauri/Cargo.lock')
+    .match(/^name = "galgame-manager"\r?\nversion = "([^"]+)"/m)
+    ?.at(1);
+  const versions = { tauri: json, npm, cargo, lock };
+  for (const [file, version] of Object.entries(versions))
+    if (!version) throw Error(`无法读取 ${file} 的版本号。`);
+  const unique = new Set(Object.values(versions));
+  if (unique.size !== 1)
+    throw Error(
+      `版本号不一致：${Object.entries(versions)
+        .map(([file, version]) => `${file}=${version}`)
+        .join('，')}。`,
+    );
+  return json;
+}
 export function createUpdateManifest({
   version,
   signatures,
@@ -148,9 +170,7 @@ export function writeReleaseChecksums(directory) {
 
 async function main() {
   const root = resolve(import.meta.dirname, '..');
-  const { version } = JSON.parse(
-    readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'),
-  );
+  const version = readRepositoryVersion(root);
   if (process.argv.includes('--verify')) return verifyPublishedRelease(version);
   const directory = resolve(root, '.tools/releases', `v${version}`);
   const signatures = {};

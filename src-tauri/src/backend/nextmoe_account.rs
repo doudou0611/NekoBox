@@ -515,7 +515,16 @@ fn listen_callback(
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
-            Err(_) => break,
+            Err(_) => {
+                finish(
+                    backend,
+                    state,
+                    "failed",
+                    "登录服务连接异常，请重新发起授权。",
+                    None,
+                );
+                return;
+            }
         };
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));

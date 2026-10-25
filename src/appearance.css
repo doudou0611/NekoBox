@@ -95,6 +95,12 @@
   ) {
   background: var(--surface) !important;
 }
+/* Tailwind's optimizer drops the standard property when a rule contains both
+   prefixed and standard backdrop-filter declarations. Keep this Chromium path
+   in a standard-only rule. */
+#startup-loading-host .startup-loading {
+  backdrop-filter: var(--startup-backdrop) !important;
+}
 /* Thin, rounded, theme-aware scrollbars. Native high-contrast remains available. */
 /* The optional VM profile retains the full interaction timeline, but avoids transparent
    desktop composition and full-surface blur at Retina pixel densities. */

@@ -917,7 +917,7 @@ mod tests {
                 .unwrap();
         let before = live.database().unwrap().metadata_cache_snapshot().unwrap();
         let mut db = Database::in_memory().unwrap();
-        db.restore_verified_snapshot(&*live.database().unwrap())
+        db.restore_verified_snapshot(&live.database().unwrap())
             .unwrap();
         let mut stage = live.clone();
         stage.db = Arc::new(Mutex::new(db));
@@ -940,7 +940,7 @@ mod tests {
             .commit_metadata_refresh_with_cache(
                 &game,
                 &expected,
-                &*stage.database().unwrap(),
+                &stage.database().unwrap(),
                 &["kun".into()],
                 Some(&before)
             )

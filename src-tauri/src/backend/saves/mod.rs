@@ -97,7 +97,7 @@ fn snapshot_directory(
     label: Option<String>,
     note: Option<String>,
 ) -> Result<SaveSnapshot> {
-    let current = manifest(&source)?;
+    let current = manifest(source)?;
     let mut snapshot = SaveSnapshot {
         id: id(),
         save_profile_id: p.id.clone(),
@@ -115,7 +115,7 @@ fn snapshot_directory(
     make_directory(destination.parent().unwrap())?;
     let temporary = destination.with_extension("partial");
     let write = (|| {
-        write_archive(&source, &temporary, &current)?;
+        write_archive(source, &temporary, &current)?;
         let stamp = digest(&temporary, MAX_TOTAL + 16 * 1024 * 1024)?;
         if read_archive(&temporary, &stamp.sha256, None)? != current {
             return Err(conflict("快照内容与存档不一致，备份未保存。"));

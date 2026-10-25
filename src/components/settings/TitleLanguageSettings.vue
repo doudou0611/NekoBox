@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { TITLE_LANGUAGE_LABELS, TITLE_LANGUAGE_OPTIONS } from '../../services/titlePreferences';
+import {
+  TITLE_LANGUAGE_LABELS,
+  TITLE_LANGUAGE_OPTIONS,
+} from '../../services/titlePreferences';
 import type { TitleLanguage } from '../../types/settings';
 import PreviewIcon from '../preview/PreviewIcon.vue';
 
@@ -37,10 +40,7 @@ function choosePrimary(language: TitleLanguage) {
 
 function chooseSecondary(language: TitleLanguage) {
   if (props.disabled) return;
-  emit(
-    'update:secondary',
-    props.secondary === language ? null : language,
-  );
+  emit('update:secondary', props.secondary === language ? null : language);
 }
 </script>
 
@@ -49,9 +49,7 @@ function chooseSecondary(language: TitleLanguage) {
     <div class="title-language-heading">
       <div>
         <h4>故事该以怎样的名字相遇</h4>
-        <p>
-          标题语言只改变展示方式，不覆盖各来源保存的原始三语标题。
-        </p>
+        <p>标题语言只改变展示方式，不覆盖各来源保存的原始三语标题。</p>
       </div>
       <span class="title-language-mark"
         ><PreviewIcon name="font" :size="15" />TITLE</span
@@ -70,8 +68,7 @@ function chooseSecondary(language: TitleLanguage) {
             <span v-if="secondaryTitle">{{ secondaryTitle }}</span>
           </Transition>
           <small
-            >{{ TITLE_LANGUAGE_LABELS[primary] }} ·
-            {{ secondaryLabel }}</small
+            >{{ TITLE_LANGUAGE_LABELS[primary] }} · {{ secondaryLabel }}</small
           >
         </div>
       </Transition>

@@ -420,7 +420,7 @@ pub(super) fn prepare_with(
         .chain(snapshot.priority.iter().map(String::as_str))
         .find_map(|provider| {
             snapshot.fields.iter().find(|field| {
-                &field.provider == provider
+                field.provider == provider
                     && matches!(
                         field.field.as_str(),
                         "title" | "title_alt" | "title_zh" | "title_en" | "title_ja"

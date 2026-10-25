@@ -421,7 +421,7 @@
     transform: none;
   }
 }
-:root[data-motion="reduced"]
+:root[data-motion='reduced']
   :is(
     .workspace-card,
     .workspace-process-picker,

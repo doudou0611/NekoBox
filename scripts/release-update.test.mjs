@@ -1,13 +1,52 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createUpdateManifest,
   validateReleaseManifest,
   writeReleaseChecksums,
+  readRepositoryVersion,
 } from './release-update.mjs';
+
+test('release manifests require every repository version file to agree', () => {
+  const root = mkdtempSync(join(tmpdir(), 'nekobox-version-'));
+  const version = (value) => `{"version":"${value}"}\n`;
+  const writeVersions = (npm = '0.1.1', cargo = '0.1.1', lock = cargo) => {
+    mkdirSync(join(root, 'src-tauri'), { recursive: true });
+    writeFileSync(join(root, 'src-tauri/tauri.conf.json'), version('0.1.1'));
+    writeFileSync(join(root, 'package.json'), version(npm));
+    writeFileSync(
+      join(root, 'src-tauri/Cargo.toml'),
+      `[package]\nname="galgame-manager"\nversion="${cargo}"\n`,
+    );
+    writeFileSync(
+      join(root, 'src-tauri/Cargo.lock'),
+      `[[package]]\nname = "galgame-manager"\nversion = "${lock}"\n`,
+    );
+  };
+  try {
+    writeVersions();
+    assert.equal(readRepositoryVersion(root), '0.1.1');
+    for (const [npm, cargo, lock] of [
+      ['0.1.2', '0.1.1', '0.1.1'],
+      ['0.1.1', '0.1.2', '0.1.2'],
+      ['0.1.1', '0.1.1', '0.1.2'],
+    ]) {
+      writeVersions(npm, cargo, lock);
+      assert.throws(() => readRepositoryVersion(root), /版本号不一致/);
+    }
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
 
 test('complete manifests pin both architectures to the same release and embed signature contents', () => {
   const manifest = createUpdateManifest({

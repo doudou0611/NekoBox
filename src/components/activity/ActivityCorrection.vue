@@ -215,7 +215,7 @@ defineExpose({ open });
   color: var(--muted);
   font-size: calc(12px * var(--font-scale, 1));
 }
-.activity-correction input:not([type="checkbox"]) {
+.activity-correction input:not([type='checkbox']) {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--border);
@@ -251,7 +251,7 @@ defineExpose({ open });
   color: var(--danger);
   font-size: calc(13px * var(--font-scale, 1));
 }
-:root[data-motion="reduced"] .activity-correction[open] {
+:root[data-motion='reduced'] .activity-correction[open] {
   animation: none;
 }
 </style>

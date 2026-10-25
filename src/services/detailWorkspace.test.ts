@@ -54,9 +54,7 @@ describe('detail workspace data', () => {
       title_zh: '中文',
       title_en: 'English',
     });
-    expect(
-      changedMetadata({ ...base, title_zh: '新中文' }, base),
-    ).toEqual({
+    expect(changedMetadata({ ...base, title_zh: '新中文' }, base)).toEqual({
       changes: { title_zh: '新中文' },
       expected: { title_zh: '中文' },
     });

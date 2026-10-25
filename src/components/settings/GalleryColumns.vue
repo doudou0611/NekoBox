@@ -108,7 +108,7 @@ function change(value: unknown) {
     background var(--micro-duration) var(--ease-standard),
     border-color var(--micro-duration) var(--ease-standard);
 }
-.gallery-columns-trigger[data-state="open"] {
+.gallery-columns-trigger[data-state='open'] {
   background: var(--accent-wash);
   border-color: var(--accent-ink, var(--accent));
 }
@@ -116,7 +116,7 @@ function change(value: unknown) {
   color: var(--muted);
   transition: transform var(--feedback-duration) var(--ease-standard);
 }
-.gallery-columns-trigger[data-state="open"] svg {
+.gallery-columns-trigger[data-state='open'] svg {
   transform: rotate(180deg);
 }
 .gallery-columns-menu {
@@ -156,14 +156,14 @@ function change(value: unknown) {
 .gallery-columns-option[data-highlighted] {
   background: var(--surface-hover);
 }
-.gallery-columns-option[data-state="checked"] {
+.gallery-columns-option[data-state='checked'] {
   background: var(--accent-wash);
   color: var(--accent-ink, var(--accent));
 }
-.gallery-columns-menu[data-state="open"] {
+.gallery-columns-menu[data-state='open'] {
   animation: gallery-columns-in var(--feedback-duration) var(--ease-standard);
 }
-.gallery-columns-menu[data-state="closed"] {
+.gallery-columns-menu[data-state='closed'] {
   animation: gallery-columns-out var(--micro-duration) var(--ease-exit);
 }
 .gallery-columns-preview {
@@ -231,13 +231,13 @@ function change(value: unknown) {
     transform: translateY(-3px);
   }
 }
-:root[data-motion="reduced"] .gallery-columns-menu {
+:root[data-motion='reduced'] .gallery-columns-menu {
   animation: none;
 }
-:root[data-motion="reduced"] .gallery-columns-trigger,
-:root[data-motion="reduced"] .gallery-columns-trigger svg,
-:root[data-motion="reduced"] .gallery-columns-option,
-:root[data-motion="reduced"] .gallery-columns-mini {
+:root[data-motion='reduced'] .gallery-columns-trigger,
+:root[data-motion='reduced'] .gallery-columns-trigger svg,
+:root[data-motion='reduced'] .gallery-columns-option,
+:root[data-motion='reduced'] .gallery-columns-mini {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {

@@ -6,8 +6,10 @@ fn main() {
     let root = std::env::temp_dir().join(format!("neko-kun-probe-{}", backend::id()));
     let result = (|| -> backend::Result<()> {
         let b = Backend::open(root.join("data"))?;
-        let mut config = metadata_sources::Config::default();
-        config.scraper = "kun".into();
+        let mut config = metadata_sources::Config {
+            scraper: "kun".into(),
+            ..Default::default()
+        };
         for source in &mut config.sources {
             source.enabled = source.provider == "kun";
         }

@@ -14,12 +14,14 @@ import AlreadyRunning from './components/AlreadyRunning.vue';
 import { prepareStartupTypography } from './services/startupTypography';
 import { notify } from './stores/library';
 import StartupLoading from './components/StartupLoading.vue';
+import { applyStartupGlass } from './composables/useDesktopMaterial';
 import { beginStartup, cancelStartup, setStartupPhase } from './stores/startup';
 
 async function start() {
   let typographyNotice: string | null = null;
   if (isTauri()) {
     beginStartup();
+    applyStartupGlass();
     const root = document.getElementById('app')!;
     root.inert = true;
     root.setAttribute('aria-busy', 'true');

@@ -137,9 +137,7 @@ fn standalone(face: &ttf_parser::Face<'_>) -> Result<Vec<u8>> {
         out[row + 4..row + 8].copy_from_slice(&sum.to_be_bytes());
         out[row + 8..row + 12].copy_from_slice(&(start as u32).to_be_bytes());
         out[row + 12..row + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
-        while out.len() % 4 != 0 {
-            out.push(0);
-        }
+        out.resize(out.len().div_ceil(4) * 4, 0);
         if out.len() as u64 > LIMIT {
             return Err(invalid("单个字体不能超过 128 MB。"));
         }

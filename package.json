@@ -1,6 +1,6 @@
 {
   "name": "galgame-manager",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "license": "MIT",
   "private": true,
   "type": "module",

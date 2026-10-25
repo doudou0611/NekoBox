@@ -36,10 +36,7 @@ export function changedMetadata(
     expected: MetadataChanges = {};
   for (const field of metadataEditableKeys) {
     const raw = draft[field];
-    const value =
-      typeof raw === 'string'
-        ? raw.trim() || null
-        : raw;
+    const value = typeof raw === 'string' ? raw.trim() || null : raw;
     if (value !== baseline[field]) {
       Object.assign(changes, { [field]: value });
       Object.assign(expected, { [field]: baseline[field] });

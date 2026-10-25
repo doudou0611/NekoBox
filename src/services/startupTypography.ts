@@ -18,9 +18,9 @@ export async function prepareStartupTypography(
           ),
         ),
       ];
-      const results = await Promise.allSettled(ids.map((id) => ensureFont(id)));
+      const settled = await Promise.allSettled(ids.map((id) => ensureFont(id)));
       applyTypography();
-      return results.some((result) => result.status === 'rejected')
+      return settled.some((result) => result.status === 'rejected')
         ? '部分字体未能加载，已使用默认字体回退。'
         : null;
     } catch {

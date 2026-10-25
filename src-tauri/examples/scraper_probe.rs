@@ -15,8 +15,10 @@ fn main() {
     let root = std::env::temp_dir().join(format!("neko-scraper-probe-{}", backend::id()));
     let result = (|| -> backend::Result<()> {
         let b = Backend::open(root.clone())?;
-        let mut config = metadata_sources::Config::default();
-        config.scraper = provider.into();
+        let mut config = metadata_sources::Config {
+            scraper: provider.into(),
+            ..Default::default()
+        };
         for source in &mut config.sources {
             source.enabled = source.provider == provider;
         }

@@ -397,6 +397,7 @@ impl Database {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(values)
     }
+    #[cfg(test)]
     pub(crate) fn refresh_game_ids(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .connection
@@ -513,6 +514,7 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
+    #[cfg(test)]
     pub(crate) fn commit_metadata_refresh(
         &mut self,
         game: &str,

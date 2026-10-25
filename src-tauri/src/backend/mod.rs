@@ -224,6 +224,12 @@ pub fn localized_source_tag(value: &str) -> Option<String> {
     Some(translated.to_owned())
 }
 
+/// Shared production state for backend services.
+///
+/// Lock hierarchy: `operation_gate` is the outermost gate, followed by
+/// `launch_lock`, then save/transfer/backup managers and provider-specific
+/// locks. A long network/login operation must release earlier locks first, or
+/// run in a worker, so foreground commands remain responsive.
 #[derive(Clone)]
 pub struct Backend {
     pub db: Arc<Mutex<Database>>,

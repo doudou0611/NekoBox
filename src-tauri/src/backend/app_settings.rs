@@ -286,19 +286,42 @@ mod tests {
         assert_eq!(settings.typography.title_weight, 500);
         assert!(settings.typography.body_font_id.is_none());
         assert!(settings.validate().is_ok());
-        for scale in [79, 151, u16::MAX] {
-            let mut t = Typography::default();
-            t.text_scale = scale;
-            assert!(t.validate().is_err());
+        for invalid in [
+            Typography {
+                text_scale: 79,
+                ..Default::default()
+            },
+            Typography {
+                text_scale: 151,
+                ..Default::default()
+            },
+            Typography {
+                text_scale: u16::MAX,
+                ..Default::default()
+            },
+            Typography {
+                body_weight: 0,
+                ..Default::default()
+            },
+            Typography {
+                body_weight: 99,
+                ..Default::default()
+            },
+            Typography {
+                body_weight: 901,
+                ..Default::default()
+            },
+            Typography {
+                body_weight: u16::MAX,
+                ..Default::default()
+            },
+            Typography {
+                title_font_id: Some("../private.ttf".into()),
+                ..Default::default()
+            },
+        ] {
+            assert!(invalid.validate().is_err());
         }
-        for weight in [0, 99, 901, u16::MAX] {
-            let mut t = Typography::default();
-            t.body_weight = weight;
-            assert!(t.validate().is_err());
-        }
-        let mut t = Typography::default();
-        t.title_font_id = Some("../private.ttf".into());
-        assert!(t.validate().is_err());
     }
     #[test]
     fn old_preferences_prompt_before_close_and_choices_persist() {

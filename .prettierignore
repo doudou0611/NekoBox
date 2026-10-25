@@ -7,3 +7,4 @@ pnpm-lock.yaml
 Cargo.lock
 GALGAME_MANAGER.md
 docs/archive/
+.vitest

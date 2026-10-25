@@ -414,55 +414,58 @@ fn install(app: &tauri::AppHandle, confirmed: bool) -> backend::Result<UpdateSta
     Ok(pending.status.clone())
 }
 fn open(app: &tauri::AppHandle, download: bool) -> backend::Result<bool> {
-    let pending = state(app)?;
-    let url = if download {
-        pending
-            .status
-            .download_url
-            .as_deref()
-            .ok_or_else(|| backend::invalid("该架构的下载包暂不可用，请查看发布页面。"))?
-    } else {
-        &pending.status.release_url
-    };
-    // URLs originate only from a validated release or the fixed repository constant.
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        let value: Vec<u16> = std::ffi::OsStr::new(url)
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
-        let result = unsafe {
-            windows_sys::Win32::UI::Shell::ShellExecuteW(
-                std::ptr::null_mut(),
-                verb.as_ptr(),
-                value.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                1,
-            )
-        };
-        if result as isize <= 32 {
-            return Err(backend::invalid("无法打开系统浏览器。"));
+    let url = {
+        let pending = state(app)?;
+        if download {
+            pending
+                .status
+                .download_url
+                .clone()
+                .ok_or_else(|| backend::invalid("该架构的下载包暂不可用，请查看发布页面。"))?
+        } else {
+            pending.status.release_url.clone()
         }
-    }
-    #[cfg(target_os = "macos")]
-    if !std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(|_| backend::invalid("无法打开系统浏览器。"))?
-        .success()
-    {
+    };
+    open_external(&url)?;
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn open_external(url: &str) -> backend::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let value: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let verb: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
+    let result = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            value.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result as isize <= 32 {
         return Err(backend::invalid("无法打开系统浏览器。"));
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = url;
-        return Err(backend::invalid("当前平台尚未接入外部浏览器。"));
-    }
-    #[allow(unreachable_code)]
-    Ok(true)
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_external(url: &str) -> backend::Result<()> {
+    std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .spawn()
+        .map_err(|_| backend::invalid("无法打开系统浏览器。"))?;
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn open_external(_: &str) -> backend::Result<()> {
+    Err(backend::invalid("当前平台尚未接入外部浏览器。"))
 }
 fn response<T: Serialize>(id: String, result: backend::Result<T>) -> ApiResponse<T> {
     match result {

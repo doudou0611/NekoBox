@@ -1114,13 +1114,12 @@ fn empty_field_order_preserves_prior_data_when_provider_returns_other_fields() {
         )
         .unwrap();
     let mut config = Config::default();
-    config.field_orders = FIELDS
+    let mut field_orders = FIELDS
         .into_iter()
-        .map(|field| (field.into(), vec![]))
-        .collect();
-    config
-        .field_orders
-        .insert("description".into(), vec!["hikarinagi".into()]);
+        .map(|field| (field.to_owned(), vec![]))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    field_orders.insert("description".into(), vec!["hikarinagi".into()]);
+    config.field_orders = field_orders;
     save(&f.b, config).unwrap();
     confirm_with(
         &f.b,

@@ -1,11 +1,23 @@
 // Real startup/App lifecycle with isolated native IPC; no user database is opened.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '../.tools/browser-check/node_modules/playwright/index.mjs';
 const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
 const folder = '.tools/startup-loading-evidence';
 await mkdir(folder, { recursive: true });
+const fixtureFont = fileURLToPath(
+  new URL(
+    '../src-tauri/src/backend/fonts/tests/fixtures/startup-browser.ttf',
+    import.meta.url,
+  ),
+);
+const backdropFilter = (element) =>
+  [
+    getComputedStyle(element).backdropFilter,
+    getComputedStyle(element).webkitBackdropFilter,
+  ].find((value) => value && value !== 'none') ?? 'none';
 const browser = await chromium.launch({
   headless: true,
   executablePath:
@@ -70,7 +82,9 @@ try {
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => ++callback,
         unregisterCallback: () => {},
-        convertFileSrc: (name) => name,
+        // The FontFace loader needs fetchable bytes; a rejected load must not
+        // block the cover from rendering with fallback typography.
+        convertFileSrc: (name) => `/__userfont/${name}`,
         invoke: async (command, args) => {
           if (command.startsWith('plugin:event|')) return 1;
           window.startupRequests.push(command);
@@ -100,6 +114,13 @@ try {
               glass_enabled: true,
               primary_title_language: 'japanese',
               secondary_title_language: 'chinese',
+              typography: {
+                body_font_id: 'startup-font',
+                title_font_id: 'startup-font',
+                text_scale: 100,
+                body_weight: 400,
+                title_weight: 500,
+              },
             };
           else if (command === 'list_games') {
             listReads++;
@@ -111,11 +132,24 @@ try {
               'list_collections',
               'get_recommendations',
               'list_hikarifield_downloads',
-              'list_fonts',
               'list_recommendation_preferences',
             ].includes(command)
           )
             data = [];
+          else if (command === 'list_fonts')
+            data = [
+              {
+                id: 'startup-font',
+                name: 'Startup Serif',
+                family: 'Startup Serif',
+                filename: 'startup-font.ttf',
+                format: 'TTF',
+                weight: 400,
+                weight_range: [100, 900],
+                size_bytes: 1024,
+                imported_at: '2026-10-26T00:00:00Z',
+              },
+            ];
           else if (command === 'get_home_summary')
             data = {
               game_count: 1,
@@ -155,9 +189,22 @@ try {
         },
       };
     }, scenario);
+    await page.route('**/__userfont/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'font/ttf',
+        path: fixtureFont,
+      }),
+    );
     await page.goto(`${base}/#/games`, { waitUntil: 'domcontentloaded' });
     const overlay = page.locator('.startup-loading');
     await overlay.waitFor();
+    // The glass marker must exist before the cover mounts; no material switch
+    // is allowed when App hydrates the saved preference later.
+    assert.equal(
+      await page.evaluate(() => document.documentElement.dataset.globalGlass),
+      'on',
+    );
     assert(await page.locator('#app').evaluate((e) => e.inert));
     assert.equal(await page.locator('.exhibition-app').count(), 0);
     await page.keyboard.press('Control+k');
@@ -170,29 +217,33 @@ try {
       .getByRole('status')
       .filter({ hasText: '正在读取你的游戏库' })
       .waitFor();
+    if (!scenario.slowSettings) {
+      // Fonts prepared in the appearance phase already drive the cover text,
+      // so finishing the library load cannot swap typefaces mid-reveal.
+      await page.waitForFunction(() =>
+        document.documentElement.style
+          .getPropertyValue('--font-display')
+          .includes('NekoFont_startup-font'),
+      );
+      assert.match(
+        await overlay.evaluate((e) => getComputedStyle(e).fontFamily),
+        /NekoFont_startup-font/,
+      );
+    }
     assert(await overlay.isVisible());
     assert(await page.locator('#app').evaluate((e) => e.inert));
-    assert.match(
-      await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
-      /blur\(24px\)/,
-    );
+    assert.match(await overlay.evaluate(backdropFilter), /blur\(24px\)/);
     // Reproduce Windows native material and the optional rendering profile:
     // neither blanket rule may suppress this temporary startup backdrop.
     await page.evaluate(() => {
       document.documentElement.dataset.windowMaterial = 'windows-acrylic';
       document.documentElement.dataset.globalGlass = 'on';
     });
-    assert.match(
-      await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
-      /blur\(24px\)/,
-    );
+    assert.match(await overlay.evaluate(backdropFilter), /blur\(24px\)/);
     await page.evaluate(() => {
       document.documentElement.dataset.renderProfile = 'virtual-machine';
     });
-    assert.match(
-      await overlay.evaluate((e) => getComputedStyle(e).backdropFilter),
-      /blur\(24px\)/,
-    );
+    assert.match(await overlay.evaluate(backdropFilter), /blur\(24px\)/);
     await page.evaluate(() => {
       delete document.documentElement.dataset.renderProfile;
     });
@@ -234,8 +285,6 @@ try {
     await overlay.waitFor({ state: 'detached' });
     assert.equal(await page.locator('#app').evaluate((e) => e.inert), false);
     await page.locator('[data-library-search]').fill('启动');
-    const module = await page.request.get(`${base}/src/stores/library.ts`);
-    assert(module.ok());
     await page.evaluate(async () => {
       const { refreshLibrary } = await import('/src/stores/library.ts');
       await refreshLibrary();

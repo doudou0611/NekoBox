@@ -12,8 +12,10 @@ fn main() {
     let root = std::env::temp_dir().join(format!("neko-ymgal-probe-{}", backend::id()));
     let result = (|| -> backend::Result<()> {
         let b = Backend::open(root.clone())?;
-        let mut config = backend::metadata_sources::Config::default();
-        config.scraper = "ymgal".into();
+        let mut config = backend::metadata_sources::Config {
+            scraper: "ymgal".into(),
+            ..Default::default()
+        };
         for s in &mut config.sources {
             s.enabled = s.provider == "ymgal";
         }

@@ -13,6 +13,17 @@ function savedGlass() {
 }
 export const global_glass_enabled = ref(savedGlass());
 
+/**
+ * Apply the first-frame glass marker before the startup cover mounts. The
+ * native accept/refine cycle may later fail and fall back, but the cover must
+ * not change material mid-reveal when App hydrates the saved preference.
+ */
+export function applyStartupGlass() {
+  const enabled = global_glass_enabled.value ? 'on' : 'off';
+  document.documentElement.dataset.desktopGlass = enabled;
+  document.documentElement.dataset.globalGlass = enabled;
+}
+
 export function useDesktopMaterial() {
   watchEffect(() => {
     // Sidebar and main content deliberately share one material preference.
