@@ -278,8 +278,8 @@ summary:focus-visible {
   .navigation-rail {
   background: var(--navigation-desktop-tint);
   /* CSS backdrop-filter cannot sample the desktop, and must not blur rail text. */
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .navigation-rail {
   position: fixed;

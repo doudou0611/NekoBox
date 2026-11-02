@@ -141,16 +141,14 @@ try {
     ),
     1,
   );
-  assert(
-    (await panel.locator('.cloud-save-route').textContent()).includes(
-      String.raw`\\psf\Games`,
-    ),
+  await page.waitForFunction(() =>
+    document
+      .querySelector('.cloud-save-route')
+      ?.textContent?.includes('//psf/Games'),
   );
-  assert(
-    !(await panel.locator('.cloud-save-route').textContent()).includes(
-      String.raw`\\?`,
-    ),
-  );
+  const routeText = await panel.locator('.cloud-save-route').innerText();
+  assert.match(routeText, /\/\/psf\/Games\/星空故事\/Save/);
+  assert.doesNotMatch(routeText, /\?\/UNC|\\\\\?/);
   await panel.screenshot({
     path: `${folder}/connected-light.png`,
     animations: 'disabled',

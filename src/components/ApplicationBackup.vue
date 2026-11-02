@@ -13,6 +13,7 @@ import {
   BACKUP_CATEGORIES,
   RESTORE_CATEGORIES,
   type BackupConfig,
+  type BackupMode,
   type ApplicationBackup as Backup,
   type BackupStatus,
   type ApplicationRestorePreview,
@@ -30,7 +31,9 @@ const config = reactive<BackupConfig>({
   on_game_exit: false,
   interval_minutes: 0,
   retention: 10,
+  max_archive_gib: 64,
   upload_local: false,
+  mode: 'full_backup',
   webdav_url: '',
   webdav_directory: '',
   webdav_username: '',
@@ -51,8 +54,8 @@ const legacyPending = ref(false);
 const restoreOptions = computed(() =>
   RESTORE_CATEGORIES.filter((v) => restore.value?.categories.includes(v.value)),
 );
-const fullLibraryRestore = computed(() =>
-  BACKUP_CATEGORIES.every((v) => restoreCategories.value.includes(v.value)),
+const fullLibraryRestore = computed(
+  () => restore.value?.mode === 'full_backup',
 );
 const disabled = computed(
   () => !desktop || !loaded.value || busy.value || !!state.value?.running,
@@ -66,7 +69,12 @@ const cloudLabels: Record<string, string> = {
   failed: '操作失败',
 };
 const date = (value: string) => new Date(value).toLocaleString('zh-CN');
-const size = (value: number) => `${(value / 1024 / 1024).toFixed(1)} MB`;
+const size = (value: number) => {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KiB`;
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(value / 1024 ** 3).toFixed(1)} GiB`;
+};
 async function load() {
   if (!desktop) return;
   try {
@@ -169,14 +177,17 @@ async function save() {
     };
   else await action();
 }
-async function create() {
-  const result = await run('导出游戏库数据', () =>
-    api('create_application_backup', {
-      directory: config.directory,
-    }),
+async function create(mode: BackupMode) {
+  const result = await run(
+    mode === 'full_backup' ? '创建完整备份' : '导出游戏库数据',
+    () =>
+      api('create_application_backup', {
+        directory: config.directory,
+        mode,
+      }),
   );
   if (result) {
-    resultMessage.value = `导出已保存：${formatPath(result.path)}`;
+    resultMessage.value = `${mode === 'full_backup' ? '完整备份' : '游戏库导出'}已保存：${formatPath(result.path)}`;
     history.value = await api('list_application_backups', {});
   }
 }
@@ -293,8 +304,8 @@ async function download(file_name: string) {
         <div class="export-emblem"><PreviewIcon name="tray" :size="30" /></div>
         <div class="export-heading">
           <span class="export-eyebrow">你的游戏库 · 随时珍藏</span>
-          <h4>一份完整的游戏库导出</h4>
-          <p>选择保存位置，即可一键导出。</p>
+          <h4>选择适合用途的导出方式</h4>
+          <p>库数据可以分享迁移，完整备份用于重装与故障恢复。</p>
         </div>
         <span class="export-format">.gmbak</span>
       </div>
@@ -316,9 +327,19 @@ async function download(file_name: string) {
           </div></label
         >
         <div class="preference-actions export-control-actions">
-          <button class="primary-button" :disabled="disabled" @click="create">
+          <button
+            class="primary-button"
+            :disabled="disabled"
+            @click="create('library_export')"
+          >
             <PreviewIcon name="download" :size="18" />
             {{ busy || state?.running ? '正在处理…' : '导出游戏库' }}</button
+          ><button
+            class="secondary-button"
+            :disabled="disabled"
+            @click="create('full_backup')"
+          >
+            创建完整备份</button
           ><button
             class="secondary-button"
             :disabled="disabled"
@@ -328,6 +349,9 @@ async function download(file_name: string) {
           </button>
         </div>
       </div>
+      <p class="settings-note">
+        游戏库导出包含库内事实、分类、自定义字段、封面与可移植偏好，不包含安装路径、原图截图、字体缓存或存档文件。完整备份另含设备配置、字体、截图、当前存档和历史存档；两者都不包含游戏程序或登录凭据。
+      </p>
       <p v-if="!desktop" class="settings-note">
         在桌面软件中可创建、校验与恢复真实备份。
       </p>
@@ -386,8 +410,15 @@ async function download(file_name: string) {
                     ? '云端下载'
                     : '自动导出'
               }}
-              · {{ size(item.size_bytes) }} ·
-              {{ item.encrypted ? '旧版文件' : '游戏库导出' }}</small
+              · {{ size(item.size_bytes) }} · 展开
+              {{ size(item.total_bytes) }} / {{ item.file_count }} 个文件 ·
+              {{
+                item.encrypted
+                  ? '旧版文件'
+                  : item.mode === 'full_backup'
+                    ? '完整备份'
+                    : '游戏库导出'
+              }}</small
             >
           </div>
           <div class="preference-actions preference-actions-inline">
@@ -438,7 +469,14 @@ async function download(file_name: string) {
       <article class="settings-card">
         <p class="settings-note">
           {{ date(restore!.created_at) }} · {{ restore!.game_count }} 部作品 ·
-          {{ restore!.attachment_count }} 个附件
+          {{ restore!.attachment_count }} 个附件 ·
+          {{ size(restore!.size_bytes) }} 包 /
+          {{ size(restore!.total_bytes) }} 展开 ·
+          {{ restore!.mode === 'full_backup' ? '完整备份' : '游戏库导出' }}
+        </p>
+        <p v-if="!restore!.complete" class="settings-error" role="alert">
+          此备份不完整，共 {{ restore!.missing_items.length }} 项缺失：
+          {{ restore!.missing_items.join('、') }}
         </p>
         <SettingsChecklist
           v-model="restoreCategories"
@@ -447,8 +485,8 @@ async function download(file_name: string) {
           :disabled="busy"
         />
         <p v-if="fullLibraryRestore" class="settings-note">
-          完整恢复会以备份替换本机游戏库与个人记录，不叠加游玩时长。HikariField
-          来源随游戏恢复，已有资料不自动补全。
+          完整恢复会以备份替换所选内容，不叠加游玩时长。异机恢复会保留本机设备身份，
+          恢复后自动同步暂停；云端缺少的记录不会被当作删除。
         </p>
         <div
           v-if="restoreCategories.includes('current_saves')"
@@ -565,6 +603,17 @@ async function download(file_name: string) {
           />
           <div class="preference-fields">
             <label class="preference-field"
+              >自动备份模式<select v-model="config.mode" :disabled="disabled">
+                <option value="full_backup">
+                  完整备份（含字体、截图与存档）
+                </option>
+                <option value="library_export">游戏库导出</option>
+              </select>
+              <small
+                >完整备份包含当前实际存档和软件管理的历史存档；两者都不包含程序或登录凭据。</small
+              ></label
+            >
+            <label class="preference-field"
               >定时间隔（分钟）<input
                 v-model.number="config.interval_minutes"
                 type="number"
@@ -579,6 +628,17 @@ async function download(file_name: string) {
                 max="100"
               /><small
                 >默认 10 份，范围 1～100；手动包和云端包不自动清理。</small
+              ></label
+            >
+            <label class="preference-field"
+              >单个备份包上限（GiB）<input
+                v-model.number="config.max_archive_gib"
+                type="number"
+                min="3"
+                max="256"
+              /><small
+                >默认 64 GiB，范围 3～256
+                GiB；同时限制包文件和展开内容总量。</small
               ></label
             >
           </div>

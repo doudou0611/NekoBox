@@ -5,7 +5,13 @@ use super::{
     credential::{NativeVault, Vault},
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Read, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
 #[derive(Deserialize)]
 pub struct LocalRequest {
     pub backup_id: String,
@@ -68,7 +74,6 @@ fn config(b: &Backend) -> Result<Config> {
 }
 fn client() -> Result<reqwest::blocking::Client> {
     super::network::builder()
-        .timeout(Duration::from_secs(120))
         .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -138,6 +143,141 @@ fn bounded(response: reqwest::blocking::Response, limit: u64) -> Result<Vec<u8>>
     }
     Ok(bytes)
 }
+
+struct PartialDownload {
+    path: PathBuf,
+}
+
+impl PartialDownload {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for PartialDownload {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn response_stamp(response: reqwest::blocking::Response, limit: u64) -> Result<(u64, String)> {
+    let expected = response.content_length();
+    if expected.is_some_and(|value| value > limit) {
+        return Err(invalid("云端文件超过当前备份大小上限。"));
+    }
+    let mut response = response.take(limit.saturating_add(1));
+    let mut hash = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|_| invalid("云端下载中断。"))?;
+        if read == 0 {
+            break;
+        }
+        size = size
+            .checked_add(read as u64)
+            .ok_or_else(|| invalid("云端文件大小溢出。"))?;
+        if size > limit {
+            return Err(invalid("云端文件超过当前备份大小上限。"));
+        }
+        hash.update(&buffer[..read]);
+    }
+    if expected.is_some_and(|value| value != size) {
+        return Err(invalid("云端响应长度与实际内容不一致。"));
+    }
+    Ok((size, format!("{:x}", hash.finalize())))
+}
+
+fn download_to_partial(
+    response: reqwest::blocking::Response,
+    directory: &Path,
+    limit: u64,
+) -> Result<(PartialDownload, u64, String)> {
+    let expected = response.content_length();
+    if expected.is_some_and(|value| value > limit) {
+        return Err(invalid("云端文件超过当前备份大小上限。"));
+    }
+    let partial = PartialDownload::new(directory.join(format!(".{}.partial", id())));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial.path())
+        .map_err(|_| invalid("下载临时文件无法创建。"))?;
+    let mut response = response.take(limit.saturating_add(1));
+    let mut hash = Sha256::new();
+    let mut size = 0_u64;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|_| invalid("云端下载中断。"))?;
+        if read == 0 {
+            break;
+        }
+        size = size
+            .checked_add(read as u64)
+            .ok_or_else(|| invalid("云端文件大小溢出。"))?;
+        if size > limit {
+            return Err(invalid("云端文件超过当前备份大小上限。"));
+        }
+        output
+            .write_all(&buffer[..read])
+            .map_err(|_| invalid("下载临时文件无法写入。"))?;
+        hash.update(&buffer[..read]);
+    }
+    if expected.is_some_and(|value| value != size) {
+        return Err(invalid("云端响应长度与实际内容不一致。"));
+    }
+    output
+        .sync_all()
+        .map_err(|_| invalid("下载临时文件无法完成写入。"))?;
+    Ok((partial, size, format!("{:x}", hash.finalize())))
+}
+
+fn cleanup_remote(b: &Backend, c: &Config, temporary: &reqwest::Url) -> Result<()> {
+    let response = request(b, c, reqwest::Method::DELETE, temporary.clone())?
+        .send()
+        .map_err(|_| invalid("云端临时对象清理失败。"))?;
+    if response.status().is_success() || response.status().as_u16() == 404 {
+        Ok(())
+    } else {
+        Err(invalid("云端临时对象清理失败，请检查目录权限。"))
+    }
+}
+
+fn cleanup_failure(
+    b: &Backend,
+    c: &Config,
+    temporary: &reqwest::Url,
+    failure: ServiceError,
+) -> ServiceError {
+    cleanup_remote(b, c, temporary).err().unwrap_or(failure)
+}
+
+fn publish_partial(
+    partial: &PartialDownload,
+    destination: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    limit: u64,
+) -> Result<bool> {
+    if super::backup_archive::publish_verified_archive(partial.path(), destination).is_ok() {
+        return Ok(true);
+    }
+    let stamp = super::saves::files::digest(destination, limit)
+        .map_err(|_| invalid("下载文件无法完成正式发布。"))?;
+    if stamp.size_bytes != expected_size || stamp.sha256 != expected_sha256 {
+        return Err(invalid("已有同名下载不同，未覆盖。"));
+    }
+    Ok(false)
+}
+
 fn collection(b: &Backend, c: &Config) -> Result<reqwest::Url> {
     let url = base(c)?;
     // Create only the configured directory, including intermediate user-specified segments.
@@ -259,17 +399,18 @@ pub fn upload(b: &Backend, q: LocalRequest) -> Result<bool> {
             .ok_or_else(missing)?;
         let path = Path::new(&backup.path);
         super::saves::files::ancestors(path)?;
-        if fs::metadata(path)
-            .map_err(|_| invalid("本地备份无法读取。"))?
-            .len()
-            > 2 * 1024 * 1024 * 1024
-        {
-            return Err(invalid("备份超过上传大小限制。"));
+        let limit = application_backup::webdav_max_archive_bytes(b)?;
+        let metadata = fs::metadata(path).map_err(|_| invalid("本地备份无法读取。"))?;
+        if !metadata.is_file() || metadata.len() > limit {
+            return Err(invalid("备份超过当前允许的上传大小限制。"));
         }
-        let bytes = fs::read(path).map_err(|_| invalid("本地备份无法读取。"))?;
-        if application_backup::hash(&bytes) != backup.sha256 {
+        let mut file = File::open(path).map_err(|_| invalid("本地备份无法读取。"))?;
+        let stamp = super::saves::files::digest_reader(&mut file, limit)
+            .map_err(|_| invalid("本地备份超过当前允许的上传大小限制。"))?;
+        if stamp.size_bytes != backup.size_bytes || stamp.sha256 != backup.sha256 {
             return Err(invalid("本地备份已改变，未上传。"));
         }
+        file.rewind().map_err(|_| invalid("本地备份无法读取。"))?;
         let c = config(b)?;
         let root = collection(b, &c)?;
         let name = path
@@ -284,29 +425,55 @@ pub fn upload(b: &Backend, q: LocalRequest) -> Result<bool> {
         send(
             request(b, &c, reqwest::Method::PUT, temp.clone())?
                 .header("Content-Type", "application/octet-stream")
-                .body(bytes),
-        )?;
-        let moved = request(
+                .header(
+                    reqwest::header::CONTENT_LENGTH,
+                    stamp.size_bytes.to_string(),
+                )
+                .body(file),
+        )
+        .map_err(|failure| cleanup_failure(b, &c, &temp, failure))?;
+        let move_request = match request(
             b,
             &c,
             reqwest::Method::from_bytes(b"MOVE").unwrap(),
             temp.clone(),
-        )?
-        .header("Destination", destination.as_str())
-        .header("Overwrite", "F")
-        .send()
-        .map_err(|_| invalid("云端上传完成，但重命名未成功，可重试本地包。"))?;
+        ) {
+            Ok(request) => request,
+            Err(failure) => return Err(cleanup_failure(b, &c, &temp, failure)),
+        };
+        let moved = match move_request
+            .header("Destination", destination.as_str())
+            .header("Overwrite", "F")
+            .send()
+        {
+            Ok(response) => response,
+            Err(_) => {
+                let failure = invalid("云端上传完成，但重命名未成功，可重试本地包。");
+                return Err(cleanup_failure(b, &c, &temp, failure));
+            }
+        };
         if !moved.status().is_success() {
             if moved.status().as_u16() != 412 {
-                return Err(invalid("云端上传暂未完成，本地包已保留。"));
+                let failure = invalid("云端上传暂未完成，本地包已保留。");
+                return Err(cleanup_failure(b, &c, &temp, failure));
             }
-            let existing = bounded(
-                send(request(b, &c, reqwest::Method::GET, destination)?)?,
-                2 * 1024 * 1024 * 1024,
-            )?;
-            if application_backup::hash(&existing) != backup.sha256 {
-                return Err(invalid("云端已有同名不同内容，未覆盖。"));
+            let get_request = match request(b, &c, reqwest::Method::GET, destination.clone()) {
+                Ok(request) => request,
+                Err(failure) => return Err(cleanup_failure(b, &c, &temp, failure)),
+            };
+            let existing = match send(get_request) {
+                Ok(response) => response,
+                Err(failure) => return Err(cleanup_failure(b, &c, &temp, failure)),
+            };
+            let existing = match response_stamp(existing, limit) {
+                Ok(existing) => existing,
+                Err(failure) => return Err(cleanup_failure(b, &c, &temp, failure)),
+            };
+            if existing != (stamp.size_bytes, stamp.sha256.clone()) {
+                let failure = invalid("云端已有同名不同内容，未覆盖。");
+                return Err(cleanup_failure(b, &c, &temp, failure));
             }
+            cleanup_remote(b, &c, &temp)?;
         }
         // The application never deletes completed cloud objects.
         b.database()?
@@ -320,47 +487,47 @@ pub fn download(b: &Backend, q: RemoteRequest) -> Result<Backup> {
     file_name(&q.file_name)?;
     begin(b, "downloading")?;
     let result = (|| {
+        let limit = application_backup::webdav_max_archive_bytes(b)?;
         let c = config(b)?;
         let url = base(&c)?
             .join(&q.file_name)
             .map_err(|_| invalid("下载地址无效。"))?;
-        let bytes = bounded(
-            send(request(b, &c, reqwest::Method::GET, url)?)?,
-            2 * 1024 * 1024 * 1024,
-        )?;
-        let pack = application_backup::decode(&bytes, q.password.as_deref())?;
         let dir = b.data_directory.join("cloud-downloads");
         fs::create_dir_all(&dir).map_err(|_| invalid("下载目录无法创建。"))?;
         super::saves::files::ancestors(&dir)?;
-        let path = dir.join(format!("GalgameManager-{}.gmbak", pack.manifest.backup_id));
-        if path.exists() {
-            if fs::read(&path).map_err(|_| invalid("已有下载无法读取。"))? != bytes {
-                return Err(invalid("已有同名下载不同，未覆盖。"));
-            }
-        } else {
-            application_backup::atomic_write(&path, &bytes)?;
+        let response = send(request(b, &c, reqwest::Method::GET, url)?)?;
+        let (partial, size_bytes, sha256) = download_to_partial(response, &dir, limit)?;
+        let mut info = application_backup::webdav_preflight_downloaded(
+            b,
+            partial.path(),
+            q.password.as_deref(),
+        )?;
+        if info.size_bytes != size_bytes || info.sha256 != sha256 {
+            return Err(invalid("下载文件的校验信息不一致。"));
         }
-        let info = Backup {
-            backup_id: pack.manifest.backup_id,
-            path: path_text(&path)?,
-            created_at: pack.manifest.created_at,
-            reason: "cloud_download".into(),
-            size_bytes: bytes.len() as u64,
-            sha256: application_backup::hash(&bytes),
-            categories: pack.manifest.categories,
-            encrypted: backup_crypto::encrypted(&bytes),
-        };
+        let path = dir.join(format!("GalgameManager-{}.gmbak", info.backup_id));
+        info.path = path_text(&path)?;
+        info.reason = "cloud_download".into();
         let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
+        let published_new = publish_partial(&partial, &path, size_bytes, &sha256, limit)?;
         if !history.iter().any(|v| v.path == info.path) {
             history.insert(0, info.clone());
             history.truncate(10000);
-            b.database()?.put_setting("backup.history", &history)?;
+            if let Err(error) = b.database()?.put_setting("backup.history", &history) {
+                if published_new {
+                    let _ = fs::remove_file(&path);
+                }
+                return Err(error);
+            }
         }
         Ok(info)
     })();
     finish(b, &result, "downloaded");
     result
 }
+#[cfg(test)]
+#[path = "webdav/streaming_tests.rs"]
+mod streaming_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +647,10 @@ mod tests {
                         .cloned()
                         .map(|v| ("200 OK", v))
                         .unwrap_or(("404 Not Found", Vec::new())),
+                    "DELETE" => {
+                        objects.remove(&path);
+                        ("204 No Content", Vec::new())
+                    }
                     "MKCOL" => ("201 Created", Vec::new()),
                     _ => ("405 Method Not Allowed", Vec::new()),
                 };
@@ -513,6 +684,7 @@ mod tests {
                 categories: vec!["metadata".into()],
                 directory: root.to_str().unwrap().into(),
                 password: None,
+                mode: application_backup::BackupMode::LibraryExport,
             },
         )
         .unwrap();

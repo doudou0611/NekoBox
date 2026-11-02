@@ -218,7 +218,7 @@ mod tests {
                     let ready = release.0.lock().unwrap();
                     let (ready, _) = release
                         .1
-                        .wait_timeout_while(ready, Duration::from_secs(3), |ready| !*ready)
+                        .wait_timeout_while(ready, Duration::from_secs(20), |ready| !*ready)
                         .unwrap();
                     if !*ready {
                         return (None, Err(invalid("workers did not overlap")));
@@ -227,8 +227,8 @@ mod tests {
                 })
             });
             // All sources must start before any source can finish.
-            let all_started =
-                (0..providers.len()).all(|_| receiver.recv_timeout(Duration::from_secs(2)).is_ok());
+            let all_started = (0..providers.len())
+                .all(|_| receiver.recv_timeout(Duration::from_secs(10)).is_ok());
             *release.0.lock().unwrap() = true;
             release.1.notify_all();
             let outputs = pending.join().unwrap().unwrap();

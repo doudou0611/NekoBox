@@ -1,5 +1,7 @@
 @import './ui-foundation.css';
 
+/* Keep prefixed backdrop-filter declarations before the standard property;
+   the CSS optimizer otherwise drops the property Chromium needs. */
 /* Native backdrop preferences are independent of animation preferences. */
 :root {
   --desktop-main-tint: rgb(17 19 30 / 60%);
@@ -58,8 +60,8 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-/* Blur only application content behind local surfaces. Never promote a full-window
-   backdrop filter or enable filters on its children in the transparent WebView. */
+/* Blur application content behind floating surfaces without filtering the main
+   canvas or their children in the transparent WebView. */
 :root:is(
     [data-window-material='macos-vibrancy'],
     [data-window-material='windows-acrylic']
@@ -67,6 +69,10 @@
   :is(
     .settings-v1-nav,
     .sidebar-quick-panel,
+    .home-v1 .home-rec-menu > div,
+    .operation-popover,
+    .detail-status-menu,
+    .preview-toast,
     .ui-dialog,
     .modal-scrim .preview-dialog,
     .bangumi-login-backdrop .bangumi-login-dialog
@@ -91,15 +97,12 @@
     .modal-scrim .preview-dialog,
     .bangumi-login-backdrop .bangumi-login-dialog,
     .sidebar-quick-panel,
-    .home-v1 .home-rec-menu > div
+    .home-v1 .home-rec-menu > div,
+    .operation-popover,
+    .detail-status-menu,
+    .preview-toast
   ) {
   background: var(--surface) !important;
-}
-/* Tailwind's optimizer drops the standard property when a rule contains both
-   prefixed and standard backdrop-filter declarations. Keep this Chromium path
-   in a standard-only rule. */
-#startup-loading-host .startup-loading {
-  backdrop-filter: var(--startup-backdrop) !important;
 }
 /* Thin, rounded, theme-aware scrollbars. Native high-contrast remains available. */
 /* The optional VM profile retains the full interaction timeline, but avoids transparent

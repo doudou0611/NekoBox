@@ -19,6 +19,7 @@ fn import_owned_games_is_idempotent_and_preserves_personal_data() {
             sort: crate::domain::models::GameSort::Title,
             direction: crate::domain::models::SortDirection::Asc,
             filters: Default::default(),
+            custom_field_filters: vec![],
         })
         .unwrap();
     assert_eq!(games.total, 1);
@@ -217,6 +218,7 @@ fn official_metadata_is_the_baseline_and_ordered_scrapers_only_fill_missing_fiel
         sort: crate::domain::models::GameSort::Title,
         direction: crate::domain::models::SortDirection::Asc,
         filters: Default::default(),
+        custom_field_filters: vec![],
     };
     let game = db.list_games(&query).unwrap().items[0].id.clone();
     db.set_hf_cover(7, "covers/official.jpg").unwrap();

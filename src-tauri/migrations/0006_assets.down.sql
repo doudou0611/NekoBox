@@ -1,0 +1,20 @@
+DROP TRIGGER save_snapshots_asset_reconcile_after_update;
+DROP TRIGGER save_snapshots_asset_reconcile_after_insert;
+DROP TRIGGER screenshots_asset_clear_after_path_update;
+DROP TRIGGER collections_cover_asset_reconcile_after_update;
+DROP TRIGGER collections_cover_asset_reconcile_after_insert;
+DROP TRIGGER games_cover_asset_reconcile_after_update;
+DROP TRIGGER games_cover_asset_reconcile_after_insert;
+DROP VIEW asset_refs;
+DROP INDEX assets_availability_idx;
+DROP INDEX save_snapshots_asset_sha256_idx;
+DROP INDEX screenshots_asset_sha256_idx;
+DROP INDEX collections_cover_asset_sha256_idx;
+DROP INDEX games_cover_asset_sha256_idx;
+
+ALTER TABLE save_snapshots DROP COLUMN asset_sha256;
+ALTER TABLE screenshots DROP COLUMN asset_sha256;
+ALTER TABLE collections DROP COLUMN cover_asset_sha256;
+ALTER TABLE games DROP COLUMN cover_asset_sha256;
+
+DROP TABLE assets;

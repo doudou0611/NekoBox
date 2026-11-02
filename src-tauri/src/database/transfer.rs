@@ -128,14 +128,19 @@ impl Database {
                 }
             }
         }
-        for collection in db.list_collections()? {
-            db.get_collection(&collection.id)?;
-        }
-        if version < SCHEMA_VERSION {
+        // Current collection filters read domain tables introduced after v2.
+        // Verify the historical schema above, then upgrade an isolated copy
+        // before evaluating any business query against that schema.
+        let db = if version < SCHEMA_VERSION {
             let mut upgraded = Self::in_memory()?;
             upgraded.restore_verified_snapshot(&db)?;
             upgraded.migrate()?;
-            return Ok(upgraded);
+            upgraded
+        } else {
+            db
+        };
+        for collection in db.list_collections()? {
+            db.get_collection(&collection.id)?;
         }
         Ok(db)
     }
@@ -161,17 +166,17 @@ impl Database {
             [],
         )?;
         self.connection.execute("DELETE FROM settings WHERE key LIKE 'backup.uploaded.%' OR key IN ('backup.history','backup.last_auto','backup.last_attempt')",[])?;
+        // Raw database imports are a metadata baseline. Bind any v1/v2
+        // evidence first, then stop the first account sync from replacing the
+        // user's restored title or cover, including when metadata is locked.
+        // Legacy evidence is adapted by migrations; current-schema unbinds stay authoritative.
+        self.connection.execute(
+            "UPDATE game_store_ownerships
+             SET metadata_restored=1
+             WHERE provider='hikarifield'",
+            [],
+        )?;
         self.recover_interrupted()?;
-        let game_ids = {
-            let mut stmt = self.connection.prepare("SELECT id FROM games")?;
-            let ids = stmt
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids
-        };
-        let tx = self.connection.transaction()?;
-        super::hikarifield::restore_hf_links(&tx, &game_ids)?;
-        tx.commit()?;
         Ok(())
     }
     pub fn restore_verified_snapshot(&mut self, source: &Self) -> Result<()> {
@@ -225,5 +230,30 @@ mod tests {
             .unwrap();
         assert_eq!(tag, "original");
         assert_eq!(destination.schema_version().unwrap(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn current_schema_import_keeps_explicit_unbinds_authoritative() {
+        let mut database = Database::in_memory().unwrap();
+        database
+            .connection
+            .execute_batch(
+                "INSERT INTO games(id,title) VALUES('game','Game');
+                 INSERT INTO game_installations(
+                    id,game_id,absolute_path,folder_name,source,steam_app_id
+                 ) VALUES('install','game','C:/Game','Game','steam',123);
+                 INSERT INTO metadata_records(
+                    id,game_id,provider,remote_id,field_name,value_json
+                 ) VALUES('meta','game','bangumi','42','title','\"Game\"');",
+            )
+            .unwrap();
+        database.sanitize_import().unwrap();
+        let identities: i64 = database
+            .connection
+            .query_row("SELECT count(*) FROM game_external_ids", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(identities, 0);
     }
 }

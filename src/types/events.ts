@@ -5,6 +5,7 @@ import type {
   TaskProgress,
   Timestamp,
 } from './domain';
+import type { SyncReport } from './cloudSync';
 export const EVENTS = protocol.events;
 export interface EventPayloads {
   scan_progress: TaskProgress;
@@ -18,6 +19,7 @@ export interface EventPayloads {
   };
   backup_created: SaveSnapshot;
   download_progress: TaskProgress;
+  cloud_sync_completed: SyncReport;
 }
 export type EventKey = keyof EventPayloads;
 export interface EventEnvelope<T> {

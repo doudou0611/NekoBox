@@ -8,7 +8,7 @@ use rusqlite::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type Row = BTreeMap<String, Value>;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -18,7 +18,7 @@ pub struct Data {
     #[serde(default)]
     pub collection_covers: BTreeMap<String, Option<String>>,
 }
-pub const CATEGORIES: [&str; 9] = [
+pub const CATEGORIES: [&str; 15] = [
     "metadata",
     "covers",
     "playtime",
@@ -28,36 +28,64 @@ pub const CATEGORIES: [&str; 9] = [
     "save_archives",
     "current_saves",
     "screenshots",
+    "device_config",
+    "fonts",
+    "identity",
+    "domain_state",
+    "custom_fields",
+    "assets",
 ];
 pub fn selected(categories: &[String], category: &str) -> bool {
     categories.iter().any(|c| c == category)
 }
 fn table_categories(table: &str) -> &[&str] {
     match table {
-        "games" | "game_installations" => &[],
+        "games" => &[],
+        "game_installations" => &[
+            "device_config",
+            "playtime",
+            "domain_state",
+            "save_archives",
+            "current_saves",
+        ],
         "metadata_records" | "aliases" => &["metadata", "covers"],
-        "play_sessions" => &["playtime"],
+        "play_sessions" | "play_session_corrections" => &["playtime", "domain_state"],
         "smart_filters" | "collections" | "collection_members" => &["groups"],
         "tags" | "game_tags" | "recommendation_preferences" => &["personal"],
-        "save_profiles" => &["save_archives", "current_saves", "settings"],
+        "save_profiles" => &["save_archives", "current_saves", "device_config"],
         "save_snapshots" => &["save_archives"],
         "screenshots" => &["screenshots"],
         "settings" => &["metadata", "covers", "playtime", "settings"],
+        "game_external_ids" | "game_store_ownerships" => &["identity"],
+        "game_player_state" | "metadata_overrides" | "game_metadata_policies" => &["domain_state"],
+        "game_default_installations" => &["device_config"],
+        "custom_field_definitions" | "game_custom_field_values" => &["custom_fields"],
+        "assets" => &["assets", "covers", "screenshots", "save_archives"],
         _ => &["invalid"],
     }
 }
-const TABLES: [&str; 15] = [
+const TABLES: [&str; 25] = [
+    "assets",
+    "custom_field_definitions",
     "games",
     "game_installations",
+    "game_external_ids",
+    "game_store_ownerships",
+    "game_player_state",
+    "metadata_overrides",
+    "game_metadata_policies",
+    "game_default_installations",
     "metadata_records",
     "aliases",
     "play_sessions",
+    "play_session_corrections",
     "smart_filters",
     "collections",
     "collection_members",
     "tags",
     "game_tags",
     "recommendation_preferences",
+    "game_custom_field_values",
     "save_profiles",
     "save_snapshots",
     "screenshots",
@@ -75,9 +103,13 @@ fn setting_category(key: &str) -> Option<&'static str> {
         || key.starts_with("metadata.priority.")
         || key.starts_with("metadata.generated_title.")
         || key.starts_with("metadata.locked.")
-        || key.starts_with("hikarifield.game.")
     {
         return Some("metadata");
+    }
+    if key.starts_with("hikarifield.game.") {
+        // Accepted only while importing old packages. Identity tables are the
+        // sole authority in exports from the current schema.
+        return None;
     }
     if key.starts_with("playtime.") {
         return Some("playtime");
@@ -92,14 +124,64 @@ fn setting_category(key: &str) -> Option<&'static str> {
         "metadata.translation",
         "metadata.hikarinagi",
         "vndb.settings",
-        "backup.config",
     ]
     .contains(&key)
-        || key.starts_with("launch.")
     {
         return Some("settings");
     }
+    if key == "backup.config" || key.starts_with("launch.") {
+        return Some("device_config");
+    }
     None
+}
+
+fn is_domain_compat_setting(key: &str) -> bool {
+    [
+        "metadata.locked.",
+        "metadata.priority.",
+        "metadata.field_orders.",
+        "metadata.override_groups.",
+        "metadata.generated_title.",
+        "launch.preferred.",
+        "launch.origin.",
+        "launch.idle.",
+        "launch.tools.",
+        "playtime.corrections.",
+        "playtime.checkpoint.",
+    ]
+    .iter()
+    .any(|prefix| key.strip_prefix(prefix).is_some_and(|id| !id.is_empty()))
+}
+
+fn legacy_hf_setting(row: &Row) -> bool {
+    row.get("key")
+        .and_then(Value::as_str)
+        .is_some_and(|key| key.starts_with("hikarifield.game."))
+}
+
+fn primary_keys(table: &str) -> &'static [&'static str] {
+    match table {
+        "assets" => &["sha256"],
+        "game_player_state" => &["game_id"],
+        "metadata_overrides" => &["game_id", "field_name"],
+        "game_metadata_policies" => &["game_id"],
+        "game_default_installations" => &["game_id", "device_id"],
+        "game_custom_field_values" => &["game_id", "definition_id"],
+        "settings" => &["key"],
+        _ => &["id"],
+    }
+}
+
+fn valid_primary_key(table: &str, row: &Row) -> bool {
+    primary_keys(table).iter().all(|key| {
+        row.get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| !value.trim().is_empty() && !value.contains('\0'))
+    }) && (table != "assets"
+        || row
+            .get("managed_relative_path")
+            .and_then(Value::as_str)
+            .is_some_and(super::assets::valid_relative_path))
 }
 fn keep_row(table: &str, row: &mut Row, categories: &[String]) -> bool {
     if table == "games" {
@@ -117,22 +199,76 @@ fn keep_row(table: &str, row: &mut Row, categories: &[String]) -> bool {
                     .contains(&k.as_str())
                 || selected(categories, "personal")
                     && ["status", "is_favorite", "is_hidden", "user_rating"].contains(&k.as_str())
-                || selected(categories, "covers") && k == "cover_path"
+                || selected(categories, "covers")
+                    && ["cover_path", "cover_asset_sha256"].contains(&k.as_str())
         });
     }
-    if table == "game_installations" && !selected(categories, "settings") {
-        row.retain(|k, _| {
-            [
-                "id",
-                "game_id",
-                "absolute_path",
-                "folder_name",
-                "source",
-                "created_at",
-                "updated_at",
-            ]
-            .contains(&k.as_str())
-        });
+    if table == "game_installations" && !selected(categories, "device_config") {
+        let installation = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        // Session and save-history rows keep their installation relationship
+        // across machines, while executable paths, launch options, environment
+        // variables and runtime state remain device-private.
+        row.insert(
+            "absolute_path".into(),
+            Value::String(format!("portable/{installation}")),
+        );
+        if row.contains_key("normalized_path") {
+            row.insert(
+                "normalized_path".into(),
+                Value::String(format!("portable/{installation}")),
+            );
+            row.insert("device_id".into(), Value::String("portable-export".into()));
+            row.insert("availability".into(), Value::String("unverified".into()));
+            row.insert("removed_at".into(), Value::Null);
+            row.insert("import_origin".into(), Value::String("imported".into()));
+            row.insert("idle_timeout_minutes".into(), Value::Null);
+            row.insert("use_locale_emulator".into(), Value::Null);
+            row.insert("use_magpie".into(), Value::Null);
+        }
+        for key in [
+            "executable_path",
+            "working_directory",
+            "main_process_name",
+            "scanned_at",
+        ] {
+            if row.contains_key(key) {
+                row.insert(key.into(), Value::Null);
+            }
+        }
+        if row.contains_key("launch_arguments_json") {
+            row.insert("launch_arguments_json".into(), Value::String("[]".into()));
+        }
+        if row.contains_key("environment_json") {
+            row.insert("environment_json".into(), Value::String("{}".into()));
+        }
+        if row.contains_key("run_as_admin") {
+            row.insert("run_as_admin".into(), Value::from(0));
+        }
+        if row.contains_key("track_after_launcher_exit") {
+            row.insert("track_after_launcher_exit".into(), Value::from(1));
+        }
+        if row.contains_key("scan_status") {
+            row.insert("scan_status".into(), Value::String("pending".into()));
+        }
+    }
+    if table == "save_profiles" && !selected(categories, "device_config") {
+        let profile = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        row.insert(
+            "source_path".into(),
+            Value::String(format!("portable-save/{profile}")),
+        );
+        row.insert(
+            "target_path".into(),
+            Value::String(format!("save-backups/{profile}")),
+        );
     }
     if table == "metadata_records" {
         let cover = row.get("field_name").and_then(Value::as_str) == Some("cover_path");
@@ -146,19 +282,162 @@ fn keep_row(table: &str, row: &mut Row, categories: &[String]) -> bool {
         return selected(categories, "metadata");
     }
     if table == "settings" {
-        return row
+        let key = row
             .get("key")
             .and_then(Value::as_str)
-            .and_then(setting_category)
-            .is_some_and(|c| selected(categories, c));
+            .unwrap_or_default()
+            .to_owned();
+        if key.starts_with("hikarifield.game.") {
+            return selected(categories, "identity");
+        }
+        if key == crate::backend::fonts::KEY && !selected(categories, "fonts") {
+            return false;
+        }
+        if key == crate::backend::app_settings::KEY && !selected(categories, "fonts") {
+            if let Some(mut settings) =
+                row.get("value_json")
+                    .and_then(Value::as_str)
+                    .and_then(|raw| {
+                        serde_json::from_str::<crate::backend::app_settings::Settings>(raw).ok()
+                    })
+            {
+                settings.typography.body_font_id = None;
+                settings.typography.title_font_id = None;
+                if let Ok(encoded) = serde_json::to_string(&settings) {
+                    row.insert("value_json".into(), Value::String(encoded));
+                }
+            }
+        }
+        return setting_category(&key).is_some_and(|c| selected(categories, c));
     }
     if table == "collections" && !selected(categories, "covers") {
         row.remove("cover_path");
+        row.remove("cover_asset_sha256");
+    }
+    if table == "screenshots" && !selected(categories, "screenshots") {
+        return false;
+    }
+    if table == "save_snapshots" && !selected(categories, "save_archives") {
+        return false;
     }
     true
 }
+
+fn retain_referenced_assets(data: &mut Data, categories: &[String]) -> Result<()> {
+    if !data.tables.contains_key("assets") {
+        return Ok(());
+    }
+    let mut hashes = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    for records in data.tables.values() {
+        for row in records {
+            for (key, value) in row {
+                if key == "asset_sha256" || key.ends_with("_asset_sha256") {
+                    if let Some(hash) = value.as_str() {
+                        hashes.insert(hash.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    if selected(categories, "covers") {
+        for table in ["games", "collections"] {
+            for row in data.tables.get(table).into_iter().flatten() {
+                if let Some(path) = row.get("cover_path").and_then(Value::as_str) {
+                    paths.insert(path.to_owned());
+                }
+            }
+        }
+        for row in data.tables.get("metadata_records").into_iter().flatten() {
+            if row.get("field_name").and_then(Value::as_str) != Some("cover_path") {
+                continue;
+            }
+            if let Some(path) = row
+                .get("value_json")
+                .and_then(Value::as_str)
+                .and_then(|raw| serde_json::from_str::<String>(raw).ok())
+            {
+                paths.insert(path);
+            }
+        }
+        paths.extend(data.collection_covers.values().flatten().cloned());
+        for row in data.tables.get("settings").into_iter().flatten() {
+            if row.get("key").and_then(Value::as_str) != Some(crate::backend::app_settings::KEY) {
+                continue;
+            }
+            let settings: crate::backend::app_settings::Settings = row
+                .get("value_json")
+                .and_then(Value::as_str)
+                .ok_or_else(|| backend::invalid("应用偏好无效。"))
+                .and_then(|raw| {
+                    serde_json::from_str(raw).map_err(|_| backend::invalid("应用偏好无效。"))
+                })?;
+            paths.extend(
+                settings
+                    .artwork_compositions
+                    .values()
+                    .filter_map(|composition| {
+                        composition.image.as_ref().map(|image| image.path.clone())
+                    }),
+            );
+        }
+    }
+    if selected(categories, "fonts") {
+        for row in data.tables.get("settings").into_iter().flatten() {
+            if row.get("key").and_then(Value::as_str) != Some(crate::backend::fonts::KEY) {
+                continue;
+            }
+            let fonts: Vec<crate::backend::fonts::FontEntry> = row
+                .get("value_json")
+                .and_then(Value::as_str)
+                .ok_or_else(|| backend::invalid("字体库记录无效。"))
+                .and_then(|raw| {
+                    serde_json::from_str(raw).map_err(|_| backend::invalid("字体库记录无效。"))
+                })?;
+            paths.extend(
+                fonts
+                    .into_iter()
+                    .map(|font| format!("fonts/{}", font.filename)),
+            );
+        }
+    }
+    if selected(categories, "save_archives") {
+        for row in data.tables.get("save_snapshots").into_iter().flatten() {
+            if let Some(path) = row.get("archive_path").and_then(Value::as_str) {
+                if let Some(index) = path.find("save-backups/") {
+                    paths.insert(path[index..].replace('\\', "/"));
+                }
+            }
+        }
+    }
+    let keep = |row: &Row| {
+        row.get("sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|hash| hashes.contains(hash))
+            || row
+                .get("managed_relative_path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| paths.contains(path))
+    };
+    data.tables
+        .get_mut("assets")
+        .expect("assets table checked above")
+        .retain(keep);
+    Ok(())
+}
+
 fn rows(connection: &Connection, table: &str) -> Result<Vec<Row>> {
-    let mut stmt = connection.prepare(&format!("SELECT * FROM {table}"))?;
+    // Even legacy-format exports derive personal fields from the authority table.
+    let sql = if table == "games" {
+        "SELECT g.*,COALESCE(s.status,'not_started') AS status,
+         COALESCE(s.is_favorite,0) AS is_favorite,COALESCE(s.is_hidden,0) AS is_hidden,
+         s.user_rating AS user_rating FROM games g
+         LEFT JOIN game_player_state s ON s.game_id=g.id"
+            .to_owned()
+    } else {
+        format!("SELECT * FROM {table}")
+    };
+    let mut stmt = connection.prepare(&sql)?;
     let names = stmt
         .column_names()
         .iter()
@@ -197,6 +476,59 @@ fn sql_value(value: &Value) -> Result<SqlValue> {
         _ => Err(backend::invalid("备份记录类型无效。")),
     }
 }
+
+fn validate_legacy_hf_evidence(data: &Data) -> Result<()> {
+    let mut games_by_app = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut apps_by_game = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut remember = |game_id: String, app_id: String| {
+        games_by_app
+            .entry(app_id.clone())
+            .or_default()
+            .insert(game_id.clone());
+        apps_by_game.entry(game_id).or_default().insert(app_id);
+    };
+    for row in data.tables.get("settings").into_iter().flatten() {
+        let Some(key) = row.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(game_id) = key.strip_prefix("hikarifield.game.") else {
+            continue;
+        };
+        let Some(app_id) = row
+            .get("value_json")
+            .and_then(Value::as_str)
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .and_then(|value| value.pointer("/app/id").and_then(Value::as_u64))
+        else {
+            continue;
+        };
+        remember(game_id.to_owned(), app_id.to_string());
+    }
+    for row in data.tables.get("metadata_records").into_iter().flatten() {
+        if row.get("provider").and_then(Value::as_str) != Some("hikarifield") {
+            continue;
+        }
+        let (Some(game_id), Some(app_id)) = (
+            row.get("game_id").and_then(Value::as_str),
+            row.get("remote_id").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Ok(app_id) = app_id.parse::<u64>() else {
+            continue;
+        };
+        if app_id > 0 && app_id <= i64::MAX as u64 {
+            remember(game_id.to_owned(), app_id.to_string());
+        }
+    }
+    if games_by_app.values().any(|games| games.len() > 1)
+        || apps_by_game.values().any(|apps| apps.len() > 1)
+    {
+        return Err(backend::invalid("备份中的 HikariField 游戏标识存在冲突。"));
+    }
+    Ok(())
+}
+
 impl Database {
     pub(crate) fn export_application_data(&self, categories: &[String]) -> Result<Data> {
         let mut data = Data::default();
@@ -205,9 +537,48 @@ impl Database {
                 let values = rows(&self.connection, table)?
                     .into_iter()
                     .filter_map(|mut r| keep_row(table, &mut r, categories).then_some(r))
+                    .filter(|row| {
+                        table != "settings"
+                            || !row
+                                .get("key")
+                                .and_then(Value::as_str)
+                                .is_some_and(|key| key.starts_with("hikarifield.game."))
+                    })
                     .collect();
                 data.tables.insert(table.into(), values);
             }
+        }
+        if allowed("settings", categories) {
+            let projected = data.tables.entry("settings".into()).or_default();
+            // Domain tables are authoritative. Do not let a stale physical
+            // compatibility key override their projection in a migrated file.
+            projected.retain(|row| {
+                !row.get("key")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_domain_compat_setting)
+            });
+            let mut existing = projected
+                .iter()
+                .filter_map(|row| row.get("key").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>();
+            for row in self.domain_state().legacy_business_settings()? {
+                if existing.insert(row.key.clone()) {
+                    projected.push(Row::from([
+                        (
+                            "id".into(),
+                            Value::String(format!("domain-compat-{}", row.key)),
+                        ),
+                        ("key".into(), Value::String(row.key)),
+                        ("value_json".into(), Value::String(row.value_json)),
+                        ("updated_at".into(), Value::String(row.updated_at)),
+                    ]));
+                }
+            }
+            projected.retain(|row| {
+                let mut sanitized = row.clone();
+                keep_row("settings", &mut sanitized, categories) && sanitized == *row
+            });
         }
         if selected(categories, "covers") {
             for r in rows(&self.connection, "collections")? {
@@ -217,12 +588,21 @@ impl Database {
                 }
             }
         }
+        retain_referenced_assets(&mut data, categories)?;
         Ok(data)
     }
     pub(crate) fn restore_application_data(
         &mut self,
         data: &Data,
         categories: &[String],
+    ) -> Result<()> {
+        self.restore_application_data_with_save_paths(data, categories, &BTreeMap::new())
+    }
+    pub(crate) fn restore_application_data_with_save_paths(
+        &mut self,
+        data: &Data,
+        categories: &[String],
+        save_paths: &BTreeMap<String, String>,
     ) -> Result<()> {
         // Validate against the actual released schema and the chosen category policy.
         let reference = Database::in_memory()?;
@@ -242,7 +622,7 @@ impl Database {
                 if row.keys().any(|k| !columns.contains(&k.as_str()))
                     || !keep_row(table, &mut sanitized, categories)
                     || sanitized != *row
-                    || !row.get("id").is_some_and(Value::is_string)
+                    || !valid_primary_key(table, row)
                 {
                     return Err(backend::invalid("备份字段超出所选范围。"));
                 }
@@ -251,28 +631,28 @@ impl Database {
         if !selected(categories, "covers") && !data.collection_covers.is_empty() {
             return Err(backend::invalid("备份含未批准的分组封面。"));
         }
+        validate_legacy_hf_evidence(data)?;
         let tx = self.connection.transaction()?;
         let retained_covers = if selected(categories, "groups") && !selected(categories, "covers") {
             rows(&tx, "collections")?
         } else {
             Vec::new()
         };
-        // Current library exports omit legacy save categories, but still replace the library.
-        let full = crate::backend::application_backup::EXPORT_CATEGORIES
+        // Both a full backup and a portable library export replace the library.
+        let full = crate::backend::application_backup::FULL_BACKUP_CATEGORIES
             .iter()
             .all(|c| selected(categories, c));
+        let library_replace = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .all(|c| selected(categories, c));
+        if selected(categories, "domain_state") || selected(categories, "playtime") {
+            tx.execute("DELETE FROM play_session_runtime", [])?;
+        }
         for table in TABLES.into_iter().rev() {
-            if ![
-                "games",
-                "game_installations",
-                "save_profiles",
-                "settings",
-                "metadata_records",
-                "aliases",
-            ]
-            .contains(&table)
+            if !["games", "game_installations", "save_profiles", "settings"].contains(&table)
                 && allowed(table, categories)
-                || full && ["games", "game_installations", "save_profiles"].contains(&table)
+                || (full || library_replace)
+                    && ["games", "game_installations", "save_profiles"].contains(&table)
             {
                 tx.execute(&format!("DELETE FROM {table}"), [])?;
             }
@@ -307,18 +687,42 @@ impl Database {
                 )?;
             }
         }
+        let mut domain_projection = super::domain_state::LegacyDomainProjection::default();
         for table in TABLES {
             let Some(records) = data.tables.get(table) else {
                 continue;
             };
             for row in records {
+                if table == "settings" {
+                    if let Some(key) = row.get("key").and_then(Value::as_str) {
+                        if is_domain_compat_setting(key) && !legacy_hf_setting(row) {
+                            domain_projection.settings.push(
+                                super::domain_state::BusinessSettingRow {
+                                    key: key.to_owned(),
+                                    value_json: row
+                                        .get("value_json")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                    updated_at: row
+                                        .get("updated_at")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default()
+                                        .to_owned(),
+                                },
+                            );
+                            continue;
+                        }
+                    }
+                }
                 let keys = row.keys().cloned().collect::<Vec<_>>();
                 let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
                 let placeholders = vec!["?"; keys.len()].join(",");
+                let primary = primary_keys(table);
                 let assignments = keys
                     .iter()
                     .filter(|k| {
-                        k.as_str() != "id"
+                        !primary.contains(&k.as_str())
                             && !(table == "games"
                                 && !selected(categories, "metadata")
                                 && ["title", "created_at", "updated_at"].contains(&k.as_str()))
@@ -327,7 +731,7 @@ impl Database {
                     .collect::<Vec<_>>()
                     .join(",");
                 let conflict = if assignments.is_empty()
-                    || table == "game_installations" && !selected(categories, "settings")
+                    || table == "game_installations" && !selected(categories, "device_config")
                 {
                     "DO NOTHING".into()
                 } else {
@@ -335,13 +739,55 @@ impl Database {
                 };
                 tx.execute(
                     &format!(
-                        "INSERT INTO {table}({}) VALUES({placeholders}) ON CONFLICT(id) {conflict}",
-                        keys.join(",")
+                        "INSERT INTO {table}({}) VALUES({placeholders}) ON CONFLICT({}) {conflict}",
+                        keys.join(","),
+                        primary.join(",")
                     ),
                     params_from_iter(values.iter()),
                 )?;
+                // Explicit legacy-input adapter. Current domain_state rows are
+                // restored later and take precedence if both forms are present.
+                if table == "games" && selected(categories, "personal") {
+                    let personal = ["status", "is_favorite", "is_hidden", "user_rating"]
+                        .into_iter()
+                        .filter(|key| row.contains_key(*key))
+                        .collect::<Vec<_>>();
+                    if !personal.is_empty() {
+                        tx.execute(
+                            "INSERT INTO game_player_state(game_id,status,is_favorite,is_hidden)
+                             VALUES(?1,'not_started',0,0) ON CONFLICT(game_id) DO NOTHING",
+                            [sql_value(&row["id"])?],
+                        )?;
+                        // Adapt only fields actually supplied by the legacy input;
+                        // omitted fields retain their canonical values, never old columns.
+                        let assignments = personal
+                            .iter()
+                            .map(|key| format!("{key}=?"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let mut values = personal
+                            .iter()
+                            .map(|key| sql_value(&row[*key]))
+                            .collect::<Result<Vec<_>>>()?;
+                        values.push(
+                            row.get("updated_at")
+                                .map(sql_value)
+                                .transpose()?
+                                .unwrap_or_else(|| SqlValue::Text(backend::now())),
+                        );
+                        values.push(sql_value(&row["id"])?);
+                        tx.execute(
+                            &format!("UPDATE game_player_state SET {assignments},updated_at=? WHERE game_id=?"),
+                            params_from_iter(values.iter()),
+                        )?;
+                    }
+                }
             }
         }
+        super::domain_state::DomainState::import_legacy_domain_projection_with_connection(
+            &tx,
+            &domain_projection,
+        )?;
         for row in retained_covers {
             tx.execute(
                 "UPDATE collections SET cover_path=? WHERE id=?",
@@ -354,7 +800,15 @@ impl Database {
                 rusqlite::params![path, id],
             )?;
         }
-        if selected(categories, "metadata") {
+        // New packages carry the identity tables even when they are empty. An
+        // absent table is the explicit marker for a legacy package whose old
+        // settings/metadata evidence must be adapted inside this transaction.
+        let has_identity_tables = data.tables.contains_key("game_external_ids")
+            || data.tables.contains_key("game_store_ownerships");
+        if !has_identity_tables {
+            super::external_ids::backfill_legacy_external_links_with_connection(&tx)?;
+        }
+        if !has_identity_tables && selected(categories, "metadata") {
             let game_ids = data
                 .tables
                 .get("games")
@@ -363,6 +817,29 @@ impl Database {
                 .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_owned))
                 .collect::<Vec<_>>();
             super::hikarifield::restore_hf_links(&tx, &game_ids)?;
+        }
+        tx.execute(
+            "UPDATE game_store_ownerships
+             SET metadata_restored=1
+             WHERE provider='hikarifield'",
+            [],
+        )?;
+        tx.execute(
+            "DELETE FROM settings
+             WHERE substr(key,1,length('hikarifield.game.'))='hikarifield.game.'",
+            [],
+        )?;
+        for (profile, path) in save_paths {
+            if !selected(categories, "current_saves") {
+                return Err(backend::invalid("未选择实际存档恢复。"));
+            }
+            if tx.execute(
+                "UPDATE save_profiles SET source_path=?1 WHERE id=?2",
+                rusqlite::params![path, profile],
+            )? != 1
+            {
+                return Err(backend::invalid("存档恢复配置不存在。"));
+            }
         }
         if tx
             .prepare("PRAGMA foreign_key_check")?
@@ -399,9 +876,14 @@ impl Database {
     }
     #[cfg(test)]
     pub(crate) fn refresh_game_ids(&self) -> Result<Vec<String>> {
-        let mut stmt = self
-            .connection
-            .prepare("SELECT id FROM games WHERE NOT EXISTS(SELECT 1 FROM settings s WHERE s.key='metadata.locked.'||games.id AND s.value_json='true') ORDER BY created_at,id")?;
+        let mut stmt = self.connection.prepare(
+            "SELECT games.id FROM games
+                 WHERE NOT EXISTS(
+                    SELECT 1 FROM game_metadata_policies p
+                    WHERE p.game_id=games.id AND p.is_locked=1
+                 )
+                 ORDER BY games.created_at,games.id",
+        )?;
         let values = stmt
             .query_map([], |r| r.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -573,18 +1055,50 @@ impl Database {
                 )?;
             }
         }
-        tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),format!("metadata.priority.{game}"),serde_json::to_string(order).map_err(|_|backend::invalid("排序无效。"))?])?;
-        if let Some(orders) =
-            staged.setting::<serde_json::Value>(&format!("metadata.field_orders.{game}"))?
+        tx.execute("DELETE FROM metadata_overrides WHERE game_id=?", [game])?;
+        for row in rows(&staged.connection, "metadata_overrides")?
+            .into_iter()
+            .filter(|row| row.get("game_id").and_then(Value::as_str) == Some(game))
         {
-            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),format!("metadata.field_orders.{game}"),serde_json::to_string(&orders).map_err(|_|backend::invalid("字段顺序无效。"))?])?;
+            let keys = row.keys().cloned().collect::<Vec<_>>();
+            let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
+            tx.execute(
+                &format!(
+                    "INSERT INTO metadata_overrides({}) VALUES({})",
+                    keys.join(","),
+                    vec!["?"; keys.len()].join(",")
+                ),
+                params_from_iter(values.iter()),
+            )?;
         }
-        let key = format!("metadata.override_groups.{game}");
-        if let Some(groups) = staged.setting::<Vec<String>>(&key)? {
-            tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",rusqlite::params![backend::id(),key,serde_json::to_string(&groups).map_err(|_|backend::invalid("字段覆盖无效。"))?])?;
-        } else {
-            tx.execute("DELETE FROM settings WHERE key=?", [key])?;
+        tx.execute("DELETE FROM game_metadata_policies WHERE game_id=?", [game])?;
+        for row in rows(&staged.connection, "game_metadata_policies")?
+            .into_iter()
+            .filter(|row| row.get("game_id").and_then(Value::as_str) == Some(game))
+        {
+            let keys = row.keys().cloned().collect::<Vec<_>>();
+            let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
+            tx.execute(
+                &format!(
+                    "INSERT INTO game_metadata_policies({}) VALUES({})",
+                    keys.join(","),
+                    vec!["?"; keys.len()].join(",")
+                ),
+                params_from_iter(values.iter()),
+            )?;
         }
+        tx.execute(
+            "INSERT INTO game_metadata_policies(game_id) VALUES(?1)
+             ON CONFLICT(game_id) DO NOTHING",
+            [game],
+        )?;
+        tx.execute(
+            "UPDATE game_metadata_policies SET source_priority_json=?1 WHERE game_id=?2",
+            rusqlite::params![
+                serde_json::to_string(order).map_err(|_| backend::invalid("排序无效。"))?,
+                game
+            ],
+        )?;
         let new = super::metadata::sourced(&tx, game, None)?;
         super::metadata::merge(&tx, game, &before, &old, &new, automatic)?;
         if let Some(before) = cache_before {
@@ -610,7 +1124,7 @@ impl Database {
 }
 
 impl Data {
-    pub fn subset(&self, categories: &[String]) -> Self {
+    pub fn subset(&self, categories: &[String]) -> Result<Self> {
         let mut data = Data::default();
         for (table, rows) in &self.tables {
             if allowed(table, categories) {
@@ -627,7 +1141,8 @@ impl Data {
         if selected(categories, "covers") {
             data.collection_covers = self.collection_covers.clone();
         }
-        data
+        retain_referenced_assets(&mut data, categories)?;
+        Ok(data)
     }
 }
 #[cfg(test)]
@@ -655,15 +1170,50 @@ mod tests {
         }))
         .unwrap()
     }
+    fn bind_hf(
+        connection: &Connection,
+        game_id: &str,
+        app: &crate::backend::hikarifield::App,
+        owners: Vec<u64>,
+    ) {
+        assert_eq!(
+            super::super::external_ids::observe_with_connection(
+                connection,
+                game_id,
+                "hikarifield",
+                super::super::external_ids::ExternalEntity::StoreApp,
+                &app.id.to_string(),
+                super::super::external_ids::IdentityOrigin::AccountSync,
+                Some("https://store.hikarifield.co.jp/"),
+            )
+            .unwrap(),
+            super::super::external_ids::IdentityResolution::Confirmed(game_id.into())
+        );
+        super::super::external_ids::save_hf_ownership(
+            connection,
+            game_id,
+            &crate::backend::hikarifield::Ownership {
+                owners,
+                app: app.clone(),
+                metadata_restored: false,
+            },
+            "2026-01-02T03:04:05Z",
+        )
+        .unwrap();
+    }
     #[test]
     fn portable_restore_replaces_other_machine_and_keeps_hf_identity_and_playtime() {
-        let mut source = fixture();
+        let source = fixture();
         let app = hf_app();
-        assert!(!source.import_hf_app(10, &app, None).unwrap());
+        bind_hf(&source.connection, "g", &app, vec![10]);
+        source
+            .connection
+            .execute("UPDATE games SET title='Custom title' WHERE id='g'", [])
+            .unwrap();
         source
             .connection
             .execute(
-                "UPDATE games SET title='Custom title',status='completed' WHERE id='g'",
+                "UPDATE game_player_state SET status='completed' WHERE game_id='g'",
                 [],
             )
             .unwrap();
@@ -672,9 +1222,12 @@ mod tests {
             .map(|c| c.to_string())
             .collect::<Vec<_>>();
         let data = source.export_application_data(&categories).unwrap();
-        assert!(serde_json::to_string(&data)
+        assert!(!serde_json::to_string(&data)
             .unwrap()
             .contains("hikarifield.game.g"));
+        assert!(data.tables["game_external_ids"]
+            .iter()
+            .any(|row| row["external_id"].as_str() == Some("7")));
         let mut target = Database::in_memory().unwrap();
         assert!(target.import_hf_app(10, &app, None).unwrap());
         target
@@ -730,13 +1283,25 @@ mod tests {
                 .as_deref(),
             Some("local recovery")
         );
-        assert_eq!(target.connection.query_row("SELECT value_json FROM metadata_records WHERE game_id='g' AND provider='hikarifield' AND field_name='title'", [], |r| r.get::<_, String>(0)).unwrap(), "\"Original\"");
+        assert_eq!(target.connection.query_row("SELECT json_extract(app_json,'$.name') FROM game_store_ownerships WHERE game_id='g' AND provider='hikarifield' LIMIT 1", [], |r| r.get::<_, String>(0)).unwrap(), "New official title");
     }
     #[test]
     fn legacy_hf_backup_recovers_identity_from_metadata_without_title_matching() {
-        let mut source = fixture();
+        let source = fixture();
         let app = hf_app();
-        source.import_hf_app(10, &app, None).unwrap();
+        bind_hf(&source.connection, "g", &app, vec![]);
+        source
+            .connection
+            .execute(
+                "INSERT INTO metadata_records(
+                    id,game_id,provider,remote_id,field_name,value_json,source_url
+                 ) VALUES(
+                    'hf-title','g','hikarifield','7','title','\"Original\"',
+                    'https://store.hikarifield.co.jp/'
+                 )",
+                [],
+            )
+            .unwrap();
         source
             .connection
             .execute("UPDATE games SET title='Renamed beyond recognition'", [])
@@ -746,10 +1311,8 @@ mod tests {
             .map(|c| c.to_string())
             .collect::<Vec<_>>();
         let mut data = source.export_application_data(&categories).unwrap();
-        data.tables
-            .get_mut("settings")
-            .unwrap()
-            .retain(|r| !r["key"].as_str().unwrap().starts_with("hikarifield.game."));
+        data.tables.remove("game_external_ids");
+        data.tables.remove("game_store_ownerships");
         let mut target = Database::in_memory().unwrap();
         target.import_hf_app(10, &app, None).unwrap();
         target.restore_application_data(&data, &categories).unwrap();
@@ -764,9 +1327,53 @@ mod tests {
         );
     }
     #[test]
+    fn legacy_setting_only_package_backfills_identity_inside_restore_transaction() {
+        let source = fixture();
+        let app = hf_app();
+        bind_hf(&source.connection, "g", &app, vec![10]);
+        source
+            .connection
+            .execute(
+                "INSERT INTO settings(id,key,value_json)
+                 VALUES('legacy-hf','hikarifield.game.g',?1)",
+                [serde_json::to_string(&source.hf_ownership("g").unwrap()).unwrap()],
+            )
+            .unwrap();
+        let legacy = rows(&source.connection, "settings")
+            .unwrap()
+            .into_iter()
+            .find(|row| row["key"].as_str() == Some("hikarifield.game.g"))
+            .unwrap();
+        let categories = crate::backend::application_backup::EXPORT_CATEGORIES
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>();
+        let mut data = source.export_application_data(&categories).unwrap();
+        data.tables.remove("game_external_ids");
+        data.tables.remove("game_store_ownerships");
+        data.tables.get_mut("settings").unwrap().push(legacy);
+
+        let mut target = Database::in_memory().unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        assert_eq!(
+            target
+                .connection
+                .query_row(
+                    "SELECT count(*) FROM game_external_ids
+                     WHERE game_id='g' AND provider='hikarifield'
+                       AND external_id='7'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(target.hf_ownership("g").unwrap().owners, vec![10]);
+    }
+    #[test]
     fn raw_database_import_marks_even_locked_hf_games_as_restored() {
         let mut source = fixture();
-        source.import_hf_app(10, &hf_app(), None).unwrap();
+        bind_hf(&source.connection, "g", &hf_app(), vec![10]);
         source.put_setting("metadata.locked.g", &true).unwrap();
         source.sanitize_import().unwrap();
         assert!(source.hf_entry("g").unwrap().unwrap().metadata_restored);
@@ -890,7 +1497,14 @@ mod tests {
         let mut current = fixture();
         current
             .connection
-            .execute("UPDATE games SET title='New manual name',is_favorite=0", [])
+            .execute("UPDATE games SET title='New manual name'", [])
+            .unwrap();
+        current
+            .connection
+            .execute(
+                "UPDATE game_player_state SET is_favorite=0 WHERE game_id='g'",
+                [],
+            )
             .unwrap();
         current
             .restore_application_data(&data, &categories)
@@ -972,7 +1586,7 @@ mod tests {
                 ("content_markdown".into(), Value::String("retired".into())),
             ])],
         );
-        assert!(!data.subset(&chosen).tables.contains_key("notes"));
+        assert!(!data.subset(&chosen).unwrap().tables.contains_key("notes"));
         let mut target = Database::in_memory().unwrap();
         target.restore_application_data(&data, &chosen).unwrap();
         assert_eq!(
@@ -992,6 +1606,57 @@ mod tests {
             )
             .unwrap());
     }
+
+    #[test]
+    fn exported_assets_are_the_reference_closure_of_selected_records() {
+        let database = Database::in_memory().unwrap();
+        let cover = "a".repeat(64);
+        let unrelated = "b".repeat(64);
+        database
+            .connection
+            .execute(
+                "INSERT INTO assets(sha256,managed_relative_path,size_bytes,media_type,availability)
+                 VALUES(?1,'covers/cover.png',3,'image/png','available'),
+                       (?2,'screenshots/private.png',3,'image/png','available')",
+                rusqlite::params![cover, unrelated],
+            )
+            .unwrap();
+        database
+            .connection
+            .execute(
+                "INSERT INTO games(id,title,cover_path,cover_asset_sha256)
+                 VALUES('game','Game','covers/cover.png',?1)",
+                [&cover],
+            )
+            .unwrap();
+
+        let data = database
+            .export_application_data(&["covers".into()])
+            .unwrap();
+        let assets = data.tables.get("assets").unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0]["sha256"], cover);
+
+        let mut restored = Database::in_memory().unwrap();
+        restored
+            .restore_application_data(&data, &["covers".into()])
+            .unwrap();
+        assert_eq!(
+            restored
+                .get_game("game")
+                .unwrap()
+                .summary
+                .cover_url
+                .as_deref(),
+            Some("covers/cover.png")
+        );
+        assert_eq!(
+            restored.get_game_cover_asset("game").unwrap().as_deref(),
+            Some(cover.as_str())
+        );
+        assert_eq!(restored.list_assets().unwrap().len(), 1);
+    }
+
     #[test]
     fn invalid_rows_roll_back_every_selected_category() {
         let mut current = fixture();
@@ -1011,5 +1676,28 @@ mod tests {
             .insert("evil_column); DROP TABLE games;--".into(), Value::Null);
         assert!(current.restore_application_data(&data, &chosen).is_err());
         assert!(current.get_game("g").is_ok());
+    }
+    #[test]
+    fn partial_legacy_personal_restore_keeps_omitted_authoritative_fields() {
+        let source = fixture();
+        let categories = vec!["personal".to_owned()];
+        let mut data = source.export_application_data(&categories).unwrap();
+        let row = &mut data.tables.get_mut("games").unwrap()[0];
+        row.insert("status".into(), Value::String("completed".into()));
+        row.remove("is_favorite");
+        row.remove("is_hidden");
+        let mut target = fixture();
+        target
+            .connection
+            .execute("UPDATE games SET is_favorite=0,is_hidden=1", [])
+            .unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let state = target.get_game("g").unwrap().summary;
+        assert!(matches!(
+            state.status,
+            crate::domain::protocol::GameStatus::Completed
+        ));
+        assert!(state.favorite);
+        assert!(!state.hidden);
     }
 }

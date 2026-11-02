@@ -391,6 +391,7 @@ fn application_backup_can_read_managed_cloud_saves() {
             categories: vec!["current_saves".into()],
             directory: output.to_str().unwrap().into(),
             password: None,
+            mode: crate::backend::application_backup::BackupMode::FullBackup,
         },
     )
     .unwrap();

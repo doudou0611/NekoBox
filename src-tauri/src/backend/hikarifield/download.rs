@@ -755,6 +755,7 @@ mod tests {
             sort: crate::domain::models::GameSort::Title,
             direction: crate::domain::models::SortDirection::Asc,
             filters: Default::default(),
+            custom_field_filters: vec![],
         };
         let game_id = b.database().unwrap().list_games(&q).unwrap().items[0]
             .id

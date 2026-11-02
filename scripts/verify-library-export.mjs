@@ -7,6 +7,20 @@ const base = process.env.PREVIEW_URL || 'http://127.0.0.1:1420';
 assert(['127.0.0.1', 'localhost'].includes(new URL(base).hostname));
 const evidence = resolve('.tools/library-export-evidence');
 mkdirSync(evidence, { recursive: true });
+async function openSection(page, label) {
+  const section = page.locator(
+    `section.settings-section[aria-label="${label}"]`,
+  );
+  const toggle = section.locator('.settings-section-toggle').first();
+  await toggle.waitFor();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click();
+    await section
+      .locator('.settings-panel')
+      .first()
+      .waitFor({ state: 'visible' });
+  }
+}
 const browser = await chromium.launch({
   headless: true,
   executablePath:
@@ -22,6 +36,8 @@ try {
   await page.addInitScript(() => {
     window.isTauri = true;
     window.requests = [];
+    window.blockCreate = false;
+    window.finishCreate = null;
     window.failDelete = false;
     window.blockDelete = false;
     window.backupState = {
@@ -41,7 +57,12 @@ try {
       size_bytes: 1024,
       sha256: 'a'.repeat(64),
       categories: ['metadata'],
-      encrypted: n === 2,
+      encrypted: false,
+      mode: n === 1 ? 'library_export' : 'full_backup',
+      complete: true,
+      missing_items: [],
+      file_count: n + 2,
+      total_bytes: 2048 * n,
     }));
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
@@ -58,7 +79,9 @@ try {
             on_game_exit: false,
             interval_minutes: 0,
             retention: 10,
+            max_archive_gib: 64,
             upload_local: false,
+            mode: 'full_backup',
             webdav_url: '',
             webdav_directory: '',
             webdav_username: '',
@@ -70,10 +93,15 @@ try {
         else if (command === 'save_backup_settings')
           data = { ...request.payload, has_webdav_password: false };
         else if (command === 'create_application_backup') {
+          if (window.blockCreate)
+            await new Promise((done) => {
+              window.finishCreate = done;
+            });
+          const mode = request.payload.mode;
           data = {
             ...window.backups[0],
-            backup_id: 'new',
-            path: '/fixture/new.gmbak',
+            backup_id: `new-${mode}`,
+            path: `/fixture/new-${mode}.gmbak`,
             categories: [
               'metadata',
               'covers',
@@ -84,23 +112,37 @@ try {
               'screenshots',
             ],
             encrypted: false,
+            mode,
+            complete: true,
+            missing_items: [],
+            file_count: 8,
+            total_bytes: 4096,
           };
           window.backups.unshift(data);
         } else if (command === 'list_application_backups')
           data = window.backups;
         else if (command === 'get_application_backup_status')
           data = window.backupState;
-        else if (command === 'preview_application_restore')
+        else if (command === 'preview_application_restore') {
+          const selected = window.backups.find(
+            (item) => item.path === request.payload.path,
+          );
           data = {
             preview_id: 'fixture-preview',
             confirmation_token: 'fixture-token',
             created_at: window.backups[0].created_at,
-            categories: ['metadata'],
+            categories: ['metadata', 'fonts', 'current_saves'],
             game_count: 1,
-            attachment_count: 0,
-            size_bytes: 1024,
-            save_paths: {},
+            attachment_count: 2,
+            size_bytes: 2048,
+            save_paths: { 'fixture-profile': '/fixture/saves' },
+            mode: selected?.mode ?? 'library_export',
+            complete: false,
+            missing_items: ['字体缓存'],
+            file_count: 5,
+            total_bytes: 4096,
           };
+        } else if (command === 'confirm_application_restore') data = true;
         else if (command === 'delete_application_backup') {
           if (window.blockDelete)
             await new Promise((done) => {
@@ -144,6 +186,7 @@ try {
     }),
   );
   await page.goto(`${base}/__backup_delete_test`);
+  await openSection(page, '数据导出与恢复');
   const workspace = page.locator('.export-workspace');
   await page.getByRole('button', { name: '导出游戏库', exact: true }).waitFor();
   assert.equal(
@@ -163,30 +206,182 @@ try {
     animations: 'disabled',
     path: resolve(evidence, 'export-light.png'),
   });
-  await page.getByRole('button', { name: '导出游戏库', exact: true }).click();
-  await page
-    .getByText('导出已保存：/fixture/new.gmbak', { exact: true })
-    .waitFor();
-  const request = await page.evaluate(() =>
-    window.requests.find((r) => r.command === 'create_application_backup'),
+  await page.evaluate(() => {
+    window.blockCreate = true;
+  });
+  const libraryButton = workspace
+    .locator('.export-control-actions .primary-button')
+    .first();
+  await libraryButton.click();
+  await page.waitForFunction(() => typeof window.finishCreate === 'function');
+  assert(await libraryButton.isDisabled());
+  const createCount = await page.evaluate(
+    () =>
+      window.requests.filter((r) => r.command === 'create_application_backup')
+        .length,
   );
-  assert.deepEqual(request.payload, { directory: '/fixture' });
+  await libraryButton.evaluate((element) => element.click());
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.requests.filter((r) => r.command === 'create_application_backup')
+          .length,
+    ),
+    createCount,
+  );
+  await page.evaluate(() => {
+    window.blockCreate = false;
+    window.finishCreate();
+  });
+  await page
+    .getByText('游戏库导出已保存：/fixture/new-library_export.gmbak', {
+      exact: true,
+    })
+    .waitFor();
+  const libraryRequest = await page.evaluate(() =>
+    window.requests
+      .filter((r) => r.command === 'create_application_backup')
+      .at(-1),
+  );
+  assert.deepEqual(libraryRequest.payload, {
+    directory: '/fixture',
+    mode: 'library_export',
+  });
+  await page.getByRole('button', { name: '创建完整备份', exact: true }).click();
+  await page
+    .getByText('完整备份已保存：/fixture/new-full_backup.gmbak', {
+      exact: true,
+    })
+    .waitFor();
+  const fullRequest = await page.evaluate(() =>
+    window.requests
+      .filter((r) => r.command === 'create_application_backup')
+      .at(-1),
+  );
+  assert.deepEqual(fullRequest.payload, {
+    directory: '/fixture',
+    mode: 'full_backup',
+  });
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll(
+        '.settings-backup-history .settings-backup-item',
+      ).length === 4,
+  );
+  const rows = page.locator('.settings-backup-history .settings-backup-item');
+  const dialog = page.getByRole('dialog');
+  let firstDelete = rows.first().getByRole('button', { name: /删除/ });
+  await firstDelete.click();
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /new-full_backup\.gmbak.*\.trash/);
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await rows.count(), 4);
+
+  await firstDelete.click();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.requests.filter((r) => r.command === 'delete_application_backup')
+          .length,
+    ),
+    0,
+  );
+
+  await page.evaluate(() => {
+    window.failDelete = true;
+  });
+  await firstDelete.click();
+  await dialog
+    .getByRole('button', { name: '确认删除备份', exact: true })
+    .click();
+  await page.getByRole('alert').filter({ hasText: '备份文件被占用' }).waitFor();
+  assert.equal(await rows.count(), 4);
+  const failedDelete = await page.evaluate(() =>
+    window.requests
+      .filter((r) => r.command === 'delete_application_backup')
+      .at(-1),
+  );
+  assert.deepEqual(failedDelete.payload, {
+    backup_id: 'new-full_backup',
+    path: '/fixture/new-full_backup.gmbak',
+    confirmed: true,
+  });
+
+  await page.evaluate(() => {
+    window.failDelete = false;
+    window.blockDelete = true;
+  });
+  firstDelete = rows.first().getByRole('button', { name: /删除/ });
+  await firstDelete.click();
+  const confirmDelete = dialog.getByRole('button', {
+    name: '确认删除备份',
+    exact: true,
+  });
+  await confirmDelete.click();
+  await page.waitForFunction(() => typeof window.finishDelete === 'function');
+  assert(await firstDelete.isDisabled());
+  const deleteCount = await page.evaluate(
+    () =>
+      window.requests.filter((r) => r.command === 'delete_application_backup')
+        .length,
+  );
+  await confirmDelete.evaluate((element) => element.click());
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.requests.filter((r) => r.command === 'delete_application_backup')
+          .length,
+    ),
+    deleteCount,
+  );
+  await page.evaluate(() => window.finishDelete());
   await page.waitForFunction(
     () =>
       document.querySelectorAll(
         '.settings-backup-history .settings-backup-item',
       ).length === 3,
   );
-  await page
-    .locator('.settings-backup-history .settings-backup-item')
-    .first()
-    .getByRole('button', { name: '恢复预览', exact: true })
+  await page.getByText('备份已移入回收目录：', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => window.backups.length), 3);
+
+  const fullRow = rows.filter({ hasText: '完整备份' }).first();
+  await fullRow.getByRole('button', { name: '恢复预览', exact: true }).click();
+  await openSection(page, '恢复预览');
+  const preview = page.locator(
+    'section.settings-section[aria-label="恢复预览"]',
+  );
+  const previewText = await preview.innerText();
+  assert.match(previewText, /2\.0 KiB 包 \/ 4\.0 KiB 展开/);
+  assert.match(previewText, /完整备份/);
+  assert.match(previewText, /此备份不完整.*字体缓存/);
+  await preview
+    .getByRole('button', { name: '确认重启时恢复', exact: true })
     .click();
-  await page.getByRole('button', { name: '关闭预览', exact: true }).waitFor();
-  await page.getByRole('button', { name: '关闭预览', exact: true }).click();
+  await dialog
+    .getByRole('button', { name: '确认，重启时恢复', exact: true })
+    .click();
+  await page
+    .getByText('恢复已安排，请结束游戏后重新启动软件。', { exact: true })
+    .waitFor();
+  const restoreRequest = await page.evaluate(() =>
+    window.requests
+      .filter((r) => r.command === 'confirm_application_restore')
+      .at(-1),
+  );
+  assert.deepEqual(restoreRequest.payload, {
+    preview_id: 'fixture-preview',
+    confirmation_token: 'fixture-token',
+    confirmed: true,
+    categories: ['metadata', 'fonts', 'current_saves'],
+    save_destinations: { 'fixture-profile': '/fixture/saves' },
+  });
   await page.getByText('导入旧版数据库快照', { exact: true }).click();
+  await openSection(page, '旧版数据库导入');
   await page.getByRole('button', { name: '导入数据库', exact: true }).waitFor();
   await page.getByText('导入旧版数据库快照', { exact: true }).click();
+  await openSection(page, '自动导出');
   await page.getByRole('checkbox', { name: '启用自动导出' }).click();
   await page.getByText('自动包最多保留', { exact: false }).waitFor();
   const destination = page.getByRole('combobox', { name: '自动导出保存到' });
@@ -221,6 +416,7 @@ try {
   );
   await destination.selectOption('webdav');
   await page.getByRole('region', { name: 'WebDAV 云备份' }).waitFor();
+  await openSection(page, 'WebDAV 云备份');
   await page.getByRole('region', { name: 'WebDAV 云备份' }).screenshot({
     animations: 'disabled',
     path: resolve(evidence, 'automatic-webdav.png'),

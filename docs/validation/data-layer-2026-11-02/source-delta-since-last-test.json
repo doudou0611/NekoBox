@@ -1,0 +1,22 @@
+[
+  {
+    "path": "src-tauri/src/database/import_identity.rs",
+    "last_tested_sha256": "a3c3fb7626ddfec6ae4754b6ae67f3e16af34c5b08c7a568c71b34166585781d",
+    "at_stop_sha256": "ddc56a4af0801771dcbc98bff43ffc98804ba5bfd97e557b9e4605ed6c49a410"
+  },
+  {
+    "path": "src-tauri/src/database/prepared_import.rs",
+    "last_tested_sha256": "b15c68d9a30b257418fa4f9c3157c832d383ccb9166c48dc004c1fdb9a021c9d",
+    "at_stop_sha256": "f22c67766d3c9adb5f486c82c536a1c98c6168f3804b98215a80be8df488663c"
+  },
+  {
+    "path": "src-tauri/src/database/personal.rs",
+    "last_tested_sha256": "82be7fbc460e5fbf85981d6f7fb986fe707a0f4a6dfa5cdf1a5acd9f1391b46f",
+    "at_stop_sha256": "60f0706a31d380950160026d893daf6f4db9df20cd1c456c260c583c83058260"
+  },
+  {
+    "path": "docs/data-layer-implementation-tasks.md",
+    "last_tested_sha256": "4aa5f9af83234b961f296c36745a57261ef4a7d169db090dc28f595811889820",
+    "at_stop_sha256": "332cb0fe9e32beacc9385b595f2143f953dea6b26d1f193e45052cef0251effe"
+  }
+]

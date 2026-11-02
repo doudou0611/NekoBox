@@ -1,6 +1,6 @@
 {
   "name": "galgame-manager",
-  "version": "0.5.0",
+  "version": "0.6.2",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -41,6 +41,7 @@
     "rust:lint": "node scripts/rust.mjs clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
     "env:check": "node scripts/doctor.mjs",
     "test:cloud-saves": "node scripts/verify-cloud-saves.mjs",
+    "test:library-sync": "node scripts/verify-library-sync.mjs",
     "test:library-export": "node scripts/verify-library-export.mjs",
     "test:database-transfer": "node scripts/verify-database-transfer.mjs",
     "test:accounts": "node scripts/verify-accounts.mjs",

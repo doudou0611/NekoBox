@@ -216,6 +216,14 @@ pub(crate) fn persist_cover(b: &Backend, path: &Path, bytes: &[u8], relative: &s
             m.created.insert(relative.into());
         }
     }
+    let expected = format!("{:x}", Sha256::digest(bytes));
+    let stamp = b.assets.register_existing(relative, Some(&expected))?;
+    super::asset_registry::record_verified_asset(
+        b,
+        &stamp.relative_path,
+        &stamp.sha256,
+        stamp.size_bytes,
+    )?;
     Ok(())
 }
 pub fn cancel_batch(b: &Backend, q: CancelBatch) -> Result<bool> {
@@ -270,7 +278,7 @@ pub fn cancel_batch(b: &Backend, q: CancelBatch) -> Result<bool> {
     }
     Ok(true)
 }
-pub(crate) fn validate_cover(backend: &Backend, path: &str) -> Result<()> {
+fn verified_cover(backend: &Backend, path: &str) -> Result<(String, u64)> {
     let filename = path
         .strip_prefix("covers/")
         .ok_or_else(|| invalid("封面尚未保存到本地，不计入刮削成功。"))?;
@@ -295,6 +303,23 @@ pub(crate) fn validate_cover(backend: &Backend, path: &str) -> Result<()> {
             "本地封面损坏或无法显示，请重新刮削该条目。",
         )
     })?;
+    Ok((hash, bytes.len() as u64))
+}
+
+pub(crate) fn validate_cover(backend: &Backend, path: &str) -> Result<()> {
+    verified_cover(backend, path).map(|_| ())
+}
+
+pub(crate) fn bind_verified_cover(backend: &Backend, game_id: &str, path: &str) -> Result<()> {
+    let (hash, size) = verified_cover(backend, path)?;
+    super::asset_registry::record_verified(
+        backend,
+        crate::database::assets::AssetEntity::GameCover,
+        game_id,
+        path,
+        &hash,
+        size,
+    )?;
     Ok(())
 }
 
@@ -571,6 +596,18 @@ fn commit_with(
             Ok(&item.snapshot)
         })
         .transpose()?;
+    let cover = prepared
+        .map(|snapshot| {
+            let (hash, size) = verified_cover(backend, &snapshot.cover_path)?;
+            super::asset_registry::record_verified_asset(
+                backend,
+                &snapshot.cover_path,
+                &hash,
+                size,
+            )?;
+            Ok::<_, ServiceError>((snapshot.cover_path.as_str(), hash, size))
+        })
+        .transpose()?;
     let game = if let Some(app_id) = steam_app_id {
         backend.database()?.import_prepared_steam(
             &directory_text,
@@ -594,6 +631,16 @@ fn commit_with(
             prepared,
         )?
     };
+    if let Some((path, hash, size)) = cover {
+        super::asset_registry::record_verified(
+            backend,
+            crate::database::assets::AssetEntity::GameCover,
+            &game.summary.id,
+            path,
+            &hash,
+            size,
+        )?;
+    }
     if let Some(id) = request.preparation_id {
         manager.items.remove(&id);
     }

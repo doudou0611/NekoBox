@@ -53,6 +53,44 @@ fn config(id: &str) -> ConfigureInstallationRequest {
     }
 }
 
+fn explicit_work(db: &mut Database) -> String {
+    let game_id = "explicit-work";
+    db.connection
+        .execute(
+            "INSERT INTO games(id,title,status) VALUES(?1,'星光咖啡馆','not_started')",
+            [game_id],
+        )
+        .unwrap();
+    for (provider, entity, external_id) in [
+        (
+            "hikarifield",
+            super::super::external_ids::ExternalEntity::StoreApp,
+            "7",
+        ),
+        (
+            "steam",
+            super::super::external_ids::ExternalEntity::StoreApp,
+            "1829980",
+        ),
+        (
+            "hikarinagi",
+            super::super::external_ids::ExternalEntity::Work,
+            "777",
+        ),
+    ] {
+        db.confirm_external_id(
+            game_id,
+            provider,
+            entity,
+            external_id,
+            super::super::external_ids::IdentityOrigin::Manual,
+            None,
+        )
+        .unwrap();
+    }
+    game_id.into()
+}
+
 #[test]
 fn all_storefront_and_local_import_orders_share_one_work() {
     for order in [
@@ -64,16 +102,17 @@ fn all_storefront_and_local_import_orders_share_one_work() {
         [2, 1, 0],
     ] {
         let mut db = Database::in_memory().unwrap();
+        let explicit = explicit_work(&mut db);
         for source in order {
             match source {
                 0 => {
                     db.import_hf_app(10, &app(), None).unwrap();
-                    let game: String = db
-                        .connection
-                        .query_row("SELECT id FROM games", [], |r| r.get(0))
-                        .unwrap();
-                    db.attach_hf_installation(&game, "/HF/CafeStella", "/HF/CafeStella/game.exe")
-                        .unwrap();
+                    db.attach_hf_installation(
+                        &explicit,
+                        "/HF/CafeStella",
+                        "/HF/CafeStella/game.exe",
+                    )
+                    .unwrap();
                 }
                 1 => {
                     db.import_prepared_steam(
@@ -85,14 +124,8 @@ fn all_storefront_and_local_import_orders_share_one_work() {
                     .unwrap();
                 }
                 _ => {
-                    db.import_prepared(
-                        "/local",
-                        "星光咖啡馆",
-                        Some("/local/game.exe"),
-                        &[],
-                        Some(&snapshot("星光咖啡馆", "777")),
-                    )
-                    .unwrap();
+                    db.add_local_version(&explicit, "/local", Some("/local/game.exe"), &[])
+                        .unwrap();
                 }
             }
         }
@@ -294,29 +327,25 @@ fn storefront_versions_cannot_be_removed_as_local() {
 #[test]
 fn all_sources_can_be_detached_without_removing_the_work_and_can_be_reimported() {
     let mut db = Database::in_memory().unwrap();
+    let explicit = explicit_work(&mut db);
     let steam = db
         .import_prepared_steam("/Steam/CafeStella", "星光咖啡馆", "1829980", None)
         .unwrap();
     db.import_hf_app(10, &app(), None).unwrap();
-    db.attach_hf_installation(
-        &steam.summary.id,
-        "/HF/CafeStella",
-        "/HF/CafeStella/game.exe",
-    )
-    .unwrap();
+    db.attach_hf_installation(&explicit, "/HF/CafeStella", "/HF/CafeStella/game.exe")
+        .unwrap();
     let local = db
-        .import_prepared(
+        .add_local_version(
+            &explicit,
             "/local/CafeStella",
-            "星光咖啡馆",
             Some("/local/CafeStella/game.exe"),
             &[],
-            None,
         )
         .unwrap();
     assert_eq!(local.summary.id, steam.summary.id);
     db.connection
         .execute(
-            "UPDATE games SET is_favorite=1,user_rating=9 WHERE id=?",
+            "UPDATE game_player_state SET is_favorite=1,user_rating=9 WHERE game_id=?",
             [&steam.summary.id],
         )
         .unwrap();
@@ -377,4 +406,37 @@ fn different_catalog_ids_with_same_title_remain_separate() {
     assert!(db
         .import_prepared("/ambiguous", "星光咖啡馆", None, &[], None)
         .is_err());
+}
+
+#[test]
+fn establishing_cloud_identity_does_not_duplicate_local_installation() {
+    let mut db = Database::in_memory().unwrap();
+    let game = db
+        .import_installation(
+            "C:/Games/existing",
+            "Existing",
+            None,
+            InstallSource::Manual,
+            &[],
+            "first",
+        )
+        .unwrap();
+    let installation = db.get_game(&game).unwrap().summary.installations[0]
+        .id
+        .clone();
+    db.put_setting("cloud_sync.device", &serde_json::json!({"device_id":"00000000-0000-4000-8000-000000000001","binding":"fixture"})).unwrap();
+    let rescanned = db
+        .import_installation(
+            "C:/Games/existing",
+            "Existing",
+            None,
+            InstallSource::Manual,
+            &[],
+            "second",
+        )
+        .unwrap();
+    assert_eq!(rescanned, game);
+    let detail = db.get_game(&game).unwrap();
+    assert_eq!(detail.summary.installations.len(), 1);
+    assert_eq!(detail.summary.installations[0].id, installation);
 }

@@ -7,7 +7,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rusqlite::params;
 use std::collections::BTreeMap;
 
-const VISIBLE: &str = "g.is_hidden=0";
+const VISIBLE: &str = "COALESCE((SELECT is_hidden FROM game_player_state WHERE game_id=g.id),0)=0";
 fn utc(value: &str) -> Result<DateTime<Utc>> {
     if value.len() > 32 || !value.ends_with('Z') {
         return Err(backend::invalid("首页时间必须是 UTC ISO-8601。"));
@@ -128,7 +128,7 @@ impl Database {
         .collect();
         let mut stmt = self
             .connection
-            .prepare("SELECT status,count(*) FROM games WHERE is_hidden=0 GROUP BY status")?;
+            .prepare("SELECT COALESCE(s.status,'not_started'),count(*) FROM games g LEFT JOIN game_player_state s ON s.game_id=g.id WHERE COALESCE(s.is_hidden,0)=0 GROUP BY COALESCE(s.status,'not_started')")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, unsigned(r, 1)?)))? {
             let (status, count) = row?;
             *status_counts.get_mut("total").unwrap() += count;
@@ -268,7 +268,10 @@ mod tests {
             Some("process_exit"),
         );
         db.connection
-            .execute("UPDATE games SET is_hidden=1 WHERE id=?", [hidden])
+            .execute(
+                "UPDATE game_player_state SET is_hidden=1 WHERE game_id=?",
+                [hidden],
+            )
             .unwrap();
         seed(
             &mut db,

@@ -774,6 +774,17 @@ fn scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations()
     .unwrap();
     f.b.database()
         .unwrap()
+        .confirm_external_id(
+            &f.game,
+            "hikarifield",
+            crate::database::external_ids::ExternalEntity::StoreApp,
+            "7",
+            crate::database::external_ids::IdentityOrigin::Manual,
+            None,
+        )
+        .unwrap();
+    f.b.database()
+        .unwrap()
         .import_hf_app(10, &app, None)
         .unwrap();
     let q = f.request();
@@ -1161,7 +1172,7 @@ fn manual_identity_preserves_mixed_field_orders_and_excluded_groups() {
             .apply_remote_fields(
                 &f.game,
                 "bangumi",
-                "old",
+                "123",
                 &[
                     ("title".into(), "Shared Title".into()),
                     ("source_tags".into(), "原有标签".into()),

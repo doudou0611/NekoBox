@@ -1,0 +1,25 @@
+
+use rusqlite::Connection;
+const SQL: [&str;6] = [include_str!("../../../src-tauri/migrations/0001_initial.up.sql"),include_str!("../../../src-tauri/migrations/0002_library_tools.up.sql"),include_str!("../../../src-tauri/migrations/0003_identity.up.sql"),include_str!("../../../src-tauri/migrations/0004_domain_state.up.sql"),include_str!("../../../src-tauri/migrations/0005_custom_fields.up.sql"),include_str!("../../../src-tauri/migrations/0006_assets.up.sql")];
+fn legacy() -> Connection {
+ let db=Connection::open_in_memory().unwrap();
+ db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+ db.execute_batch(SQL[0]).unwrap();db.execute_batch(SQL[1]).unwrap();db
+}
+#[test] fn preserves_legacy_facts_and_conflicting_identity() {
+ let db=legacy();
+ db.execute_batch("INSERT INTO games(id,title,status,is_favorite,user_rating) VALUES('g','Fixture','playing',1,8.5),('g2','Other','completed',0,NULL); INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json) VALUES('m','g','vndb','v123','title','\"Fixture\"'),('m2','g2','vndb','v123','title','\"Other\"'); INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited) VALUES('o','g','manual','description','\"\"',1); INSERT INTO game_installations(id,game_id,absolute_path,folder_name) VALUES('i','g','C:/','root'),('unc','g','\\\\server\\share','share');").unwrap();
+ db.execute_batch("BEGIN IMMEDIATE;").unwrap();for sql in &SQL[2..] { db.execute_batch(sql).unwrap(); }db.execute_batch("COMMIT;").unwrap();
+ let state:(String,i64,f64)=db.query_row("SELECT status,is_favorite,user_rating FROM game_player_state WHERE game_id='g'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();assert_eq!(state,("playing".into(),1,8.5));
+ let conflicts:i64=db.query_row("SELECT count(*) FROM game_external_ids WHERE external_id='v123' AND binding_status='conflict'",[],|r|r.get(0)).unwrap();assert_eq!(conflicts,2);
+ let clear:String=db.query_row("SELECT value_json FROM metadata_overrides WHERE game_id='g' AND field_name='description'",[],|r|r.get(0)).unwrap();assert_eq!(clear,"null");
+ let root:String=db.query_row("SELECT normalized_path FROM game_installations WHERE id='i'",[],|r|r.get(0)).unwrap();assert_eq!(root,"c:/");
+ let unc:String=db.query_row("SELECT normalized_path FROM game_installations WHERE id='unc'",[],|r|r.get(0)).unwrap();assert_eq!(unc,"//server/share");
+ assert!(!db.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
+}
+#[test] fn invalid_legacy_key_rolls_back_all_pending_versions() {
+ let db=legacy();db.execute_batch("INSERT INTO games(id,title) VALUES('g','Fixture'); INSERT INTO settings(id,key,value_json) VALUES('bad','metadata.priority.g','{}'); BEGIN IMMEDIATE;").unwrap();db.execute_batch(SQL[2]).unwrap();
+ let error=db.execute_batch(SQL[3]).unwrap_err().to_string();assert!(error.contains("metadata.priority.g"),"{error}");
+ let exists:i64=db.query_row("SELECT count(*) FROM sqlite_schema WHERE name='game_external_ids'",[],|r|r.get(0)).unwrap();assert_eq!(exists,0);
+ let raw:String=db.query_row("SELECT value_json FROM settings WHERE id='bad'",[],|r|r.get(0)).unwrap();assert_eq!(raw,"{}");
+}

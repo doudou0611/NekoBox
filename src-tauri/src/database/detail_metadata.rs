@@ -3,7 +3,7 @@ use crate::{
     backend::{self, detail_metadata::EditRequest, Result, ServiceError},
     domain::{models::GameDetail, protocol::ErrorCode},
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::json;
 impl Database {
     pub fn record_selected_process(&self, session: &str, name: &str) -> Result<()> {
@@ -18,11 +18,29 @@ impl Database {
     }
     pub fn freeze_metadata_order(&self, game: &str) -> Result<()> {
         let order = super::metadata::source_order(&self.connection, game)?;
-        self.put_setting(&format!("metadata.priority.{game}"), &order)
+        self.connection.execute(
+            "INSERT INTO game_metadata_policies(game_id,source_priority_json,updated_at)
+             VALUES(?1,?2,?3)
+             ON CONFLICT(game_id) DO UPDATE SET
+                 source_priority_json=excluded.source_priority_json,
+                 updated_at=excluded.updated_at",
+            params![
+                game,
+                serde_json::to_string(&order).map_err(|_| backend::invalid("来源顺序无效。"))?,
+                backend::now()
+            ],
+        )?;
+        Ok(())
     }
     pub fn metadata_locked(&self, game: &str) -> Result<bool> {
         Ok(self
-            .setting::<bool>(&format!("metadata.locked.{game}"))?
+            .connection
+            .query_row(
+                "SELECT is_locked FROM game_metadata_policies WHERE game_id=?",
+                [game],
+                |row| row.get(0),
+            )
+            .optional()?
             .unwrap_or(false))
     }
     pub fn ensure_metadata_unlocked(&self, game: &str) -> Result<()> {
@@ -76,15 +94,15 @@ impl Database {
                     "资料已更新，请重新载入后再保存；当前编辑内容已保留。",
                 ));
             }
-            let text = if field == "source_rating" {
+            let stored = if field == "source_rating" {
                 if value.is_null() {
-                    String::new()
+                    json!(null)
                 } else {
                     let number = value
                         .as_f64()
                         .filter(|n| n.is_finite() && (0.0..=10.0).contains(n))
                         .ok_or_else(|| backend::invalid("来源评分需要在 0～10 之间。"))?;
-                    number.to_string()
+                    json!(number)
                 }
             } else {
                 let text = if value.is_null() {
@@ -112,22 +130,41 @@ impl Database {
                 {
                     return Err(backend::invalid("发行日期请使用 YYYY-MM-DD 格式。"));
                 }
-                text.to_owned()
+                if value.is_null() {
+                    json!(null)
+                } else {
+                    json!(text)
+                }
             };
-            edits.push((field.clone(), text));
+            edits.push((field.clone(), stored));
         }
         let tx = self.connection.transaction()?;
         let mut title_changed = false;
-        for (field, text) in edits {
-            tx.execute("INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited,fetched_at) VALUES(?1,?2,'manual',?3,?4,1,?5) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET value_json=excluded.value_json,is_user_edited=1,fetched_at=excluded.fetched_at", params![backend::id(),q.game_id,field,serde_json::to_string(&text).map_err(|_| backend::invalid("资料无法保存。"))?,backend::now()])?;
+        for (field, stored) in edits {
+            let updated_at = backend::now();
+            tx.execute(
+                "INSERT INTO metadata_overrides(game_id,field_name,value_json,updated_at)
+                 VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(game_id,field_name) DO UPDATE SET
+                     value_json=excluded.value_json,
+                     updated_at=excluded.updated_at",
+                params![
+                    q.game_id,
+                    field,
+                    serde_json::to_string(&stored)
+                        .map_err(|_| backend::invalid("资料无法保存。"))?,
+                    updated_at
+                ],
+            )?;
             if field != "source_rating" {
                 // Only the fixed edit contract enters SQL; title lanes stay independent.
+                let text = stored.as_str();
                 tx.execute(
-                    "UPDATE games SET title_ja=CASE WHEN ?1='title_ja' THEN ?2 ELSE title_ja END,title_zh=CASE WHEN ?1='title_zh' THEN ?2 ELSE title_zh END,title_en=CASE WHEN ?1='title_en' THEN ?2 ELSE title_en END,cover_path=CASE WHEN ?1='cover_path' THEN ?2 ELSE cover_path END,developer=CASE WHEN ?1='developer' THEN ?2 ELSE developer END,release_date=CASE WHEN ?1='release_date' THEN ?2 ELSE release_date END,description=CASE WHEN ?1='description' THEN ?2 ELSE description END,updated_at=?3 WHERE id=?4",
+                    "UPDATE games SET title_ja=CASE WHEN ?1='title_ja' THEN ?2 ELSE title_ja END,title_zh=CASE WHEN ?1='title_zh' THEN ?2 ELSE title_zh END,title_en=CASE WHEN ?1='title_en' THEN ?2 ELSE title_en END,cover_asset_sha256=CASE WHEN ?1='cover_path' AND cover_path IS NOT ?2 THEN NULL ELSE cover_asset_sha256 END,cover_path=CASE WHEN ?1='cover_path' THEN ?2 ELSE cover_path END,developer=CASE WHEN ?1='developer' THEN ?2 ELSE developer END,release_date=CASE WHEN ?1='release_date' THEN ?2 ELSE release_date END,description=CASE WHEN ?1='description' THEN ?2 ELSE description END,updated_at=?3 WHERE id=?4",
                     params![
                         field,
-                        if text.is_empty() { None } else { Some(&text) },
-                        backend::now(),
+                        text,
+                        updated_at,
                         q.game_id
                     ],
                 )?;
@@ -272,7 +309,13 @@ mod tests {
         let mut stage = Database::in_memory().unwrap();
         stage.restore_verified_snapshot(&db).unwrap();
         let expected = serde_json::to_string(&db.get_game(&game).unwrap().metadata).unwrap();
-        db.put_setting(&format!("metadata.locked.{game}"), &true)
+        db.connection
+            .execute(
+                "INSERT INTO game_metadata_policies(game_id,is_locked)
+                 VALUES(?1,1)
+                 ON CONFLICT(game_id) DO UPDATE SET is_locked=1",
+                [&game],
+            )
             .unwrap();
         assert!(db.get_game(&game).unwrap().metadata_locked);
         assert!(db.refresh_game_ids().unwrap().is_empty());
@@ -302,7 +345,11 @@ mod tests {
         assert!(db.update_game(&req).is_err());
         req.title = current.summary.title;
         assert!(db.update_game(&req).unwrap().summary.favorite);
-        db.put_setting(&format!("metadata.locked.{game}"), &false)
+        db.connection
+            .execute(
+                "UPDATE game_metadata_policies SET is_locked=0 WHERE game_id=?",
+                [&game],
+            )
             .unwrap();
         edit(
             &mut db,

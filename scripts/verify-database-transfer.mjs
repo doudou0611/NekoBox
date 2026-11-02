@@ -16,6 +16,20 @@ const evidence = resolve(
   String(Date.now()),
 );
 mkdirSync(evidence, { recursive: true });
+async function openSection(page, label) {
+  const section = page.locator(
+    `section.settings-section[aria-label="${label}"]`,
+  );
+  const toggle = section.locator('.settings-section-toggle').first();
+  await toggle.waitFor();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click();
+    await section
+      .locator('.settings-panel')
+      .first()
+      .waitFor({ state: 'visible' });
+  }
+}
 try {
   const page = await browser.newPage({
     viewport: { width: 1200, height: 900 },
@@ -100,6 +114,7 @@ try {
     }),
   );
   await page.goto(`${base}/__database_component_test`);
+  await openSection(page, '旧版数据库导入');
   await page.evaluate(() => {
     window.testDialogCancelled = true;
   });

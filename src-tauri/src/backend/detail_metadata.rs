@@ -64,9 +64,21 @@ pub fn edit(b: &Backend, mut q: EditRequest) -> Result<GameDetail> {
             import_metadata::validate_cover(b, path)?;
         }
     }
-    let mut database = b.database()?;
-    database.edit_metadata(&q)?;
-    database.get_game(&q.game_id)
+    let cover_path = q
+        .changes
+        .get("cover_path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned);
+    let game = {
+        let mut database = b.database()?;
+        database.edit_metadata(&q)?;
+        database.get_game(&q.game_id)?
+    };
+    if let Some(path) = cover_path {
+        import_metadata::bind_verified_cover(b, &q.game_id, &path)?;
+    }
+    Ok(game)
 }
 pub fn lock(b: &Backend, q: LockRequest) -> Result<GameDetail> {
     let db = b.database()?;
@@ -112,7 +124,19 @@ mod tests {
         let value = edit(&b, request()).unwrap();
         let cache = value.summary.cover_url.unwrap();
         assert!(cache.starts_with("covers/"));
-        assert!(b.data_directory.join(cache).is_file());
+        assert!(b.data_directory.join(&cache).is_file());
+        let hash = cache
+            .strip_prefix("covers/")
+            .and_then(|name| name.strip_suffix(".png"))
+            .unwrap();
+        assert_eq!(
+            b.database()
+                .unwrap()
+                .get_game_cover_asset(&game)
+                .unwrap()
+                .as_deref(),
+            Some(hash)
+        );
         assert_eq!(std::fs::read(&path).unwrap(), original);
         lock(
             &b,

@@ -1,0 +1,56 @@
+[
+  {
+    "agent": "01a197ca-67c3-7511-9d20-84d0d00c2f81",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  },
+  {
+    "agent": "01a197ca-f864-7c61-9b52-9f5518d23e87",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  },
+  {
+    "agent": "01a197ca-f7ae-7fa1-ab68-ba68832e108c",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  },
+  {
+    "agent": "01a197cd-936e-7e60-bf7f-f000489a2491",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  },
+  {
+    "agent": "01a197cf-12a0-7571-9244-63503963cdb1",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  },
+  {
+    "agent": "01a197d3-34a4-7372-93cf-b2eff47ef50c",
+    "result": {
+      "status": "fulfilled",
+      "value": {
+        "previous_status": "running"
+      }
+    }
+  }
+]

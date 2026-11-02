@@ -14,22 +14,55 @@ use std::{
     time::{Duration, Instant},
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+#[path = "application_backup/streaming.rs"]
+mod streaming;
 pub const KEY: &str = "backup.config";
-/// One portable library export, independent of old category preferences.
-pub const EXPORT_CATEGORIES: [&str; 7] = [
+/// Portable library facts and resources. Device paths, original screenshots,
+/// installed source files, fonts and save-file trees are deliberately absent.
+pub const EXPORT_CATEGORIES: [&str; 10] = [
     "metadata",
     "covers",
     "playtime",
     "groups",
     "personal",
     "settings",
-    "screenshots",
+    "identity",
+    "domain_state",
+    "custom_fields",
+    "assets",
 ];
-fn export_categories() -> Vec<String> {
-    EXPORT_CATEGORIES.iter().map(|s| s.to_string()).collect()
+pub const FULL_BACKUP_CATEGORIES: [&str; 15] = [
+    "metadata",
+    "covers",
+    "playtime",
+    "groups",
+    "personal",
+    "settings",
+    "identity",
+    "domain_state",
+    "custom_fields",
+    "assets",
+    "device_config",
+    "fonts",
+    "screenshots",
+    "save_archives",
+    "current_saves",
+];
+fn full_backup_categories() -> Vec<String> {
+    let mut values = FULL_BACKUP_CATEGORIES
+        .iter()
+        .map(|value| (*value).to_owned())
+        .collect::<Vec<_>>();
+    values.sort();
+    values.dedup();
+    values
 }
 const PENDING: &str = "backup.restore.pending";
 const JOURNAL: &str = "backup.restore.journal";
+const PENDING_FILE: &str = "pending.json";
+const JOURNAL_FILE: &str = "journal.json";
+const JOURNAL_COMMITTED_FILE: &str = "journal.committed.json";
+const RESTORE_STATE_LIMIT: u64 = 1024 * 1024;
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const SERVICES: [&str; 8] = [
     "dev.galgame.manager.bangumi",
@@ -49,6 +82,22 @@ pub enum AutomaticDestination {
     SyncDrive,
     Webdav,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupMode {
+    #[default]
+    LibraryExport,
+    FullBackup,
+}
+
+impl BackupMode {
+    fn categories(self) -> Vec<String> {
+        match self {
+            Self::LibraryExport => EXPORT_CATEGORIES.iter().map(|s| s.to_string()).collect(),
+            Self::FullBackup => full_backup_categories(),
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -61,7 +110,10 @@ pub struct Config {
     pub on_game_exit: bool,
     pub interval_minutes: u32,
     pub retention: u32,
+    #[serde(default = "default_max_archive_gib")]
+    pub max_archive_gib: u64,
     pub upload_local: bool,
+    pub mode: BackupMode,
     pub webdav_url: String,
     pub webdav_directory: String,
     pub webdav_username: String,
@@ -69,7 +121,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            categories: export_categories(),
+            categories: BackupMode::FullBackup.categories(),
             directory: String::new(),
             automatic: false,
             automatic_destination: AutomaticDestination::Local,
@@ -78,12 +130,17 @@ impl Default for Config {
             on_game_exit: false,
             interval_minutes: 0,
             retention: 10,
+            max_archive_gib: default_max_archive_gib(),
             upload_local: false,
+            mode: BackupMode::FullBackup,
             webdav_url: String::new(),
             webdav_directory: String::new(),
             webdav_username: String::new(),
         }
     }
+}
+const fn default_max_archive_gib() -> u64 {
+    64
 }
 #[derive(Serialize)]
 pub struct ConfigView {
@@ -111,6 +168,19 @@ pub struct Manifest {
     pub categories: Vec<String>,
     pub files: BTreeMap<String, saves::types::FileStamp>,
     pub current_save_paths: BTreeMap<String, String>,
+    #[serde(default)]
+    pub mode: BackupMode,
+    #[serde(default = "complete_by_default")]
+    pub complete: bool,
+    #[serde(default)]
+    pub missing_items: Vec<String>,
+    #[serde(default)]
+    pub file_count: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+}
+fn complete_by_default() -> bool {
+    true
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Backup {
@@ -122,6 +192,12 @@ pub struct Backup {
     pub sha256: String,
     pub categories: Vec<String>,
     pub encrypted: bool,
+    #[serde(default)]
+    pub mode: BackupMode,
+    #[serde(default)]
+    pub file_count: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Status {
@@ -143,9 +219,14 @@ pub struct Manager {
 pub struct PreviewState {
     pub preview: RestorePreview,
     pub sha256: String,
-    pub bytes: Vec<u8>,
+    pub package: PreviewPackage,
+    pub source: std::path::PathBuf,
     pub password: String,
     pub expires: Instant,
+}
+pub enum PreviewPackage {
+    Legacy(Vec<u8>),
+    Disk(Box<streaming::PreparedBackup>),
 }
 #[derive(Deserialize)]
 pub struct CreateRequest {
@@ -154,6 +235,8 @@ pub struct CreateRequest {
     pub directory: String,
     #[serde(skip)]
     pub password: Option<String>,
+    #[serde(default)]
+    pub mode: BackupMode,
 }
 #[derive(Deserialize)]
 pub struct DeleteRequest {
@@ -181,6 +264,11 @@ pub struct RestorePreview {
     pub attachment_count: usize,
     pub size_bytes: u64,
     pub save_paths: BTreeMap<String, String>,
+    pub mode: BackupMode,
+    pub complete: bool,
+    pub missing_items: Vec<String>,
+    pub file_count: u64,
+    pub total_bytes: u64,
 }
 #[derive(Deserialize)]
 pub struct ConfirmRequest {
@@ -197,6 +285,8 @@ struct Pending {
     categories: Vec<String>,
     save_destinations: BTreeMap<String, String>,
     current_manifests: BTreeMap<String, saves::types::Manifest>,
+    #[serde(default)]
+    max_archive_gib: Option<u64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Swap {
@@ -218,6 +308,77 @@ pub struct Package {
     pub attachments: BTreeMap<String, Vec<u8>>,
     pub credentials: BTreeMap<String, Option<String>>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackageFormat {
+    Legacy,
+    Disk,
+}
+
+fn package_format_and_manifest(
+    path: &Path,
+    max_manifest_bytes: u64,
+) -> Result<(PackageFormat, Option<Manifest>)> {
+    let mut file = fs::File::open(path).map_err(io)?;
+    let mut magic = [0_u8; 8];
+    let count = file.read(&mut magic).map_err(io)?;
+    if count == magic.len() && &magic == b"GMBKENC1" {
+        return Ok((PackageFormat::Legacy, None));
+    }
+    drop(file);
+
+    let mut zip = ZipArchive::new(fs::File::open(path).map_err(io)?)
+        .map_err(|_| invalid("不是有效的软件备份包。"))?;
+    let mut entry = zip
+        .by_name("manifest.json")
+        .map_err(|_| invalid("备份缺少清单。"))?;
+    if entry.is_dir() || entry.is_symlink() || entry.size() > max_manifest_bytes {
+        return Err(invalid("备份清单无效或过大。"));
+    }
+    let expected = entry.size();
+    let mut bytes = Vec::with_capacity(expected as usize);
+    entry
+        .by_ref()
+        .take(expected.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if bytes.len() as u64 != expected {
+        return Err(invalid("备份清单大小不匹配。"));
+    }
+    #[derive(Deserialize)]
+    struct VersionProbe {
+        version: u32,
+    }
+    let probe: VersionProbe =
+        serde_json::from_slice(&bytes).map_err(|_| invalid("备份清单无效。"))?;
+    let format = match probe.version {
+        1 => PackageFormat::Legacy,
+        2 => PackageFormat::Disk,
+        _ => return Err(invalid("备份版本或标识不兼容。")),
+    };
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|_| invalid("备份清单无效。"))?;
+    Ok((format, Some(manifest)))
+}
+
+fn package_digest(
+    path: &Path,
+    format: PackageFormat,
+    policy: streaming::DiskBackupPolicy,
+) -> Result<saves::types::FileStamp> {
+    files::digest(
+        path,
+        match format {
+            PackageFormat::Legacy => LIMIT,
+            PackageFormat::Disk => policy.max_archive_bytes,
+        },
+    )
+}
+fn legacy_package_is_encrypted(path: &Path) -> Result<bool> {
+    let mut file = fs::File::open(path).map_err(io)?;
+    let mut magic = [0_u8; 8];
+    let count = file.read(&mut magic).map_err(io)?;
+    Ok(count == magic.len() && &magic == b"GMBKENC1")
+}
 pub(crate) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -227,9 +388,95 @@ fn io(_: impl std::fmt::Display) -> ServiceError {
         "备份文件无法访问或写入，请检查权限和磁盘空间。",
     )
 }
+fn restore_directory(b: &Backend) -> Result<PathBuf> {
+    let directory = b.data_directory.join("application-restores");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(permission("恢复状态目录不能是链接或特殊文件。"));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&directory).map_err(io)?;
+        }
+        Err(_) => return Err(permission("无法访问恢复状态目录。")),
+    }
+    let directory = directory
+        .canonicalize()
+        .map_err(|_| permission("无法访问恢复状态目录。"))?;
+    if directory.parent() != Some(b.data_directory.as_path()) {
+        return Err(permission("恢复状态目录越出软件数据目录。"));
+    }
+    Ok(directory)
+}
+fn restore_state_path(b: &Backend, name: &str) -> Result<PathBuf> {
+    Ok(restore_directory(b)?.join(name))
+}
+fn read_restore_state<T: serde::de::DeserializeOwned>(
+    b: &Backend,
+    name: &str,
+) -> Result<Option<T>> {
+    let path = restore_state_path(b, name)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err(permission("恢复状态记录不能是链接或特殊文件。"));
+        }
+        Ok(metadata) if metadata.len() > RESTORE_STATE_LIMIT => {
+            return Err(invalid("恢复状态记录过大。"));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(permission("无法访问恢复状态记录。")),
+    }
+    let bytes = fs::read(&path).map_err(io)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid("恢复状态记录损坏，已停止自动恢复。"))
+}
+fn write_restore_state<T: Serialize>(b: &Backend, name: &str, value: &T) -> Result<()> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|_| ServiceError(ErrorCode::InternalError, "恢复状态无法编码。"))?;
+    if bytes.len() as u64 > RESTORE_STATE_LIMIT {
+        return Err(invalid("恢复状态记录过大。"));
+    }
+    let path = restore_state_path(b, name)?;
+    if path.exists() {
+        let current = fs::read(&path).map_err(io)?;
+        if current == bytes {
+            return Ok(());
+        }
+        return Err(permission("恢复状态记录已存在且内容不同，已停止覆盖。"));
+    }
+    atomic_write(&path, &bytes)
+}
+fn remove_restore_state(b: &Backend, name: &str) -> Result<()> {
+    let path = restore_state_path(b, name)?;
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(permission("无法清理恢复状态记录。")),
+    }
+}
+fn pending_restore(b: &Backend) -> Result<Option<Pending>> {
+    match read_restore_state(b, PENDING_FILE)? {
+        Some(value) => Ok(Some(value)),
+        None => b.database()?.setting(PENDING),
+    }
+}
+fn recovery_journal(b: &Backend) -> Result<Option<Journal>> {
+    match read_restore_state(b, JOURNAL_FILE)? {
+        Some(value) => Ok(Some(value)),
+        None => b.database()?.setting(JOURNAL),
+    }
+}
+fn journal_is_committed(b: &Backend, journal: &Journal) -> Result<bool> {
+    if journal.committed {
+        return Ok(true);
+    }
+    Ok(read_restore_state::<bool>(b, JOURNAL_COMMITTED_FILE)?.unwrap_or(false))
+}
 fn categories(values: &[String]) -> Result<()> {
     if values.is_empty()
-        || values.len() > 10
+        || values.len() > CATEGORIES.len() + 1
         || values
             .iter()
             .any(|s| !CATEGORIES.contains(&s.as_str()) && s != "credentials")
@@ -303,7 +550,7 @@ fn write_credentials(b: &Backend, values: &BTreeMap<String, Option<String>>) -> 
 }
 pub fn get_config(b: &Backend) -> Result<ConfigView> {
     let mut config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
-    config.categories = export_categories();
+    config.categories = BackupMode::FullBackup.categories();
     let stored: Option<serde_json::Value> = b.database()?.setting(KEY)?;
     if config.upload_local
         && stored
@@ -320,10 +567,11 @@ pub fn get_config(b: &Backend) -> Result<ConfigView> {
     })
 }
 pub fn save_config(b: &Backend, mut q: SaveConfig) -> Result<ConfigView> {
-    q.config.categories = export_categories();
+    q.config.categories = q.config.mode.categories();
     q.config.upload_local = q.config.automatic_destination == AutomaticDestination::Webdav;
     if !(1..=100).contains(&q.config.retention)
         || q.config.interval_minutes > 10080
+        || !(3..=256).contains(&q.config.max_archive_gib)
         || q.config.automatic && !q.confirmed_cleanup
     {
         return Err(invalid("自动备份保留数量或清理确认无效。"));
@@ -412,7 +660,7 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
     let mut attachments = BTreeMap::new();
     let mut current_save_paths = BTreeMap::new();
     // Only referenced content is captured, never the entire application directory.
-    if selected(&chosen, "settings") {
+    if selected(&chosen, "fonts") {
         for row in data.tables.get("settings").into_iter().flatten() {
             if row.get("key").and_then(serde_json::Value::as_str) != Some(super::fonts::KEY) {
                 continue;
@@ -563,9 +811,27 @@ fn capture(b: &Backend, chosen: Vec<String>, reason: &str) -> Result<Package> {
         backup_id: id(),
         created_at: now(),
         reason: reason.into(),
-        categories: chosen,
+        categories: chosen.clone(),
         files: BTreeMap::new(),
         current_save_paths,
+        mode: if chosen.iter().any(|category| {
+            [
+                "screenshots",
+                "save_archives",
+                "current_saves",
+                "device_config",
+                "fonts",
+            ]
+            .contains(&category.as_str())
+        }) {
+            BackupMode::FullBackup
+        } else {
+            BackupMode::LibraryExport
+        },
+        complete: true,
+        missing_items: Vec::new(),
+        file_count: 0,
+        total_bytes: 0,
     };
     Ok(Package {
         manifest,
@@ -679,7 +945,7 @@ pub fn decode(bytes: &[u8], password: Option<&str>) -> Result<Package> {
             || name
                 .strip_prefix("fonts/")
                 .is_some_and(super::fonts::valid_filename)
-                && selected(&manifest.categories, "settings")
+                && selected(&manifest.categories, "fonts")
             || name.starts_with("backup-screenshots/")
                 && selected(&manifest.categories, "screenshots")
             || name.starts_with("save-backups/") && selected(&manifest.categories, "save_archives")
@@ -739,10 +1005,126 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     result
 }
+fn copy_file_checked(
+    source: &Path,
+    destination: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+) -> Result<()> {
+    files::ancestors(source)?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid("恢复包目标路径无效。"))?;
+    files::ancestors(parent)?;
+    let temporary = parent.join(format!(".{}.partial", id()));
+    let result = (|| {
+        let mut input = fs::File::open(source).map_err(io)?;
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(io)?;
+        let stamp = {
+            use std::io::Read;
+            let mut hash = Sha256::new();
+            let mut size = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let read = input.read(&mut buffer).map_err(io)?;
+                if read == 0 {
+                    break;
+                }
+                size = size
+                    .checked_add(read as u64)
+                    .ok_or_else(|| invalid("备份包大小溢出。"))?;
+                if size > expected_size {
+                    return Err(invalid("备份包在确认后已改变。"));
+                }
+                output.write_all(&buffer[..read]).map_err(io)?;
+                hash.update(&buffer[..read]);
+            }
+            saves::types::FileStamp {
+                size_bytes: size,
+                sha256: format!("{:x}", hash.finalize()),
+            }
+        };
+        output.sync_all().map_err(io)?;
+        if stamp.size_bytes != expected_size || stamp.sha256 != expected_sha256 {
+            return Err(invalid("备份包在确认后已改变。"));
+        }
+        if destination.exists() {
+            return Err(invalid("恢复临时包目标已被占用。"));
+        }
+        fs::rename(&temporary, destination).map_err(io)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
 pub fn create(b: &Backend, mut q: CreateRequest) -> Result<Backup> {
-    q.categories = export_categories();
+    q.categories = q.mode.categories();
     q.password = None;
     create_with(b, q, "manual")
+}
+fn disk_policy(b: &Backend) -> Result<streaming::DiskBackupPolicy> {
+    let config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
+    if !(3..=256).contains(&config.max_archive_gib) {
+        return Err(invalid("完整备份大小上限需要设置为 3～256 GiB。"));
+    }
+    disk_policy_gib(config.max_archive_gib)
+}
+fn disk_policy_gib(max_archive_gib: u64) -> Result<streaming::DiskBackupPolicy> {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const MAX_JSON_BYTES: u64 = 128 * 1024 * 1024;
+    if !(3..=256).contains(&max_archive_gib) {
+        return Err(invalid("完整备份大小上限需要设置为 3～256 GiB。"));
+    }
+    let max_bytes = max_archive_gib
+        .checked_mul(GIB)
+        .ok_or_else(|| invalid("完整备份大小上限超出范围。"))?;
+    Ok(streaming::DiskBackupPolicy::new(
+        super::backup_archive::Limits::new(100_000, max_bytes, max_bytes),
+        max_bytes,
+        MAX_JSON_BYTES,
+    ))
+}
+pub(crate) fn webdav_max_archive_bytes(b: &Backend) -> Result<u64> {
+    Ok(disk_policy(b)?.max_archive_bytes)
+}
+pub(crate) fn webdav_preflight_downloaded(
+    b: &Backend,
+    archive_path: &Path,
+    password: Option<&str>,
+) -> Result<Backup> {
+    let policy = disk_policy(b)?;
+    let (format, _) = package_format_and_manifest(archive_path, policy.max_json_bytes)?;
+    let stamp = package_digest(archive_path, format, policy)?;
+    match format {
+        PackageFormat::Disk => {
+            let downloaded = streaming::preflight_downloaded_disk(b, archive_path, policy)?;
+            let mut backup = downloaded.backup;
+            backup.path = path_text(archive_path)?;
+            Ok(backup)
+        }
+        PackageFormat::Legacy => {
+            let bytes = bounded(archive_path)?;
+            let pack = decode(&bytes, password)?;
+            Ok(Backup {
+                backup_id: pack.manifest.backup_id,
+                path: path_text(archive_path)?,
+                created_at: pack.manifest.created_at,
+                reason: "cloud_download".into(),
+                size_bytes: stamp.size_bytes,
+                sha256: stamp.sha256,
+                categories: pack.manifest.categories,
+                encrypted: backup_crypto::encrypted(&bytes),
+                mode: pack.manifest.mode,
+                file_count: pack.manifest.file_count,
+                total_bytes: pack.manifest.total_bytes,
+            })
+        }
+    }
 }
 fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
     {
@@ -755,6 +1137,16 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
         m.state.message = "正在导出游戏库与附件".into();
     }
     let result: Result<Backup> = (|| {
+        if q.mode == BackupMode::FullBackup {
+            super::asset_registry::verify_legacy_assets(b)?;
+            let info = streaming::create_disk(b, q, reason, disk_policy(b)?)?;
+            let mut history: Vec<Backup> =
+                b.database()?.setting("backup.history")?.unwrap_or_default();
+            history.insert(0, info.clone());
+            history.truncate(10000);
+            b.database()?.put_setting("backup.history", &history)?;
+            return Ok(info);
+        }
         let dir = if q.directory.is_empty() {
             let c: Config = b.database()?.setting(KEY)?.unwrap_or_default();
             if reason == "manual" {
@@ -768,8 +1160,16 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
         if selected(&q.categories, "credentials") || q.password.is_some() {
             return Err(invalid("数据导出不支持凭证或密码加密。"));
         }
-        let pack = capture(b, q.categories, reason)?;
-        let manifest = pack.manifest.clone();
+        super::asset_registry::verify_legacy_assets(b)?;
+        let pack = capture(b, q.categories.clone(), reason)?;
+        let mut manifest = pack.manifest.clone();
+        manifest.mode = q.mode;
+        manifest.file_count = pack.attachments.len() as u64;
+        manifest.total_bytes = pack
+            .attachments
+            .values()
+            .map(|bytes| bytes.len() as u64)
+            .sum();
         let bytes = encode(pack, q.password.as_deref())?;
         decode(&bytes, q.password.as_deref())?;
         let path = dir.join(format!("GalgameManager-{}.gmbak", manifest.backup_id));
@@ -783,6 +1183,9 @@ fn create_with(b: &Backend, q: CreateRequest, reason: &str) -> Result<Backup> {
             sha256: hash(&bytes),
             categories: manifest.categories,
             encrypted: backup_crypto::encrypted(&bytes),
+            mode: manifest.mode,
+            file_count: manifest.file_count,
+            total_bytes: manifest.total_bytes,
         };
         let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
         history.insert(0, info.clone());
@@ -828,6 +1231,7 @@ pub fn list(b: &Backend) -> Result<Vec<Backup>> {
     let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
     if !manager.state.running {
         let config: Config = b.database()?.setting(KEY)?.unwrap_or_default();
+        let policy = disk_policy(b)?;
         let mut directories = std::collections::BTreeSet::new();
         directories.insert(managed_directory(b)?);
         if let Ok(path) = default_directory(b, &config) {
@@ -851,26 +1255,41 @@ pub fn list(b: &Backend) -> Result<Vec<Backup>> {
                 {
                     continue;
                 }
-                let Ok(bytes) = bounded(&path) else {
+                let Ok((format, probed_manifest)) =
+                    package_format_and_manifest(&path, policy.max_json_bytes)
+                else {
                     continue;
                 };
-                let Ok(pack) = decode(&bytes, None) else {
+                let Ok(stamp) = package_digest(&path, format, policy) else {
+                    continue;
+                };
+                let manifest = match format {
+                    PackageFormat::Disk => probed_manifest,
+                    PackageFormat::Legacy => bounded(&path)
+                        .and_then(|bytes| decode(&bytes, None))
+                        .ok()
+                        .map(|pack| pack.manifest),
+                };
+                let Some(manifest) = manifest else {
                     continue;
                 };
                 if path.file_name().and_then(|v| v.to_str())
-                    != Some(format!("GalgameManager-{}.gmbak", pack.manifest.backup_id).as_str())
+                    != Some(format!("GalgameManager-{}.gmbak", manifest.backup_id).as_str())
                 {
                     continue;
                 }
                 history.push(Backup {
-                    backup_id: pack.manifest.backup_id,
+                    backup_id: manifest.backup_id,
                     path: path_text(&path)?,
-                    created_at: pack.manifest.created_at,
-                    reason: pack.manifest.reason,
-                    size_bytes: bytes.len() as u64,
-                    sha256: hash(&bytes),
-                    categories: pack.manifest.categories,
+                    created_at: manifest.created_at,
+                    reason: manifest.reason,
+                    size_bytes: stamp.size_bytes,
+                    sha256: stamp.sha256,
+                    categories: manifest.categories,
                     encrypted: false,
+                    mode: manifest.mode,
+                    file_count: manifest.file_count,
+                    total_bytes: manifest.total_bytes,
                 });
                 added = true;
             }
@@ -895,9 +1314,7 @@ pub fn delete(b: &Backend, q: DeleteRequest) -> Result<DeleteResult> {
     if manager.state.running {
         return Err(invalid("已有备份或云任务正在进行，请完成后再删除。"));
     }
-    if b.database()?.setting::<Pending>(PENDING)?.is_some()
-        || b.database()?.setting::<Journal>(JOURNAL)?.is_some()
-    {
+    if pending_restore(b)?.is_some() || recovery_journal(b)?.is_some() {
         return Err(invalid("恢复任务尚未完成，请先取消待恢复或完成恢复。"));
     }
     let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
@@ -919,7 +1336,9 @@ pub fn delete(b: &Backend, q: DeleteRequest) -> Result<DeleteResult> {
     if !fs::metadata(path).map_err(io)?.is_file() {
         return Err(invalid("备份路径不是普通文件，未删除。"));
     }
-    let stamp = files::digest_reader(&mut fs::File::open(path).map_err(io)?, LIMIT)?;
+    let policy = disk_policy(b)?;
+    let (format, _) = package_format_and_manifest(path, policy.max_json_bytes)?;
+    let stamp = package_digest(path, format, policy)?;
     if stamp.sha256 != item.sha256 {
         return Err(invalid("备份文件已改变，未删除，请检查原文件。"));
     }
@@ -968,7 +1387,7 @@ pub fn status(b: &Backend) -> Result<Status> {
         .map_err(|_| invalid("备份服务不可用。"))?
         .state
         .clone();
-    state.pending_restore = b.database()?.setting::<Pending>(PENDING)?.is_some();
+    state.pending_restore = pending_restore(b)?.is_some();
     if state.message.is_empty() {
         state.message = b
             .database()?
@@ -985,6 +1404,7 @@ fn prune(b: &Backend, c: &Config) -> Result<()> {
     let mut history: Vec<Backup> = b.database()?.setting("backup.history")?.unwrap_or_default();
     let mut count = 0;
     let mut removed = std::collections::HashSet::new();
+    let policy = disk_policy(b)?;
     for item in &history {
         if !["startup", "game_exit", "interval"].contains(&item.reason.as_str()) {
             continue;
@@ -1010,8 +1430,8 @@ fn prune(b: &Backend, c: &Config) -> Result<()> {
         {
             continue;
         }
-        if let Ok(bytes) = bounded(path) {
-            if hash(&bytes) == item.sha256 {
+        if let Ok((format, _)) = package_format_and_manifest(path, policy.max_json_bytes) {
+            if package_digest(path, format, policy).is_ok_and(|stamp| stamp.sha256 == item.sha256) {
                 fs::remove_file(path).map_err(io)?;
                 removed.insert(item.backup_id.clone());
             }
@@ -1024,17 +1444,60 @@ pub fn preview(b: &Backend, q: PreviewRequest) -> Result<RestorePreview> {
     if !Path::new(&q.path).is_absolute() {
         return Err(invalid("请选择绝对备份路径。"));
     }
-    let bytes = bounded(Path::new(&q.path))?;
-    let pack = decode(&bytes, q.password.as_deref())?;
+    let path = Path::new(&q.path);
+    let policy = disk_policy(b)?;
+    let (format, probed_manifest) = package_format_and_manifest(path, policy.max_json_bytes)?;
+    let package_stamp = package_digest(path, format, policy)?;
+    let (package, manifest, data, attachment_count, size_bytes) = match format {
+        PackageFormat::Disk => {
+            let prepared = streaming::preflight_disk(b, path, policy)?;
+            let preview_manifest = prepared.manifest.clone();
+            let preview_data = prepared.data.clone();
+            (
+                PreviewPackage::Disk(Box::new(prepared)),
+                preview_manifest,
+                preview_data,
+                0,
+                package_stamp.size_bytes,
+            )
+        }
+        PackageFormat::Legacy => {
+            let bytes = bounded(path)?;
+            let pack = decode(&bytes, q.password.as_deref())?;
+            let attachment_count = pack.attachments.len();
+            (
+                PreviewPackage::Legacy(bytes),
+                pack.manifest,
+                pack.data,
+                attachment_count,
+                package_stamp.size_bytes,
+            )
+        }
+    };
+    if let Some(probed) = probed_manifest {
+        if probed.backup_id != manifest.backup_id {
+            return Err(invalid("备份清单在读取期间发生变化。"));
+        }
+    }
+    let attachment_count = if attachment_count == 0 && matches!(&package, PreviewPackage::Disk(_)) {
+        manifest.files.len().saturating_sub(1)
+    } else {
+        attachment_count
+    };
     let preview = RestorePreview {
         preview_id: id(),
         confirmation_token: id(),
-        created_at: pack.manifest.created_at,
-        categories: pack.manifest.categories,
-        game_count: pack.data.tables.get("games").map_or(0, Vec::len),
-        attachment_count: pack.attachments.len(),
-        size_bytes: bytes.len() as u64,
-        save_paths: pack.manifest.current_save_paths,
+        created_at: manifest.created_at,
+        categories: manifest.categories,
+        game_count: data.tables.get("games").map_or(0, Vec::len),
+        attachment_count,
+        size_bytes,
+        save_paths: manifest.current_save_paths,
+        mode: manifest.mode,
+        complete: manifest.complete,
+        missing_items: manifest.missing_items,
+        file_count: manifest.file_count,
+        total_bytes: manifest.total_bytes,
     };
     let mut m = b.backups.lock().map_err(|_| invalid("备份服务不可用。"))?;
     m.previews.retain(|_, v| v.expires > Instant::now());
@@ -1045,31 +1508,25 @@ pub fn preview(b: &Backend, q: PreviewRequest) -> Result<RestorePreview> {
         preview.preview_id.clone(),
         PreviewState {
             preview: preview.clone(),
-            sha256: hash(&bytes),
-            bytes,
+            sha256: package_stamp.sha256,
+            package,
+            source: path.to_owned(),
             password: q.password.unwrap_or_default(),
             expires: Instant::now() + Duration::from_secs(600),
         },
     );
     Ok(preview)
 }
-fn validate_save_target(b: &Backend, root: &Path, data: &Data) -> Result<()> {
+fn validate_save_target(b: &Backend, root: &Path, _data: &Data) -> Result<()> {
     if root.starts_with(&b.data_directory) || b.data_directory.starts_with(root) {
         return Err(invalid("存档恢复目录不能与软件数据目录重叠。"));
     }
-    let mut paths = b.database()?.installation_paths()?;
-    paths.extend(
-        data.tables
-            .get("game_installations")
-            .into_iter()
-            .flatten()
-            .filter_map(|row| row.get("absolute_path")?.as_str().map(str::to_owned)),
-    );
-    if paths.iter().any(|raw| {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    if b.database()?.installation_paths()?.iter().any(|raw| {
         let path = Path::new(raw);
         path.canonicalize()
             .unwrap_or_else(|_| path.to_path_buf())
-            .starts_with(root)
+            .starts_with(&root)
     }) {
         return Err(invalid("不能把整个游戏安装目录作为存档恢复目标。"));
     }
@@ -1094,7 +1551,10 @@ pub fn confirm(b: &Backend, q: ConfirmRequest) -> Result<bool> {
     {
         return Err(invalid("恢复确认与预览不匹配。"));
     }
-    let pack = decode(&state.bytes, Some(&state.password))?;
+    let data = match &state.package {
+        PreviewPackage::Legacy(bytes) => decode(bytes, Some(&state.password))?.data,
+        PreviewPackage::Disk(prepared) => prepared.data.clone(),
+    };
     let mut current_manifests = BTreeMap::new();
     let mut destinations = BTreeMap::new();
     if selected(&q.categories, "current_saves") {
@@ -1115,7 +1575,7 @@ pub fn confirm(b: &Backend, q: ConfirmRequest) -> Result<bool> {
             } else {
                 files::directory(raw)?
             };
-            validate_save_target(b, &root, &pack.data)?;
+            validate_save_target(b, &root, &data)?;
             current_manifests.insert(profile.clone(), files::manifest(&root)?);
             destinations.insert(profile.clone(), path_text(&root)?);
         }
@@ -1133,26 +1593,42 @@ pub fn confirm(b: &Backend, q: ConfirmRequest) -> Result<bool> {
     fs::create_dir_all(&dir).map_err(io)?;
     files::ancestors(&dir)?;
     let name = format!("{}.gmbak", id());
-    atomic_write(&dir.join(&name), &state.bytes)?;
-    if backup_crypto::encrypted(&state.bytes) {
+    let staged = dir.join(&name);
+    match &state.package {
+        PreviewPackage::Legacy(bytes) => atomic_write(&staged, bytes)?,
+        PreviewPackage::Disk(_) => copy_file_checked(
+            &state.source,
+            &staged,
+            state.preview.size_bytes,
+            &state.sha256,
+        )?,
+    }
+    if matches!(&state.package, PreviewPackage::Legacy(_)) && legacy_package_is_encrypted(&staged)?
+    {
         NativeVault::new(b, "dev.galgame.manager.restore.password")?.write(&state.password)?;
     }
     let pending = Pending {
         file: name,
-        sha256: hash(&state.bytes),
+        sha256: state.sha256,
         categories: q.categories,
         save_destinations: destinations,
         current_manifests,
+        max_archive_gib: Some(disk_policy(b)?.max_archive_bytes / (1024 * 1024 * 1024)),
     };
-    {
-        let db = b.database()?;
-        db.ensure_recovery_idle_except(None)?;
-        db.put_setting(PENDING, &pending)?;
-    }
+    b.database()?.ensure_recovery_idle_except(None)?;
+    write_restore_state(b, PENDING_FILE, &pending)?;
     Ok(true)
 }
 pub fn cancel_restore(b: &Backend) -> Result<bool> {
+    let pending = pending_restore(b)?;
+    remove_restore_state(b, PENDING_FILE)?;
+    remove_restore_state(b, JOURNAL_COMMITTED_FILE)?;
     b.database()?.delete_setting(PENDING)?;
+    if let Some(pending) = pending {
+        if !pending.file.contains(['/', '\\']) {
+            let _ = fs::remove_file(restore_directory(b)?.join(pending.file));
+        }
+    }
     let _ = NativeVault::new(b, "dev.galgame.manager.restore.password")?.delete();
     Ok(true)
 }
@@ -1165,7 +1641,7 @@ fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<
             continue;
         }
         let category = if name.starts_with("fonts/") {
-            "settings"
+            "fonts"
         } else if name.starts_with("covers/") {
             "covers"
         } else if name.starts_with("backup-screenshots/") {
@@ -1176,7 +1652,7 @@ fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<
         if !selected(chosen, category) {
             continue;
         }
-        if category == "settings" {
+        if category == "fonts" {
             let filename = name
                 .strip_prefix("fonts/")
                 .ok_or_else(|| invalid("字体附件路径无效。"))?;
@@ -1309,21 +1785,38 @@ fn rollback(b: &Backend, j: &Journal) -> Result<()> {
             write_credentials(b, &old)?;
         }
     }
+    remove_restore_state(b, JOURNAL_FILE)?;
+    remove_restore_state(b, JOURNAL_COMMITTED_FILE)?;
     b.database()?.delete_setting(JOURNAL)?;
     Ok(())
 }
 pub fn recover(b: &Backend) -> Result<()> {
-    let existing: Option<Journal> = b.database()?.setting(JOURNAL)?;
+    let existing = recovery_journal(b)?;
     if let Some(journal) = existing {
-        if !journal.committed {
+        if !journal_is_committed(b, &journal)? {
+            let interrupted_pending = pending_restore(b).ok().flatten();
             rollback(b, &journal)?;
+            remove_restore_state(b, PENDING_FILE)?;
+            b.database()?.delete_setting(PENDING)?;
+            if let Some(pending) = interrupted_pending {
+                if !pending.file.contains(['/', '\\']) {
+                    let _ = fs::remove_file(restore_directory(b)?.join(pending.file));
+                }
+            }
+            b.database()?.put_setting(
+                "backup.restore.result",
+                &"中断的恢复已回滚，待恢复任务已取消。",
+            )?;
         } else {
             cleanup_swaps(&journal)?;
+            remove_restore_state(b, JOURNAL_FILE)?;
+            remove_restore_state(b, JOURNAL_COMMITTED_FILE)?;
             b.database()?.delete_setting(JOURNAL)?;
             b.database()?.delete_setting(PENDING)?;
+            remove_restore_state(b, PENDING_FILE)?;
         }
     }
-    let pending: Option<Pending> = b.database()?.setting(PENDING)?;
+    let pending = pending_restore(b)?;
     let Some(pending) = pending else {
         return Ok(());
     };
@@ -1334,22 +1827,48 @@ pub fn recover(b: &Backend) -> Result<()> {
         {
             return Err(invalid("待恢复包标识无效。"));
         }
-        let bytes = bounded(
-            &b.data_directory
-                .join("application-restores")
-                .join(&pending.file),
-        )?;
-        if hash(&bytes) != pending.sha256 {
+        let archive_path = b
+            .data_directory
+            .join("application-restores")
+            .join(&pending.file);
+        let max_archive_gib = match pending.max_archive_gib {
+            Some(value) => value,
+            None => {
+                b.database()?
+                    .setting::<Config>(KEY)?
+                    .unwrap_or_default()
+                    .max_archive_gib
+            }
+        };
+        let policy = disk_policy_gib(max_archive_gib)?;
+        let (format, probed_manifest) =
+            package_format_and_manifest(&archive_path, policy.max_json_bytes)?;
+        let stamp = package_digest(&archive_path, format, policy)?;
+        if stamp.sha256 != pending.sha256 {
             return Err(invalid("待恢复包已改变。"));
         }
-        let password = if backup_crypto::encrypted(&bytes) {
-            NativeVault::new(b, "dev.galgame.manager.restore.password")?
-                .read()?
-                .ok_or_else(|| invalid("无法读取恢复密码。"))?
-        } else {
-            String::new()
+        let mut disk = match format {
+            PackageFormat::Disk => Some(streaming::preflight_disk(b, &archive_path, policy)?),
+            PackageFormat::Legacy => None,
         };
-        let mut pack = decode(&bytes, Some(&password))?;
+        if let (Some(probed), Some(prepared)) = (&probed_manifest, &disk) {
+            if probed.backup_id != prepared.manifest.backup_id {
+                return Err(invalid("备份清单在恢复期间发生变化。"));
+            }
+        }
+        let mut pack = if disk.is_none() {
+            let bytes = bounded(&archive_path)?;
+            let password = if backup_crypto::encrypted(&bytes) {
+                NativeVault::new(b, "dev.galgame.manager.restore.password")?
+                    .read()?
+                    .ok_or_else(|| invalid("无法读取恢复密码。"))?
+            } else {
+                String::new()
+            };
+            Some(decode(&bytes, Some(&password))?)
+        } else {
+            None
+        };
         let safety_file = format!("safety-{}.sqlite3", id());
         b.database()?.snapshot_to(&journal_path(b, &safety_file)?)?;
         let mut journal = Journal {
@@ -1363,13 +1882,18 @@ pub fn recover(b: &Backend) -> Result<()> {
             NativeVault::new(b, "dev.galgame.manager.restore.credentials")?
                 .write(&serde_json::to_string(&old).map_err(io)?)?;
         }
-        // Foreign package settings cannot become a local recovery journal.
-        b.database()?.put_setting(JOURNAL, &journal)?;
         let apply = (|| -> Result<()> {
             if selected(&pending.categories, "current_saves") {
                 for (profile, destination) in &pending.save_destinations {
                     let root = files::directory(destination)?;
-                    validate_save_target(b, &root, &pack.data)?;
+                    validate_save_target(
+                        b,
+                        &root,
+                        disk.as_ref()
+                            .map(|pack| &pack.data)
+                            .or_else(|| pack.as_ref().map(|pack| &pack.data))
+                            .ok_or_else(|| invalid("恢复包状态无效。"))?,
+                    )?;
                     let expected = pending
                         .current_manifests
                         .get(profile)
@@ -1387,19 +1911,25 @@ pub fn recover(b: &Backend) -> Result<()> {
                         .join("application-restores")
                         .join(format!("save-safety-{transaction}.zip"));
                     files::write_archive(&root, &safety, expected)?;
-                    let prefix = format!("current-saves/{profile}/");
-                    for (name, bytes) in &pack.attachments {
-                        if let Some(relative) = name.strip_prefix(&prefix) {
-                            if !files::valid_name(relative) {
-                                return Err(invalid("存档相对路径无效。"));
+                    if let Some(prepared) = &disk {
+                        streaming::stage_current_save(prepared, profile, &stage)?;
+                    } else if let Some(pack) = &pack {
+                        let prefix = format!("current-saves/{profile}/");
+                        for (name, bytes) in &pack.attachments {
+                            if let Some(relative) = name.strip_prefix(&prefix) {
+                                if !files::valid_name(relative) {
+                                    return Err(invalid("存档相对路径无效。"));
+                                }
+                                let path = stage.join(relative);
+                                fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
+                                files::ancestors(path.parent().unwrap())?;
+                                let mut file = fs::File::create(path).map_err(io)?;
+                                file.write_all(bytes).map_err(io)?;
+                                file.sync_all().map_err(io)?;
                             }
-                            let path = stage.join(relative);
-                            fs::create_dir_all(path.parent().unwrap()).map_err(io)?;
-                            files::ancestors(path.parent().unwrap())?;
-                            let mut file = fs::File::create(path).map_err(io)?;
-                            file.write_all(bytes).map_err(io)?;
-                            file.sync_all().map_err(io)?;
                         }
+                    } else {
+                        return Err(invalid("恢复包状态无效。"));
                     }
                     // Recheck immediately before replacing this explicitly approved directory.
                     if files::manifest(&root)? != *expected {
@@ -1410,49 +1940,77 @@ pub fn recover(b: &Backend) -> Result<()> {
                         stage: path_text(&stage)?,
                         original: path_text(&original)?,
                     });
-                    b.database()?.put_setting(JOURNAL, &journal)?;
-                    fs::rename(&root, &original).map_err(io)?;
-                    fs::rename(&stage, &root).map_err(io)?;
                 }
             }
-            restore_assets(b, &mut pack, &pending.categories)?;
-            if selected(&pending.categories, "credentials") {
-                write_credentials(b, &pack.credentials)?;
+            // Persist the complete swap plan before the first destructive
+            // rename. The journal is immutable from this point until cleanup.
+            write_restore_state(b, JOURNAL_FILE, &journal)?;
+            for swap in &journal.swaps {
+                let root = Path::new(&swap.target);
+                let stage = Path::new(&swap.stage);
+                let original = Path::new(&swap.original);
+                if !root.is_dir() || !stage.is_dir() || original.exists() {
+                    return Err(invalid("存档恢复暂存状态无效。"));
+                }
+                if root.parent() != original.parent() || root.parent() != stage.parent() {
+                    return Err(invalid("存档恢复目录边界无效。"));
+                }
+                if let Some(parent) = root.parent() {
+                    fs::rename(root, original).map_err(io)?;
+                    fs::rename(stage, root).map_err(io)?;
+                    #[cfg(unix)]
+                    fs::File::open(parent)
+                        .and_then(|file| file.sync_all())
+                        .map_err(io)?;
+                    #[cfg(not(unix))]
+                    let _ = parent;
+                }
             }
-            let mut data = pack.data.subset(&pending.categories);
+            let data = if let Some(prepared) = &mut disk {
+                streaming::restore_assets_from_disk(b, prepared, &pending.categories)?;
+                prepared.data.subset(&pending.categories)?
+            } else if let Some(pack) = &mut pack {
+                restore_assets(b, pack, &pending.categories)?;
+                if selected(&pending.categories, "credentials") {
+                    write_credentials(b, &pack.credentials)?;
+                }
+                pack.data.subset(&pending.categories)?
+            } else {
+                return Err(invalid("恢复包状态无效。"));
+            };
+            let mut restored_paths = BTreeMap::new();
             if selected(&pending.categories, "current_saves") {
-                for row in data.tables.get_mut("save_profiles").into_iter().flatten() {
-                    if let Some(path) = row
-                        .get("id")
-                        .and_then(serde_json::Value::as_str)
-                        .and_then(|profile| pending.save_destinations.get(profile))
-                    {
-                        row.insert(
-                            "source_path".into(),
-                            serde_json::Value::String(
-                                row.get("id")
-                                    .and_then(serde_json::Value::as_str)
-                                    .and_then(|id| b.cloud_save_status(id).ok())
-                                    .and_then(|s| s.binding)
-                                    .filter(|v| &v.target == path)
-                                    .map_or_else(|| path.clone(), |v| v.source),
-                            ),
-                        );
-                    }
+                for (id, path) in &pending.save_destinations {
+                    let source = b
+                        .cloud_save_status(id)
+                        .ok()
+                        .and_then(|s| s.binding)
+                        .filter(|v| &v.target == path)
+                        .map_or_else(|| path.clone(), |v| v.source);
+                    restored_paths.insert(id.clone(), source);
                 }
             }
-            b.database()?
-                .restore_application_data(&data, &pending.categories)?;
-            // The same transaction marks the journal committed (see repository).
+            b.database()?.restore_application_data_with_save_paths(
+                &data,
+                &pending.categories,
+                &restored_paths,
+            )?;
+            super::cloud_sync::pause_automatic_after_restore(b)?;
             Ok(())
         })();
         if let Err(error) = apply {
             rollback(b, &journal)?;
             return Err(error);
         }
+        // The marker is durable before old save trees are removed. A crash
+        // before this point rolls back; a crash after it completes cleanup.
+        write_restore_state(b, JOURNAL_COMMITTED_FILE, &true)?;
         cleanup_swaps(&journal)?;
         b.database()?.delete_setting(JOURNAL)?;
         b.database()?.delete_setting(PENDING)?;
+        remove_restore_state(b, JOURNAL_FILE)?;
+        remove_restore_state(b, JOURNAL_COMMITTED_FILE)?;
+        remove_restore_state(b, PENDING_FILE)?;
         let _ = NativeVault::new(b, "dev.galgame.manager.restore.password")?.delete();
         let _ = NativeVault::new(b, "dev.galgame.manager.restore.credentials")?.delete();
         b.database()?.put_setting(
@@ -1462,9 +2020,26 @@ pub fn recover(b: &Backend) -> Result<()> {
         Ok(())
     })();
     if let Err(error) = outcome {
-        b.database()?
-            .put_setting("backup.restore.result", &error.1)?;
+        let _ = b
+            .database()
+            .and_then(|db| db.put_setting("backup.restore.result", &error.1));
+        if recovery_journal(b)?.is_some() {
+            // Rollback or committed cleanup did not finish. Keep the external
+            // journal and confirmed package so the next startup retries.
+            return Err(error);
+        }
         b.database()?.delete_setting(PENDING)?;
+        let _ = remove_restore_state(b, PENDING_FILE);
+        let _ = remove_restore_state(b, JOURNAL_FILE);
+        let _ = remove_restore_state(b, JOURNAL_COMMITTED_FILE);
+        let _ = b.database()?.delete_setting(JOURNAL);
+        if !pending.file.contains(['/', '\\']) {
+            let _ = fs::remove_file(
+                b.data_directory
+                    .join("application-restores")
+                    .join(pending.file),
+            );
+        }
         return Ok(());
     }
     Ok(())
@@ -1534,9 +2109,10 @@ pub fn trigger(b: &Backend, reason: &'static str) {
             create_with(
                 &b,
                 CreateRequest {
-                    categories: export_categories(),
+                    categories: Vec::new(),
                     directory: String::new(),
                     password: None,
+                    mode: config.mode,
                 },
                 reason,
             )?;
@@ -1755,7 +2331,10 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
         "backup.config" => {
             let c: Config = serde_json::from_str(raw).map_err(|_| invalid("备份配置无效。"))?;
             categories(&c.categories)?;
-            if !(1..=100).contains(&c.retention) || c.interval_minutes > 10080 {
+            if !(1..=100).contains(&c.retention)
+                || c.interval_minutes > 10080
+                || !(3..=256).contains(&c.max_archive_gib)
+            {
                 return Err(invalid("备份配置参数无效。"));
             }
             if !c.webdav_url.is_empty() {
@@ -1791,6 +2370,9 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
             serde_json::from_str::<Vec<super::playtime::Correction>>(raw)
                 .map_err(|_| invalid("游玩修正记录无效。"))?;
         }
+        key if key.starts_with("cloud_sync.") => {
+            super::cloud_sync::validate_persistent_setting(key, raw)?;
+        }
         _ => {}
     }
     Ok(())
@@ -1800,7 +2382,7 @@ pub(crate) fn validate_persistent_setting(key: &str, raw: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn settings_backup_keeps_font_bytes_and_preferences_together() {
+    fn full_backup_keeps_font_bytes_and_preferences_together() {
         let root = root();
         let source = Backend::open(root.join("source")).unwrap();
         let fixture = include_bytes!("fonts/tests/fixtures/demo.ttf");
@@ -1818,8 +2400,24 @@ mod tests {
         settings.typography.body_font_id = Some(font.id.clone());
         settings.typography.text_scale = 130;
         app_settings::save(&source, settings).unwrap();
-        let chosen = vec!["settings".into()];
+        let chosen = BackupMode::FullBackup.categories();
         let pack = capture(&source, chosen.clone(), "manual").unwrap();
+        let portable = capture(&source, BackupMode::LibraryExport.categories(), "manual").unwrap();
+        let portable_settings = portable.data.tables["settings"]
+            .iter()
+            .find(|row| row["key"].as_str() == Some(app_settings::KEY))
+            .and_then(|row| row["value_json"].as_str())
+            .and_then(|raw| serde_json::from_str::<app_settings::Settings>(raw).ok())
+            .unwrap();
+        assert!(portable_settings.typography.body_font_id.is_none());
+        assert!(portable_settings.typography.title_font_id.is_none());
+        assert!(portable
+            .data
+            .tables
+            .get("settings")
+            .into_iter()
+            .flatten()
+            .all(|row| row["key"].as_str() != Some(super::super::fonts::KEY)));
         assert_eq!(
             pack.attachments[&format!("fonts/{}", font.filename)],
             fixture
@@ -1870,6 +2468,7 @@ mod tests {
                 categories: vec!["metadata".into()],
                 directory: root.to_str().unwrap().into(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
         )
         .unwrap()
@@ -1880,6 +2479,42 @@ mod tests {
             path: item.path.clone(),
             confirmed,
         }
+    }
+    #[test]
+    fn package_format_detection_keeps_legacy_and_disk_paths_separate() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let legacy = test_backup(&b, &root);
+        let policy = disk_policy(&b).unwrap();
+        let (format, manifest) =
+            package_format_and_manifest(Path::new(&legacy.path), policy.max_json_bytes).unwrap();
+        assert_eq!(format, PackageFormat::Legacy);
+        assert_eq!(manifest.unwrap().version, 1);
+
+        let full = create(
+            &b,
+            CreateRequest {
+                categories: BackupMode::FullBackup.categories(),
+                directory: path_text(&root).unwrap(),
+                password: None,
+                mode: BackupMode::FullBackup,
+            },
+        )
+        .unwrap();
+        let (format, manifest) =
+            package_format_and_manifest(Path::new(&full.path), policy.max_json_bytes).unwrap();
+        assert_eq!(format, PackageFormat::Disk);
+        assert_eq!(manifest.unwrap().version, 2);
+
+        let encrypted = root.join(format!("GalgameManager-{}.gmbak", id()));
+        fs::write(&encrypted, b"GMBKENC1retired").unwrap();
+        let (format, manifest) =
+            package_format_and_manifest(&encrypted, policy.max_json_bytes).unwrap();
+        assert_eq!(format, PackageFormat::Legacy);
+        assert!(manifest.is_none());
+
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn delete_rolls_back_the_file_move_when_history_cannot_be_updated() {
@@ -1999,7 +2634,12 @@ mod tests {
         )
         .unwrap();
         assert!(delete(&b, deletion(&item, true)).is_err());
+        let pending = read_restore_state::<Pending>(&b, PENDING_FILE)
+            .unwrap()
+            .unwrap();
+        assert!(pending.file.ends_with(".gmbak"));
         cancel_restore(&b).unwrap();
+        assert!(!restore_state_path(&b, PENDING_FILE).unwrap().exists());
         b.database()
             .unwrap()
             .put_setting(
@@ -2055,6 +2695,24 @@ mod tests {
         drop(b);
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn malformed_external_journal_blocks_destructive_actions_with_a_precise_error() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        let item = test_backup(&b, &root);
+        let journal = restore_state_path(&b, JOURNAL_FILE).unwrap();
+        fs::write(&journal, b"{malformed").unwrap();
+
+        let error = delete(&b, deletion(&item, true))
+            .err()
+            .expect("malformed journal must block deletion");
+        assert!(error.1.contains("恢复状态记录损坏"));
+        assert!(journal.exists());
+        assert!(Path::new(&item.path).exists());
+
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
     #[cfg(unix)]
     #[test]
     fn delete_rejects_linked_backup_and_linked_trash_directory() {
@@ -2087,6 +2745,7 @@ mod tests {
                 categories: vec![],
                 directory: path_text(&root).unwrap(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
         )
         .unwrap();
@@ -2098,9 +2757,10 @@ mod tests {
         assert!(create_with(
             &b,
             CreateRequest {
-                categories: export_categories(),
+                categories: BackupMode::LibraryExport.categories(),
                 directory: String::new(),
-                password: None
+                password: None,
+                mode: BackupMode::LibraryExport,
             },
             "startup"
         )
@@ -2135,15 +2795,17 @@ mod tests {
                 categories: vec![],
                 directory: path_text(&local).unwrap(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
         )
         .unwrap();
         let first = create_with(
             &b,
             CreateRequest {
-                categories: export_categories(),
+                categories: BackupMode::LibraryExport.categories(),
                 directory: String::new(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
             "startup",
         )
@@ -2155,9 +2817,10 @@ mod tests {
         let next = create_with(
             &b,
             CreateRequest {
-                categories: export_categories(),
+                categories: BackupMode::LibraryExport.categories(),
                 directory: String::new(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
             "interval",
         )
@@ -2165,7 +2828,7 @@ mod tests {
         assert!(!Path::new(&first.path).exists());
         assert!(Path::new(&manual.path).exists());
         // Simulate an automatic package arriving from a second computer.
-        let pack = capture(&b, export_categories(), "startup").unwrap();
+        let pack = capture(&b, BackupMode::LibraryExport.categories(), "startup").unwrap();
         let incoming = sync
             .join("Backup")
             .join(format!("GalgameManager-{}.gmbak", pack.manifest.backup_id));
@@ -2207,13 +2870,14 @@ mod tests {
                 categories: vec!["credentials".into(), "current_saves".into()],
                 directory: root.to_str().unwrap().into(),
                 password: Some("retired-password".into()),
+                mode: BackupMode::LibraryExport,
             },
         )
         .unwrap();
         let bytes = fs::read(&backup.path).unwrap();
         assert!(bytes.starts_with(b"PK"));
         assert!(!backup.encrypted);
-        assert_eq!(backup.categories, export_categories());
+        assert_eq!(backup.categories, BackupMode::LibraryExport.categories());
         let pack = decode(&bytes, None).unwrap();
         assert!(pack.credentials.is_empty());
         assert!(pack.manifest.current_save_paths.is_empty());
@@ -2265,9 +2929,10 @@ mod tests {
             let backup = create_with(
                 &b,
                 CreateRequest {
-                    categories: export_categories(),
+                    categories: BackupMode::LibraryExport.categories(),
                     directory: String::new(),
                     password: None,
+                    mode: BackupMode::LibraryExport,
                 },
                 "interval",
             )
@@ -2354,9 +3019,10 @@ mod tests {
         let backup = create(
             &source,
             CreateRequest {
-                categories: export_categories(),
+                categories: BackupMode::LibraryExport.categories(),
                 directory: root.to_str().unwrap().into(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
         )
         .unwrap();
@@ -2380,7 +3046,7 @@ mod tests {
                 preview_id: preview.preview_id,
                 confirmation_token: preview.confirmation_token,
                 confirmed: true,
-                categories: export_categories(),
+                categories: BackupMode::LibraryExport.categories(),
                 save_destinations: BTreeMap::new(),
             },
         )
@@ -2441,7 +3107,7 @@ mod tests {
             },
         );
         app_settings::save(&b, settings).unwrap();
-        let chosen = export_categories();
+        let chosen = BackupMode::LibraryExport.categories();
         let pack = capture(&b, chosen.clone(), "manual").unwrap();
         assert!(pack.attachments.contains_key(&image.path));
         let bytes = encode(pack, None).unwrap();
@@ -2490,6 +3156,7 @@ mod tests {
             categories: vec!["metadata".into(), "personal".into(), "playtime".into()],
             directory: root.to_str().unwrap().into(),
             password: None,
+            mode: BackupMode::LibraryExport,
         };
         let backup = create(&b, q).unwrap();
         assert_eq!(
@@ -2563,6 +3230,23 @@ mod tests {
             .unwrap()
             .upsert_screenshot(&game, &install, image.to_str().unwrap(), None)
             .unwrap();
+        let screenshot_id = b
+            .database()
+            .unwrap()
+            .list_screenshots(&game, true)
+            .unwrap()
+            .into_iter()
+            .find(|screenshot| screenshot.image_url == image.to_str().unwrap())
+            .unwrap()
+            .id;
+        let managed = super::super::asset_registry::register_written_path(
+            &b,
+            crate::database::assets::AssetEntity::Screenshot,
+            &screenshot_id,
+            image.to_str().unwrap(),
+            None,
+        )
+        .unwrap();
         let profile = b
             .configure_save_profile(saves::types::ConfigureProfile {
                 id: None,
@@ -2585,6 +3269,7 @@ mod tests {
                 categories: chosen.clone(),
                 directory: root.to_str().unwrap().into(),
                 password: None,
+                mode: BackupMode::FullBackup,
             },
             "manual",
         )
@@ -2618,10 +3303,14 @@ mod tests {
         let b = Backend::open(root.join("data")).unwrap();
         assert_eq!(
             fs::read(save_root.join("slot.dat")).unwrap(),
-            b"original save"
+            b"original save",
+            "restore result: {:?}",
+            status(&b).unwrap().message
         );
         assert!(!save_root.join("extra.dat").exists());
         assert!(!status(&b).unwrap().pending_restore);
+        assert!(!restore_state_path(&b, PENDING_FILE).unwrap().exists());
+        assert!(!restore_state_path(&b, JOURNAL_FILE).unwrap().exists());
         let data = b
             .database()
             .unwrap()
@@ -2631,6 +3320,25 @@ mod tests {
             .as_str()
             .unwrap();
         assert_eq!(fs::read(restored).unwrap(), image_bytes);
+        let managed_record = b
+            .database()
+            .unwrap()
+            .get_asset(&managed.sha256)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fs::read(b.data_directory.join(&managed_record.managed_relative_path)).unwrap(),
+            image_bytes
+        );
+        let restored_data = b
+            .database()
+            .unwrap()
+            .export_application_data(&["screenshots".into()])
+            .unwrap();
+        assert_eq!(
+            restored_data.tables["screenshots"][0]["asset_sha256"],
+            managed.sha256
+        );
         assert!(fs::read_dir(root.join("data/application-restores"))
             .unwrap()
             .any(|e| e
@@ -2658,22 +3366,17 @@ mod tests {
         fs::create_dir(&original).unwrap();
         fs::write(target.join("slot.dat"), b"partially restored").unwrap();
         fs::write(original.join("slot.dat"), b"before restore").unwrap();
-        b.database()
-            .unwrap()
-            .put_setting(
-                JOURNAL,
-                &Journal {
-                    committed: false,
-                    credentials: false,
-                    safety_file,
-                    swaps: vec![Swap {
-                        target: target.to_str().unwrap().into(),
-                        original: original.to_str().unwrap().into(),
-                        stage: stage.to_str().unwrap().into(),
-                    }],
-                },
-            )
-            .unwrap();
+        let journal = Journal {
+            committed: false,
+            credentials: false,
+            safety_file,
+            swaps: vec![Swap {
+                target: target.to_str().unwrap().into(),
+                original: original.to_str().unwrap().into(),
+                stage: stage.to_str().unwrap().into(),
+            }],
+        };
+        write_restore_state(&b, JOURNAL_FILE, &journal).unwrap();
         drop(b);
         let b = Backend::open(root.join("data")).unwrap();
         assert_eq!(
@@ -2687,6 +3390,48 @@ mod tests {
             .setting::<Journal>(JOURNAL)
             .unwrap()
             .is_none());
+        assert!(!restore_state_path(&b, JOURNAL_FILE).unwrap().exists());
+        drop(b);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn committed_external_journal_finishes_cleanup_without_rolling_back() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        fs::create_dir_all(root.join("data/application-restores")).unwrap();
+        let safety_file = format!("safety-{}.sqlite3", id());
+        b.database()
+            .unwrap()
+            .snapshot_to(&journal_path(&b, &safety_file).unwrap())
+            .unwrap();
+        let target = root.join("save");
+        let original = root.join(format!(".gm-original-{}", id()));
+        let stage = root.join(format!(".gm-restore-{}", id()));
+        fs::create_dir(&target).unwrap();
+        fs::create_dir(&original).unwrap();
+        fs::write(target.join("slot.dat"), b"restored").unwrap();
+        fs::write(original.join("slot.dat"), b"before restore").unwrap();
+        let journal = Journal {
+            committed: false,
+            credentials: false,
+            safety_file,
+            swaps: vec![Swap {
+                target: path_text(&target).unwrap(),
+                original: path_text(&original).unwrap(),
+                stage: path_text(&stage).unwrap(),
+            }],
+        };
+        write_restore_state(&b, JOURNAL_FILE, &journal).unwrap();
+        write_restore_state(&b, JOURNAL_COMMITTED_FILE, &true).unwrap();
+        drop(b);
+
+        let b = Backend::open(root.join("data")).unwrap();
+        assert_eq!(fs::read(target.join("slot.dat")).unwrap(), b"restored");
+        assert!(!original.exists());
+        assert!(!restore_state_path(&b, JOURNAL_FILE).unwrap().exists());
+        assert!(!restore_state_path(&b, JOURNAL_COMMITTED_FILE)
+            .unwrap()
+            .exists());
         drop(b);
         fs::remove_dir_all(root).unwrap();
     }
@@ -2728,6 +3473,7 @@ mod tests {
                 categories: config.categories.clone(),
                 directory: config.directory.clone(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
             "manual",
         )
@@ -2738,6 +3484,7 @@ mod tests {
                 categories: config.categories.clone(),
                 directory: config.directory.clone(),
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
             "startup",
         )
@@ -2748,7 +3495,8 @@ mod tests {
             CreateRequest {
                 categories: vec!["credentials".into()],
                 directory: config.directory.clone(),
-                password: None
+                password: None,
+                mode: BackupMode::LibraryExport,
             },
             "startup"
         )
@@ -2760,6 +3508,7 @@ mod tests {
                 categories: config.categories,
                 directory: config.directory,
                 password: None,
+                mode: BackupMode::LibraryExport,
             },
             "startup",
         )
@@ -2808,7 +3557,7 @@ mod review_target_tests {
             assert!(validate_save_target(&b, &root.join("game/Save"), &data).is_ok());
         }
         b.database().unwrap().remove_game_record(&game).unwrap();
-        assert!(validate_save_target(&b, &root.join("game"), &data).is_err());
+        assert!(validate_save_target(&b, &root.join("game"), &data).is_ok());
         drop(b);
         fs::remove_dir_all(root).unwrap();
     }

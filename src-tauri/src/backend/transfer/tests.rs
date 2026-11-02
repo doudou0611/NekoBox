@@ -435,7 +435,15 @@ fn snapshot_rejects_malformed_typed_settings_and_unreferenced_smart_rules() {
         let export = f.export();
         {
             let db = Database::open(&export.path).unwrap();
-            db.put_setting(key, &value).unwrap();
+            drop(db);
+            let connection = rusqlite::Connection::open(&export.path).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3)
+                     ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                    rusqlite::params![format!("invalid-setting-{key}"), key, value.to_string()],
+                )
+                .unwrap();
         }
         assert!(
             Database::verified_snapshot(Path::new(&export.path)).is_err(),

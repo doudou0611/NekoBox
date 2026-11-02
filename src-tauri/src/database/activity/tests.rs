@@ -127,7 +127,7 @@ fn fixture() -> Database {
     }
     db.connection
         .execute(
-            "UPDATE games SET status='completed' WHERE title IN ('A','C','D')",
+            "UPDATE game_player_state SET status='completed' WHERE game_id IN (SELECT id FROM games WHERE title IN ('A','C','D'))",
             [],
         )
         .unwrap();
@@ -488,4 +488,132 @@ fn more_than_one_page_is_aggregated_and_same_game_installations_are_deduplicated
     assert_eq!(snap.summary.played_count, 1);
     assert_eq!(snap.summary.total_seconds, 9960);
     assert_eq!(snap.games.len(), 1);
+}
+
+#[test]
+fn domain_state_restore_unifies_details_filters_home_and_activity() {
+    use crate::domain::{
+        models::{GameQuery, GameSort, SortDirection},
+        protocol::GameStatus,
+    };
+    let mut target = Database::in_memory().unwrap();
+    let game = session(
+        &mut target,
+        "Restore",
+        "restore-session",
+        "2026-10-03T10:00:00Z",
+        Some("2026-10-03T10:01:00Z"),
+        60,
+        "process_exit",
+    );
+    let categories = vec!["domain_state".to_owned()];
+    let mut source = Database::in_memory().unwrap();
+    // domain_state intentionally includes sessions and their installation shells.
+    source
+        .restore_application_data(
+            &target.export_application_data(&categories).unwrap(),
+            &categories,
+        )
+        .unwrap();
+    source
+        .connection
+        .execute(
+            "UPDATE game_player_state SET status='completed',is_favorite=1,user_rating=9,
+         updated_at='2026-10-03T12:00:00Z' WHERE game_id=?1",
+            [&game],
+        )
+        .unwrap();
+    let data = source.export_application_data(&categories).unwrap();
+    target.restore_application_data(&data, &categories).unwrap();
+    let detail = target.get_game(&game).unwrap();
+    assert!(matches!(detail.summary.status, GameStatus::Completed));
+    assert!(detail.summary.favorite);
+    assert_eq!(detail.summary.user_rating, Some(9.0));
+    let q = GameQuery {
+        page: 1,
+        page_size: 20,
+        search: String::new(),
+        statuses: vec![GameStatus::Completed],
+        sources: vec![],
+        tag_ids: vec![],
+        favorite: Some(true),
+        collection_id: None,
+        sort: GameSort::AddedAt,
+        direction: SortDirection::Desc,
+        filters: Default::default(),
+        custom_field_filters: vec![],
+    };
+    assert_eq!(target.list_games(&q).unwrap().total, 1);
+    assert_eq!(target.home_summary().unwrap().completed_count, 1);
+    assert_eq!(
+        target
+            .activity_snapshot_at(&query(ActivityRange::All), now())
+            .unwrap()
+            .summary
+            .completed_count,
+        1
+    );
+    let legacy: (String, bool, Option<f64>) = target
+        .connection
+        .query_row(
+            "SELECT status,is_favorite,user_rating FROM games WHERE id=?1",
+            [&game],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(legacy, ("completed".into(), true, Some(9.0)));
+    let stamp: String = target
+        .connection
+        .query_row(
+            "SELECT updated_at FROM game_player_state WHERE game_id=?1",
+            [&game],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stamp, "2026-10-03T12:00:00Z");
+
+    // Legacy columns cannot override the authoritative state, even on reads
+    // that used to fall back to those fields.
+    target.connection.execute(
+        "UPDATE games SET status='not_started',is_favorite=0,is_hidden=1,user_rating=NULL WHERE id=?1", [&game]).unwrap();
+    assert_eq!(target.list_games(&q).unwrap().total, 1);
+    assert_eq!(target.home_summary().unwrap().completed_count, 1);
+    assert_eq!(
+        target
+            .activity_snapshot_at(&query(ActivityRange::All), now())
+            .unwrap()
+            .summary
+            .completed_count,
+        1
+    );
+    let personal = target
+        .export_application_data(&["personal".into()])
+        .unwrap();
+    assert_eq!(personal.tables["games"][0]["status"], "completed");
+    assert_eq!(personal.tables["games"][0]["is_hidden"], 0);
+
+    source
+        .connection
+        .execute(
+            "UPDATE game_player_state SET is_hidden=1 WHERE game_id=?1",
+            [&game],
+        )
+        .unwrap();
+    target
+        .restore_application_data(
+            &source.export_application_data(&categories).unwrap(),
+            &categories,
+        )
+        .unwrap();
+    assert!(target.get_game(&game).unwrap().summary.hidden);
+    assert_eq!(target.home_summary().unwrap().game_count, 0);
+    target
+        .connection
+        .execute("DELETE FROM game_player_state WHERE game_id=?1", [&game])
+        .unwrap();
+    let detail = target.get_game(&game).unwrap();
+    assert!(matches!(detail.summary.status, GameStatus::NotStarted));
+    assert!(!detail.summary.favorite && !detail.summary.hidden);
+    assert_eq!(detail.summary.user_rating, None);
+    assert_eq!(target.home_summary().unwrap().game_count, 1);
 }

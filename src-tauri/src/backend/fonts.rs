@@ -222,8 +222,7 @@ pub fn import(b: &Backend, request: ImportFontRequest) -> Result<Vec<FontEntry>>
         ));
     }
     let dir = directory(b)?;
-    let db = b.database()?;
-    let mut library: Vec<FontEntry> = db.setting(KEY)?.unwrap_or_default();
+    let mut library: Vec<FontEntry> = b.database()?.setting(KEY)?.unwrap_or_default();
     let new_count = imports
         .iter()
         .filter(|(font, _)| !library.iter().any(|f| f.id == font.id))
@@ -233,7 +232,7 @@ pub fn import(b: &Backend, request: ImportFontRequest) -> Result<Vec<FontEntry>>
     }
     let mut created = Vec::new();
     let result = (|| {
-        for (font, data) in imports {
+        for (font, data) in &imports {
             let registered = library.iter().any(|f| f.id == font.id);
             let dest = dir.join(&font.filename);
             if dest.exists() {
@@ -244,7 +243,7 @@ pub fn import(b: &Backend, request: ImportFontRequest) -> Result<Vec<FontEntry>>
                     return Err(invalid("字体缓存位置无效。"));
                 }
                 let previous = fs::read(&dest).map_err(|_| invalid("字体缓存无法读取。"))?;
-                if previous != data {
+                if previous.as_slice() != data.as_slice() {
                     return Err(invalid("字体缓存损坏，请删除该字体后重新导入。"));
                 }
             } else {
@@ -254,15 +253,25 @@ pub fn import(b: &Backend, request: ImportFontRequest) -> Result<Vec<FontEntry>>
                     .open(&dest)
                     .map_err(|_| invalid("字体保存失败。"))?;
                 created.push(dest);
-                file.write_all(&data)
+                file.write_all(data)
                     .map_err(|_| invalid("字体保存失败。"))?;
                 file.sync_all().map_err(|_| invalid("字体保存失败。"))?;
             }
             if !registered {
-                library.push(font);
+                library.push(font.clone());
             }
         }
-        db.put_setting(KEY, &library)?;
+        for (font, data) in &imports {
+            super::asset_registry::record_verified(
+                b,
+                crate::database::assets::AssetEntity::Font,
+                &font.id,
+                &format!("fonts/{}", font.filename),
+                &font.id,
+                data.len() as u64,
+            )?;
+        }
+        b.database()?.put_setting(KEY, &library)?;
         Ok(library)
     })();
     if result.is_err() {
@@ -366,6 +375,15 @@ mod tests {
         .unwrap();
         assert_eq!(fonts.len(), 1);
         let font = &fonts[0];
+        assert_eq!(
+            b.database()
+                .unwrap()
+                .get_asset(&font.id)
+                .unwrap()
+                .unwrap()
+                .managed_relative_path,
+            format!("fonts/{}", font.filename)
+        );
         assert_eq!(
             import(
                 &b,

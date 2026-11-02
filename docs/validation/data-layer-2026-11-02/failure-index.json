@@ -1,0 +1,112 @@
+[
+  {
+    "test": "backend::app_settings::tests::store_titles_survive_language_settings_scraping_updates_and_reopen",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__app_settings__tests__store_titles_survive_language_settings_scraping_updates_and_reopen.log",
+    "panic": "thread 'backend::app_settings::tests::store_titles_survive_language_settings_scraping_updates_and_reopen' (4972399) panicked at src/backend/app_settings.rs:696:14: | called `Result::unwrap()` on an `Err` value: ServiceError(Conflict, \"远端资料已确认给另一作品，请先检查作品匹配。\") | note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+  },
+  {
+    "test": "backend::application_backup::streaming::tests::managed_save_snapshot_archive_is_used_after_original_zip_is_removed",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__application_backup__streaming__tests__managed_save_snapshot_archive_is_used_after_original_zip_is_removed.log",
+    "panic": "thread 'backend::application_backup::streaming::tests::managed_save_snapshot_archive_is_used_after_original_zip_is_removed' (4972409) panicked at src/backend/application_backup/streaming/tests.rs:641:6: | called `Result::unwrap()` on an `Err` value: ServiceError(InvalidRequest, \"历史存档受管资源登记缺失。\")"
+  },
+  {
+    "test": "backend::application_backup::streaming::tests::managed_screenshot_roundtrip_survives_removed_external_original",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__application_backup__streaming__tests__managed_screenshot_roundtrip_survives_removed_external_original.log",
+    "panic": "thread 'backend::application_backup::streaming::tests::managed_screenshot_roundtrip_survives_removed_external_original' (4972410) panicked at src/backend/application_backup/streaming/tests.rs:450:6: | called `Result::unwrap()` on an `Err` value: ServiceError(InvalidRequest, \"截图受管资源登记缺失。\")"
+  },
+  {
+    "test": "backend::application_backup::tests::actual_saves_and_screenshots_restore_without_the_original_game_files",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__application_backup__tests__actual_saves_and_screenshots_restore_without_the_original_game_files.log",
+    "panic": "thread 'backend::application_backup::tests::actual_saves_and_screenshots_restore_without_the_original_game_files' (4972424) panicked at src/backend/application_backup.rs:3282:10: | called `Result::unwrap()` on an `Err` value: ServiceError(InvalidRequest, \"截图受管资源登记缺失。\")"
+  },
+  {
+    "test": "backend::cloud_sync::e2e_tests::legacy_and_v3_device_objects_are_merged_together_and_old_object_is_retained",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__cloud_sync__e2e_tests__legacy_and_v3_device_objects_are_merged_together_and_old_object_is_retained.log",
+    "panic": "thread 'backend::cloud_sync::e2e_tests::legacy_and_v3_device_objects_are_merged_together_and_old_object_is_retained' (4972649) panicked at src/backend/cloud_sync/e2e_tests.rs:815:5: | failures: [AssetFailure { object: \"11111111-1111-4111-8111-111111111111.json\", direction: \"download\", size_bytes: None, code: InvalidRequest, reason: \"云同步记录缺少必填字段。\" }]"
+  },
+  {
+    "test": "backend::cloud_sync::e2e_tests::one_production_task_finishes_more_than_128_originals_and_repeats_without_uploads",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__cloud_sync__e2e_tests__one_production_task_finishes_more_than_128_originals_and_repeats_without_uploads.log",
+    "panic": "thread 'backend::cloud_sync::e2e_tests::one_production_task_finishes_more_than_128_originals_and_repeats_without_uploads' (4972650) panicked at src/backend/cloud_sync/e2e_tests.rs:1024:40: | called `Result::unwrap()` on an `Err` value: PoisonError { .. }"
+  },
+  {
+    "test": "backend::cloud_sync::e2e_tests::snapshot_publication_failure_is_queued_and_retry_clears_it",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__cloud_sync__e2e_tests__snapshot_publication_failure_is_queued_and_retry_clears_it.log",
+    "panic": "thread 'backend::cloud_sync::e2e_tests::snapshot_publication_failure_is_queued_and_retry_clears_it' (4972651) panicked at src/backend/cloud_sync/e2e_tests.rs:1164:40: | called `Result::unwrap()` on an `Err` value: PoisonError { .. }"
+  },
+  {
+    "test": "backend::cloud_sync::e2e_tests::webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__cloud_sync__e2e_tests__webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently.log",
+    "panic": "thread 'backend::cloud_sync::e2e_tests::webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently' (4972657) panicked at src/backend/cloud_sync/e2e_tests.rs:837:10: | serialize cloud sync E2E tests: PoisonError { .. }"
+  },
+  {
+    "test": "backend::metadata_parallel::tests::workers_overlap_and_only_merge_publishes_priority_selected_fields",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__metadata_parallel__tests__workers_overlap_and_only_merge_publishes_priority_selected_fields.log",
+    "panic": "thread 'backend::metadata_parallel::tests::workers_overlap_and_only_merge_publishes_priority_selected_fields' (4972957) panicked at src/backend/metadata_parallel.rs:235:13: | assertion failed: all_started"
+  },
+  {
+    "test": "backend::metadata_refresh::tests::refresh_uses_task_order_preserves_excluded_fields_and_applies_single_source_to_steam_games",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__metadata_refresh__tests__refresh_uses_task_order_preserves_excluded_fields_and_applies_single_source_to_steam_games.log",
+    "panic": "thread 'backend::metadata_refresh::tests::refresh_uses_task_order_preserves_excluded_fields_and_applies_single_source_to_steam_games' (4972977) panicked at src/backend/metadata_refresh.rs:719:13: | assertion `left == right` failed |   left: None |  right: Some(\"Old description\")"
+  },
+  {
+    "test": "backend::metadata_sources::tests::manual_identity_preserves_mixed_field_orders_and_excluded_groups",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__metadata_sources__tests__manual_identity_preserves_mixed_field_orders_and_excluded_groups.log",
+    "panic": "thread 'backend::metadata_sources::tests::manual_identity_preserves_mixed_field_orders_and_excluded_groups' (4973142) panicked at src/backend/metadata_sources/tests.rs:1234:9: | assertion `left == right` failed |   left: [] |  right: [\"原有标签\"]"
+  },
+  {
+    "test": "backend::metadata_sources::tests::scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__metadata_sources__tests__scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations.log",
+    "panic": "thread 'backend::metadata_sources::tests::scraper_confirmation_cannot_detach_owned_store_metadata_on_title_variations' (4973155) panicked at src/backend/metadata_sources/tests.rs:790:5: | assertion `left == right` failed |   left: \"Shared Title\" |  right: \"game\""
+  },
+  {
+    "test": "backend::personal::tests::protocol_uses_bound_asset_but_rejects_unbound_external_source",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__personal__tests__protocol_uses_bound_asset_but_rejects_unbound_external_source.log",
+    "panic": "thread 'backend::personal::tests::protocol_uses_bound_asset_but_rejects_unbound_external_source' (4973297) panicked at src/backend/personal.rs:522:9: | assertion `left == right` failed |   left: 403 |  right: 200"
+  },
+  {
+    "test": "backend::translation::tests::manual_translation_rejects_invalid_selection_and_preserves_manual_content",
+    "log": "docs/validation/data-layer-2026-11-02/failures/backend__translation__tests__manual_translation_rejects_invalid_selection_and_preserves_manual_content.log",
+    "panic": "thread 'backend::translation::tests::manual_translation_rejects_invalid_selection_and_preserves_manual_content' (4973677) panicked at src/backend/translation.rs:1443:21: | Manual content must not be sent"
+  },
+  {
+    "test": "database::application_backup::tests::portable_restore_replaces_other_machine_and_keeps_hf_identity_and_playtime",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__application_backup__tests__portable_restore_replaces_other_machine_and_keeps_hf_identity_and_playtime.log",
+    "panic": "thread 'database::application_backup::tests::portable_restore_replaces_other_machine_and_keeps_hf_identity_and_playtime' (4973907) panicked at src/database/application_backup.rs:1214:190: | called `Result::unwrap()` on an `Err` value: QueryReturnedNoRows"
+  },
+  {
+    "test": "database::cloud_sync::tests::deleting_game_with_open_session_is_deferred_without_partial_merge",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__cloud_sync__tests__deleting_game_with_open_session_is_deferred_without_partial_merge.log",
+    "panic": "thread 'database::cloud_sync::tests::deleting_game_with_open_session_is_deferred_without_partial_merge' (4973978) panicked at src/database/cloud_sync/tests.rs:1236:5: | assertion `left == right` failed |   left: \"Stored title\" |  right: \"Shared title\""
+  },
+  {
+    "test": "database::cloud_sync::tests::multiline_game_description_round_trips_through_sync",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__cloud_sync__tests__multiline_game_description_round_trips_through_sync.log",
+    "panic": "thread 'database::cloud_sync::tests::multiline_game_description_round_trips_through_sync' (4973996) panicked at src/database/cloud_sync/tests.rs:1079:10: | called `Result::unwrap()` on an `Err` value: InvalidColumnType(0, \"description\", Null)"
+  },
+  {
+    "test": "database::cloud_sync::tests::smart_filter_tag_ids_round_trip_to_the_receiving_device_local_tag_id",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__cloud_sync__tests__smart_filter_tag_ids_round_trip_to_the_receiving_device_local_tag_id.log",
+    "panic": "thread 'database::cloud_sync::tests::smart_filter_tag_ids_round_trip_to_the_receiving_device_local_tag_id' (4974007) panicked at src/database/cloud_sync/tests.rs:1443:10: | called `Result::unwrap()` on an `Err` value: ServiceError(InvalidRequest, \"HikariField App 数据无效。\")"
+  },
+  {
+    "test": "database::installation_versions::tests::different_catalog_ids_with_same_title_remain_separate",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__installation_versions__tests__different_catalog_ids_with_same_title_remain_separate.log",
+    "panic": "thread 'database::installation_versions::tests::different_catalog_ids_with_same_title_remain_separate' (4974108) panicked at src/database/installation_versions/tests.rs:406:5: | assertion failed: db.import_prepared(\"/ambiguous\", \"星光咖啡馆\", None, &[], None).is_err()"
+  },
+  {
+    "test": "database::library::custom_field_filter_tests::typed_custom_field_filters_share_count_and_pagination_sql",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__library__custom_field_filter_tests__typed_custom_field_filters_share_count_and_pagination_sql.log",
+    "panic": "thread 'database::library::custom_field_filter_tests::typed_custom_field_filters_share_count_and_pagination_sql' (4974125) panicked at src/database/library.rs:2036:9: | assertion `left == right` failed |   left: \"5d18060f-bbeb-4cfb-b3bd-1f321886b859\" |  right: \"e20c4add-96ff-461c-af40-c9818b0a153f\""
+  },
+  {
+    "test": "database::tests::legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_records",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__tests__legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_records.log",
+    "panic": "thread 'database::tests::legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_records' (4974368) panicked at src/database/tests.rs:31:10: | called `Result::unwrap()` on an `Err` value: SqliteFailure(Error { code: Unknown, extended_code: 1 }, Some(\"table game_installations has no column named device_id\"))"
+  },
+  {
+    "test": "database::transfer::tests::current_schema_import_keeps_explicit_unbinds_authoritative",
+    "log": "docs/validation/data-layer-2026-11-02/failures/database__transfer__tests__current_schema_import_keeps_explicit_unbinds_authoritative.log",
+    "panic": "thread 'database::transfer::tests::current_schema_import_keeps_explicit_unbinds_authoritative' (4974395) panicked at src/database/transfer.rs:252:9: | assertion `left == right` failed |   left: 2 |  right: 0"
+  }
+]

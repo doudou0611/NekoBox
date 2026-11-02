@@ -66,6 +66,13 @@ export async function ensureFont(id: string | null): Promise<void> {
 export async function importFontPath(path: string) {
   fontLibrary.fonts = await api('import_font', { path });
   fontLibrary.loaded = true;
+  for (const id of new Set([
+    appSettings.value.typography.body_font_id,
+    appSettings.value.typography.title_font_id,
+  ])) {
+    if (id && fontLibrary.fonts.some((font) => font.id === id))
+      await ensureFont(id);
+  }
 }
 export async function importPreviewFont(file: File) {
   if (!/\.(ttf|otf)$/i.test(file.name))

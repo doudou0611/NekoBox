@@ -1,5 +1,9 @@
 use crate::{
     backend::{self, types::*, BackendState},
+    database::custom_fields::{
+        CustomFieldDefinition, CustomFieldDeleteImpact, CustomFieldDeleteOutcome,
+        CustomFieldValueRecord, CustomFieldsSnapshot,
+    },
     domain::{
         models::*,
         protocol::{valid_request_id, ErrorCode},
@@ -763,6 +767,41 @@ command!(
     backend::app_settings::Settings,
     |b, q, _| backend::app_settings::save(&b, q)
 );
+command!(
+    get_cloud_sync_config,
+    EmptyRequest,
+    backend::cloud_sync::View,
+    |b, _, _| backend::cloud_sync::get_config(&b)
+);
+command!(
+    save_cloud_sync_config,
+    backend::cloud_sync::SaveConfig,
+    backend::cloud_sync::View,
+    |b, q, _| backend::cloud_sync::save_config(&b, q)
+);
+command!(test_cloud_sync, EmptyRequest, bool, |b, _, _| {
+    backend::cloud_sync::test(&b)
+});
+#[tauri::command]
+pub async fn sync_library(
+    app: tauri::AppHandle,
+    request: ApiRequest<EmptyRequest>,
+) -> ApiResponse<backend::cloud_sync::SyncReport> {
+    let handle = app.clone();
+    dispatch(resolve(&app), request, move |b, _, _| {
+        backend::cloud_sync::sync_library(&b, Some(&handle))
+    })
+    .await
+}
+command!(
+    get_cloud_sync_status,
+    EmptyRequest,
+    backend::cloud_sync::Status,
+    |b, _, _| backend::cloud_sync::status(&b)
+);
+command!(disconnect_cloud_sync, EmptyRequest, bool, |b, _, _| {
+    backend::cloud_sync::disconnect(&b)
+});
 
 command!(
     preview_metadata_refresh,
@@ -835,6 +874,54 @@ command!(
     EmptyRequest,
     backend::application_backup::Status,
     |b, _, _| backend::application_backup::status(&b)
+);
+command!(
+    list_custom_fields,
+    backend::custom_fields::ListCustomFieldsRequest,
+    CustomFieldsSnapshot,
+    |b, q, _| b.list_custom_fields(q)
+);
+command!(
+    create_custom_field,
+    backend::custom_fields::CreateCustomFieldRequest,
+    CustomFieldDefinition,
+    |b, q, _| b.create_custom_field(q)
+);
+command!(
+    update_custom_field,
+    backend::custom_fields::UpdateCustomFieldRequest,
+    backend::custom_fields::UpdateCustomFieldResponse,
+    |b, q, _| b.update_custom_field(q)
+);
+command!(
+    reorder_custom_fields,
+    backend::custom_fields::ReorderCustomFieldsRequest,
+    Vec<CustomFieldDefinition>,
+    |b, q, _| b.reorder_custom_fields(q)
+);
+command!(
+    preview_delete_custom_field,
+    backend::custom_fields::PreviewDeleteCustomFieldRequest,
+    CustomFieldDeleteImpact,
+    |b, q, _| b.preview_delete_custom_field(q)
+);
+command!(
+    delete_custom_field,
+    backend::custom_fields::DeleteCustomFieldRequest,
+    CustomFieldDeleteOutcome,
+    |b, q, _| b.delete_custom_field(q)
+);
+command!(
+    set_custom_field_value,
+    backend::custom_fields::SetCustomFieldValueRequest,
+    CustomFieldValueRecord,
+    |b, q, _| b.set_custom_field_value(q)
+);
+command!(
+    clear_custom_field_value,
+    backend::custom_fields::ClearCustomFieldValueRequest,
+    bool,
+    |b, q, _| b.clear_custom_field_value(q)
 );
 command!(test_webdav, EmptyRequest, bool, |b, _, _| {
     backend::webdav::test(&b)

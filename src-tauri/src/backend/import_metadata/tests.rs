@@ -150,6 +150,20 @@ fn batch_preparation_accepts_legacy_title_source_orders_without_rewriting_settin
     let imported = commit(&f.backend, f.commit_request(Some(prepared.preparation_id))).unwrap();
     assert_eq!(f.count(), 1);
     assert_eq!(imported.summary.title_ja.as_deref(), Some("日本語タイトル"));
+    let cover = imported.summary.cover_url.as_deref().unwrap();
+    let hash = cover
+        .strip_prefix("covers/")
+        .and_then(|name| name.strip_suffix(".png"))
+        .unwrap();
+    assert_eq!(
+        f.backend
+            .database()
+            .unwrap()
+            .get_game_cover_asset(&imported.summary.id)
+            .unwrap()
+            .as_deref(),
+        Some(hash)
+    );
     let unchanged: serde_json::Value = f
         .backend
         .database()

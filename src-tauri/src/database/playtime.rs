@@ -82,9 +82,22 @@ impl Database {
                     "这段时间与已有游玩记录重叠，或游戏仍在计时，请核对后重试。",
                 ));
             }
+            let device_id = super::installation_versions::current_device_id(&tx)?;
             tx.execute(
-                "INSERT INTO play_sessions(id,game_id,install_id,started_at,ended_at,duration_seconds,end_reason) VALUES(?1,?2,NULL,?3,?4,?5,'manual_entry')",
-                params![id, q.game_id, started_at, ended_at, (q.duration_minutes * 60) as i64],
+                "INSERT INTO play_sessions(
+                    id,game_id,install_id,started_at,ended_at,duration_seconds,
+                    end_reason,origin_kind,origin_device_id,updated_at
+                 ) VALUES(?1,?2,NULL,?3,?4,?5,'manual_entry',
+                          'manual_entry',?6,?7)",
+                params![
+                    id,
+                    q.game_id,
+                    started_at,
+                    ended_at,
+                    (q.duration_minutes * 60) as i64,
+                    device_id,
+                    backend::now()
+                ],
             )?;
         }
         tx.commit()?;
@@ -102,11 +115,15 @@ impl Database {
             .ok_or_else(backend::missing)
     }
     pub(super) fn annotate_session(&self, mut s: PlaySession) -> Result<PlaySession> {
-        let history: Vec<Correction> = self
-            .setting(&format!("playtime.corrections.{}", s.id))?
-            .unwrap_or_default();
-        s.corrected = !history.is_empty();
-        s.correction_reason = history.last().map(|c| c.reason.clone());
+        let (corrected, reason) = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM play_session_corrections WHERE session_id=?1),
+                    (SELECT reason FROM play_session_corrections
+                     WHERE session_id=?1 ORDER BY sequence DESC LIMIT 1)",
+            [&s.id],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<String>>(1)?)),
+        )?;
+        s.corrected = corrected;
+        s.correction_reason = reason;
         Ok(s)
     }
     pub fn list_play_sessions(&self, q: &SessionQuery) -> Result<Paginated<PlaySession>> {
@@ -146,97 +163,54 @@ impl Database {
     }
     pub fn correct_play_session(&mut self, q: &CorrectSessionRequest) -> Result<PlaySession> {
         validate_correction(q)?;
-        let session = self.session(&q.session_id)?;
-        if session.ended_at.is_none() || session.end_reason.as_deref() == Some("launch_failed") {
-            return Err(ServiceError(
-                ErrorCode::Conflict,
-                "只能修正已结束的有效游玩会话。",
-            ));
+        {
+            let mut domain = self.domain_state();
+            domain.correct_play_session(&super::domain_state::PlaySessionCorrectionRequest {
+                session_id: q.session_id.clone(),
+                expected_duration_seconds: q.expected_duration_seconds,
+                duration_seconds: q.duration_seconds,
+                reason: q.reason.clone(),
+            })?;
         }
-        if session.duration_seconds != q.expected_duration_seconds {
-            return Err(ServiceError(
-                ErrorCode::Conflict,
-                "时长已被修改，请刷新记录后重试。",
-            ));
-        }
-        let key = format!("playtime.corrections.{}", q.session_id);
-        let mut history: Vec<Correction> = self.setting(&key)?.unwrap_or_default();
-        history.push(Correction {
-            previous_seconds: session.duration_seconds,
-            duration_seconds: q.duration_seconds,
-            reason: q.reason.trim().into(),
-            corrected_at: backend::now(),
-        });
-        if history.len() > 32 {
-            history.remove(0);
-        }
-        let json = serde_json::to_string(&history)
-            .map_err(|_| backend::invalid("修正记录无法序列化。"))?;
-        let tx = self.connection.transaction()?;
-        tx.execute(
-            "UPDATE play_sessions SET duration_seconds=?1 WHERE id=?2",
-            params![q.duration_seconds as i64, q.session_id],
-        )?;
-        tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",params![backend::id(),key,json])?;
-        tx.commit()?;
         self.annotate_session(self.session(&q.session_id)?)
     }
     pub fn checkpoint_session(&mut self, id: &str, at: &str, duration: u64) -> Result<()> {
-        let session = self.session(id)?;
-        if session.ended_at.is_some() {
-            return Err(ServiceError(ErrorCode::Conflict, "会话已结束。"));
-        }
-        let start = chrono::DateTime::parse_from_rfc3339(&session.started_at)
-            .map_err(|_| backend::invalid("开始时间无效。"))?;
-        let end = chrono::DateTime::parse_from_rfc3339(at)
-            .map_err(|_| backend::invalid("检查点时间无效。"))?;
-        if !at.ends_with('Z')
-            || end < start
-            || duration < session.duration_seconds
-            || duration > MAX_DURATION
-        {
-            return Err(backend::invalid("检查点时间或时长无效。"));
-        }
-        let point = serde_json::to_string(&Checkpoint {
-            occurred_at: at.into(),
-            duration_seconds: duration,
-        })
-        .map_err(|_| backend::invalid("检查点无法序列化。"))?;
-        let tx = self.connection.transaction()?;
-        tx.execute(
-            "UPDATE play_sessions SET duration_seconds=?1 WHERE id=?2 AND ended_at IS NULL",
-            params![duration as i64, id],
-        )?;
-        tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",params![backend::id(),format!("playtime.checkpoint.{id}"),point])?;
-        tx.commit()?;
-        Ok(())
+        self.domain_state()
+            .put_runtime_checkpoint(&super::domain_state::RuntimeCheckpoint {
+                session_id: id.to_owned(),
+                occurred_at: at.to_owned(),
+                duration_seconds: duration,
+            })
     }
     pub fn recover_play_sessions(&mut self) -> Result<()> {
-        let sessions = self
-            .connection
-            .prepare("SELECT id,started_at FROM play_sessions WHERE ended_at IS NULL")?
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut recovered = Vec::new();
-        for (id, start) in sessions {
-            let checkpoint: Option<Checkpoint> =
-                self.setting(&format!("playtime.checkpoint.{id}"))?;
-            let (at, duration) = checkpoint
-                .map(|p| (p.occurred_at, p.duration_seconds))
-                .unwrap_or((start, 0));
-            let duration: i64 = duration
-                .try_into()
-                .map_err(|_| backend::invalid("检查点时长超出范围。"))?;
-            recovered.push((id, at, duration));
-        }
         let tx = self.connection.transaction()?;
-        for (id, at, duration) in recovered {
-            tx.execute("UPDATE play_sessions SET ended_at=?1,duration_seconds=?2,end_reason='app_interrupted' WHERE id=?3 AND ended_at IS NULL",params![at,duration,id])?;
-        }
         tx.execute(
-            "DELETE FROM settings WHERE key LIKE 'playtime.checkpoint.%'",
-            [],
+            "UPDATE play_sessions
+             SET ended_at=(
+                     SELECT occurred_at FROM play_session_runtime
+                     WHERE session_id=play_sessions.id
+                 ),
+                 duration_seconds=(
+                     SELECT duration_seconds FROM play_session_runtime
+                     WHERE session_id=play_sessions.id
+                 ),
+                 end_reason='app_interrupted',
+                 updated_at=?1
+             WHERE ended_at IS NULL
+               AND EXISTS(
+                   SELECT 1 FROM play_session_runtime
+                   WHERE session_id=play_sessions.id
+               )",
+            [&backend::now()],
         )?;
+        tx.execute(
+            "UPDATE play_sessions
+             SET ended_at=started_at,duration_seconds=0,
+                 end_reason='app_interrupted',updated_at=?1
+             WHERE ended_at IS NULL",
+            [&backend::now()],
+        )?;
+        tx.execute("DELETE FROM play_session_runtime", [])?;
         tx.commit()?;
         Ok(())
     }
@@ -417,7 +391,14 @@ mod tests {
         let mut db = Database::in_memory().unwrap();
         let start = backend::now();
         seed(&mut db, "A", "a", &start);
-        db.connection.execute_batch("CREATE TRIGGER deny_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+        db.connection
+            .execute_batch(
+                "CREATE TRIGGER deny_runtime BEFORE INSERT ON play_session_runtime
+                 BEGIN SELECT RAISE(ABORT,'test'); END;
+                 CREATE TRIGGER deny_corrections BEFORE INSERT ON play_session_corrections
+                 BEGIN SELECT RAISE(ABORT,'test'); END;",
+            )
+            .unwrap();
         assert!(db.checkpoint_session("a", &start, 15).is_err());
         assert_eq!(db.session("a").unwrap().duration_seconds, 0);
         db.end_session("a", &start, 60, "process_exit").unwrap();
@@ -449,10 +430,16 @@ mod tests {
         assert_eq!(s.duration_seconds, 3600);
         assert_eq!(s.ended_at.as_deref(), Some(checkpoint.as_str()));
         assert_eq!(s.end_reason.as_deref(), Some("app_interrupted"));
-        assert!(db
-            .setting::<Checkpoint>("playtime.checkpoint.a")
-            .unwrap()
-            .is_none());
+        assert_eq!(
+            db.connection
+                .query_row(
+                    "SELECT count(*) FROM play_session_runtime WHERE session_id='a'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0
+        );
         db.recover_interrupted().unwrap();
         assert_eq!(db.session("a").unwrap().duration_seconds, 3600);
         drop(db);
@@ -541,14 +528,30 @@ mod tests {
         for n in 0..40 {
             db.correct_play_session(&correction("a", n, n + 1)).unwrap();
         }
-        let history: Vec<Correction> = db.setting("playtime.corrections.a").unwrap().unwrap();
-        assert_eq!(history.len(), 32);
-        assert_eq!(history[0].previous_seconds, 8);
-        db.remove_game_record(&game).unwrap();
-        assert!(db
-            .setting::<Vec<Correction>>("playtime.corrections.a")
+        let history = db
+            .connection
+            .prepare(
+                "SELECT previous_seconds,reason FROM play_session_corrections
+                 WHERE session_id='a' ORDER BY sequence",
+            )
             .unwrap()
-            .is_none());
+            .query_map([], |row| Ok((unsigned(row, 0)?, row.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(history.len(), 32);
+        assert_eq!(history[0].0, 8);
+        db.remove_game_record(&game).unwrap();
+        assert_eq!(
+            db.connection
+                .query_row(
+                    "SELECT count(*) FROM play_session_corrections WHERE session_id='a'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0
+        );
     }
     #[test]
     fn stats_uses_start_day_and_zero_fills_days_without_sessions() {
@@ -604,6 +607,17 @@ mod manual_entry_tests {
         );
         assert_eq!(session.duration_seconds, 5400);
         assert_eq!(session.end_reason.as_deref(), Some("manual_entry"));
+        assert_eq!(
+            db.connection
+                .query_row(
+                    "SELECT origin_kind,length(trim(origin_device_id))>0
+                     FROM play_sessions WHERE id=?1",
+                    [&session.id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                )
+                .unwrap(),
+            ("manual_entry".into(), true)
+        );
         assert_eq!(db.add_manual_play_session(&q).unwrap().id, session.id);
         assert_eq!(db.transfer_counts().unwrap().sessions, 1);
         assert_eq!(

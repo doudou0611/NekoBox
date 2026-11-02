@@ -27,7 +27,16 @@ import ScreenshotScanPanel from './ScreenshotScanPanel.vue';
 import SourcesPanel from './SourcesPanel.vue';
 import SettingsSwitch from './settings/SettingsSwitch.vue';
 import GameTranslation from './GameTranslation.vue';
+import CustomFieldsEditor from './CustomFieldsEditor.vue';
+import {
+  createCustomFieldsService,
+  type CustomFieldsRpc,
+} from '../services/customFields';
 const props = defineProps<{ gameId: string }>();
+const customFieldsRpc: CustomFieldsRpc = {
+  call: (command, payload) => api(command, payload),
+};
+const customFieldsService = createCustomFieldsService(customFieldsRpc);
 const shown = computed(() =>
   preview.games.find((g) => g.game_id === props.gameId),
 );
@@ -442,6 +451,24 @@ async function reload() {
         </label>
       </section>
     </fieldset>
+    <CustomFieldsEditor
+      v-if="desktop"
+      :game-id="gameId"
+      :service="customFieldsService"
+      :readonly="locked"
+    />
+    <section
+      v-else
+      class="workspace-card"
+      data-info-section="custom-fields-preview"
+    >
+      <header class="workspace-card-heading">
+        <div>
+          <h3>自定义字段</h3>
+          <p>浏览器预览不读取或保存资料库，请在桌面软件中编辑。</p>
+        </div>
+      </header>
+    </section>
     <section class="workspace-card" data-info-section="sources">
       <SourcesPanel :game-id="gameId" :game="game" :locked="locked">
         <template #heading>
@@ -492,7 +519,7 @@ async function reload() {
       <ScreenshotScanPanel v-if="desktop" :game-id="gameId" compact />
       <p v-else class="workspace-empty">浏览器原型不扫描真实安装目录。</p>
     </section>
-    <MetadataExtras :fields="game?.extra_metadata || {}" />
+    <MetadataExtras :key="gameId" :fields="game?.extra_metadata || {}" />
     <GameTranslation
       :key="gameId"
       :game-id="gameId"

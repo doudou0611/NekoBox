@@ -125,3 +125,12 @@ it('a font deleted while loading cannot register itself afterward', async () => 
   expect(state.add).not.toHaveBeenCalled();
   expect(store.fontLibrary.ready.has(font.id)).toBe(false);
 });
+it('importing a missing synced selection activates it without changing the selection', async () => {
+  state.settings.value.typography.body_font_id = font.id;
+  state.api.mockResolvedValueOnce([]);
+  await expect(store.ensureFont(font.id)).rejects.toThrow('暂时不可用');
+  await store.importFontPath('/fixture/original.ttf');
+  expect(store.fontLibrary.ready.has(font.id)).toBe(true);
+  expect(state.settings.value.typography.body_font_id).toBe(font.id);
+  expect(state.add).toHaveBeenCalledTimes(1);
+});

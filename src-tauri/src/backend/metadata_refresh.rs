@@ -429,6 +429,7 @@ mod tests {
     struct Fixture {
         root: PathBuf,
         b: Backend,
+        next_source_id: std::cell::Cell<u64>,
     }
     impl Fixture {
         fn new() -> Self {
@@ -436,6 +437,7 @@ mod tests {
             Self {
                 b: Backend::open(root.clone()).unwrap(),
                 root,
+                next_source_id: std::cell::Cell::new(0),
             }
         }
         fn game(&self, name: &str) -> String {
@@ -453,13 +455,15 @@ mod tests {
                 .unwrap()
         }
         fn bind(&self, game: &str) {
+            let remote_id = self.next_source_id.get() + 1;
+            self.next_source_id.set(remote_id);
             self.b
                 .database()
                 .unwrap()
                 .apply_remote_fields(
                     game,
                     "bangumi",
-                    "123",
+                    &remote_id.to_string(),
                     &[("title".into(), "Original".into())],
                     &[],
                     &now(),
@@ -665,6 +669,16 @@ mod tests {
                     true,
                 )
                 .unwrap();
+            assert_eq!(
+                f.b.database()
+                    .unwrap()
+                    .get_game(&game)
+                    .unwrap()
+                    .description
+                    .as_deref(),
+                Some("Old description"),
+                "initial description"
+            );
             let mut snapshot = f.b.clone();
             let mut config = metadata_sources::Config::default();
             config

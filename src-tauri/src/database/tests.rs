@@ -19,7 +19,16 @@ fn game(connection: &Connection, id: &str) {
 }
 
 fn install(connection: &Connection, id: &str, game_id: &str) {
-    connection.execute("INSERT INTO game_installations (id, game_id, absolute_path, folder_name) VALUES (?1, ?2, ?3, 'fixture')", params![id, game_id, format!("C:/fixture/{id}")]).unwrap();
+    let absolute_path = format!("C:/fixture/{id}");
+    connection
+        .execute(
+            "INSERT INTO game_installations(
+                id,game_id,absolute_path,folder_name,device_id,normalized_path,
+                path_case_sensitive
+             ) VALUES(?1,?2,?3,'fixture','fixture-device',?4,0)",
+            params![id, game_id, absolute_path, format!("c:/fixture/{id}")],
+        )
+        .unwrap();
 }
 
 fn library() -> Database {
@@ -61,7 +70,7 @@ fn exists(connection: &Connection, table: &str) -> bool {
 }
 
 #[test]
-fn fresh_database_has_sixteen_empty_domain_tables_and_verified_history() {
+fn fresh_database_has_twenty_seven_empty_domain_tables_and_verified_history() {
     let database = Database::in_memory().unwrap();
     assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
     for table in DOMAIN_TABLES {
@@ -76,11 +85,11 @@ fn fresh_database_has_sixteen_empty_domain_tables_and_verified_history() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(total, 17);
+    assert_eq!(total, 28);
     let (stored, timestamp): (String, String) = database
         .connection
         .query_row(
-            "SELECT checksum, applied_at FROM schema_migrations",
+            "SELECT checksum, applied_at FROM schema_migrations WHERE version = 1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -477,18 +486,24 @@ fn future_versions_and_checksum_tampering_are_rejected_without_writes() {
     database
         .connection
         .execute(
-            "INSERT INTO schema_migrations (version, name, checksum) VALUES (3, 'future', ?1)",
-            [SHA],
+            "INSERT INTO schema_migrations (version, name, checksum) VALUES (?1, 'future', ?2)",
+            params![SCHEMA_VERSION + 1, SHA],
         )
         .unwrap();
     assert!(matches!(
         database.migrate(),
-        Err(DatabaseError::UnknownVersion(3))
+        Err(DatabaseError::UnknownVersion(version)) if version == i64::from(SCHEMA_VERSION + 1)
     ));
-    assert_eq!(count(&database.connection, "schema_migrations"), 3);
+    assert_eq!(
+        count(&database.connection, "schema_migrations"),
+        i64::from(SCHEMA_VERSION + 1)
+    );
     database
         .connection
-        .execute("DELETE FROM schema_migrations WHERE version = 3", [])
+        .execute(
+            "DELETE FROM schema_migrations WHERE version = ?1",
+            [SCHEMA_VERSION + 1],
+        )
         .unwrap();
     database
         .connection
@@ -657,16 +672,16 @@ fn existing_orphans_are_detected_instead_of_silently_deleted() {
 fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
     let mut database = Database::in_memory().unwrap();
     assert!(matches!(
-        database.rollback_empty(3),
+        database.rollback_empty(SCHEMA_VERSION),
         Err(DatabaseError::InvalidRollbackTarget {
-            target: 3,
+            target: SCHEMA_VERSION,
             current: SCHEMA_VERSION
         })
     ));
     assert_eq!(
         database.rollback_empty(0).unwrap(),
         MigrationReport {
-            changed_versions: vec![2, 1],
+            changed_versions: vec![7, 6, 5, 4, 3, 2, 1],
             current_version: 0
         }
     );
@@ -679,7 +694,10 @@ fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
         .unwrap()
         .changed_versions
         .is_empty());
-    assert_eq!(database.migrate().unwrap().changed_versions, vec![1, 2]);
+    assert_eq!(
+        database.migrate().unwrap().changed_versions,
+        vec![1, 2, 3, 4, 5, 6, 7]
+    );
     assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
 }
 
@@ -769,14 +787,16 @@ fn file_open_is_persistent_and_rejects_future_history_on_reopen() {
     database
         .connection
         .execute(
-            "INSERT INTO schema_migrations (version, name, checksum) VALUES (3, 'future', ?1)",
-            [SHA],
+            "INSERT INTO schema_migrations (version, name, checksum)
+             VALUES (?1, 'future', ?2)",
+            params![SCHEMA_VERSION + 1, SHA],
         )
         .unwrap();
     drop(database);
     assert!(matches!(
         Database::open(&path),
-        Err(DatabaseError::UnknownVersion(3))
+        Err(DatabaseError::UnknownVersion(version))
+            if u32::try_from(version).ok() == Some(SCHEMA_VERSION + 1)
     ));
 }
 
@@ -882,7 +902,7 @@ fn legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_
     configure(&connection).unwrap();
     migrate_connection(&mut connection, &MIGRATIONS[..1]).unwrap();
     game(&connection, "g1");
-    install(&connection, "i1", "g1");
+    connection.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name) VALUES('i1','g1','C:/fixture/i1','fixture')", []).unwrap();
     connection
         .execute(
             "INSERT INTO notes(id,game_id,content_markdown) VALUES('legacy','g1','retired')",
@@ -920,5 +940,35 @@ fn legacy_schema_upgrade_removes_retired_table_and_preserves_sessions_and_other_
             .summary
             .total_playtime_seconds,
         3600
+    );
+}
+
+#[test]
+fn player_authority_migration_repairs_drift_without_rewriting_state() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    configure(&connection).unwrap();
+    migrate_connection(&mut connection, &MIGRATIONS[..6]).unwrap();
+    connection
+        .execute("INSERT INTO games(id,title) VALUES('g','Game')", [])
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE game_player_state SET status='completed',is_favorite=1,
+        updated_at='2026-10-03T12:00:00Z' WHERE game_id='g'",
+            [],
+        )
+        .unwrap();
+    let old: String = connection
+        .query_row("SELECT status FROM games", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(old, "not_started");
+    let report = migrate_connection(&mut connection, MIGRATIONS).unwrap();
+    assert_eq!(report.changed_versions, vec![7]);
+    let row: (String, bool, String) = connection.query_row(
+        "SELECT g.status,g.is_favorite,s.updated_at FROM games g JOIN game_player_state s ON s.game_id=g.id", [],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(
+        row,
+        ("completed".into(), true, "2026-10-03T12:00:00Z".into())
     );
 }

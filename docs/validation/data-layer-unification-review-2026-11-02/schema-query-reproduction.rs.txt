@@ -1,0 +1,22 @@
+use rusqlite::Connection;
+fn main(){let db=Connection::open_in_memory().unwrap();db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0001_initial.up.sql")).unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0002_library_tools.up.sql")).unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0003_identity.up.sql")).unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0004_domain_state.up.sql")).unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0005_custom_fields.up.sql")).unwrap();
+db.execute_batch(include_str!("../../../src-tauri/migrations/0006_assets.up.sql")).unwrap();
+db.execute_batch("INSERT INTO games(id,title) VALUES('g','Review');
+INSERT INTO play_sessions(id,game_id,started_at,ended_at,duration_seconds,end_reason) VALUES('s','g','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z',60,'manual_entry');
+UPDATE game_player_state SET status='completed' WHERE game_id='g';
+INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json) VALUES('m','g','bangumi','42','title','\"Review\"');
+INSERT INTO game_external_ids(id,game_id,provider,entity_type,external_id,binding_status,origin) VALUES('e','g','bangumi','work','42','conflict','import');").unwrap();
+let states:(String,String)=db.query_row("SELECT s.status,g.status FROM games g JOIN game_player_state s ON s.game_id=g.id",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+assert_eq!(states.0,"completed");assert_eq!(states.1,"not_started");
+let stats:i64=db.query_row("SELECT coalesce(sum(status='completed'),0) FROM (SELECT g.id,g.status FROM play_sessions p JOIN games g ON g.id=p.game_id GROUP BY g.id HAVING sum(p.duration_seconds)>0)",[],|r|r.get(0)).unwrap();
+let upload:(String,String)=db.query_row("SELECT game_id,min(remote_id) FROM metadata_records WHERE provider=?1 AND remote_id IS NOT NULL AND trim(remote_id)!='' GROUP BY game_id HAVING count(DISTINCT remote_id)=1 ORDER BY game_id",["bangumi"],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+let confirmed:i64=db.query_row("SELECT count(*) FROM game_external_ids WHERE binding_status='confirmed'",[],|r|r.get(0)).unwrap();
+assert_eq!(stats,0);assert_eq!(confirmed,0);assert_eq!(upload.1,"42");
+println!("player_state_status={} legacy_games_status={} activity_completed_count={}",states.0,states.1,stats);
+println!("confirmed_identity_count={} account_upload_candidate={}:{}",confirmed,upload.0,upload.1);
+}

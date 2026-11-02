@@ -137,6 +137,20 @@ pub struct GameFilters {
     pub multiple_installations: Option<bool>,
     pub metadata_incomplete: Option<bool>,
 }
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomFieldFilterOperator {
+    Equals,
+    IsSet,
+    IsUnset,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomFieldFilter {
+    pub definition_id: String,
+    pub operator: CustomFieldFilterOperator,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GameQuery {
     pub page: u32,
@@ -151,6 +165,8 @@ pub struct GameQuery {
     pub direction: SortDirection,
     #[serde(default)]
     pub filters: GameFilters,
+    #[serde(default)]
+    pub custom_field_filters: Vec<CustomFieldFilter>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Paginated<T> {

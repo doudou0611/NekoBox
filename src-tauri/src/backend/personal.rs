@@ -93,17 +93,18 @@ impl Backend {
                 Err(super::ServiceError(crate::domain::ErrorCode::InvalidRequest, _)) => continue,
                 Err(e) => return Err(e),
             };
+            let source = path_text(&canonical)?;
             let db = self.database()?;
-            db.upsert_screenshot(
-                &installation.game_id,
-                &request.install_id,
-                &path_text(&canonical)?,
+            let screenshot =
+                db.upsert_screenshot(&installation.game_id, &request.install_id, &source, None)?;
+            db.set_screenshot_thumbnail(&installation.game_id, &source, &thumbnail)?;
+            drop(db);
+            super::asset_registry::register_written_path(
+                self,
+                crate::database::assets::AssetEntity::Screenshot,
+                &screenshot,
+                &source,
                 None,
-            )?;
-            db.set_screenshot_thumbnail(
-                &installation.game_id,
-                &path_text(&canonical)?,
-                &thumbnail,
             )?;
             indexed += 1;
         }
@@ -184,6 +185,24 @@ mod tests {
             .remove(0);
         assert_ne!(item.image_url, item.thumbnail_url);
         assert_eq!(fs::read(&source).unwrap(), original);
+        let exported = backend
+            .database()
+            .unwrap()
+            .export_application_data(&["screenshots".into()])
+            .unwrap();
+        let hash = exported.tables["screenshots"][0]["asset_sha256"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            backend
+                .database()
+                .unwrap()
+                .get_asset(hash)
+                .unwrap()
+                .unwrap()
+                .managed_relative_path,
+            format!("assets/{hash}")
+        );
         let relative = backend
             .database()
             .unwrap()
@@ -336,6 +355,186 @@ mod tests {
             Some("结局")
         );
         drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bound_screenshot_reads_managed_copy_after_external_original_is_removed() {
+        let root = std::env::temp_dir().join(format!("gm-managed-screenshot-{}", id()));
+        fs::create_dir_all(root.join("game")).unwrap();
+        let source = root.join("game/shot.png");
+        RgbaImage::from_pixel(960, 600, Rgba([20, 80, 180, 255]))
+            .save_with_format(&source, ImageFormat::Png)
+            .unwrap();
+        let source_text = source.canonicalize().unwrap().to_str().unwrap().to_owned();
+        let original = fs::read(&source).unwrap();
+        let backend = Backend::open(root.join("data")).unwrap();
+        let game = backend
+            .database()
+            .unwrap()
+            .import_installation(
+                root.join("game").to_str().unwrap(),
+                "作品",
+                None,
+                InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        let install = backend
+            .database()
+            .unwrap()
+            .get_game(&game)
+            .unwrap()
+            .summary
+            .installations[0]
+            .id
+            .clone();
+        assert_eq!(
+            backend
+                .scan_screenshots(ScanScreenshotsRequest {
+                    install_id: install
+                })
+                .unwrap(),
+            1
+        );
+        let item = backend
+            .list_screenshots(ScreenshotQuery {
+                game_id: game.clone(),
+                include_spoilers: true,
+            })
+            .unwrap()
+            .remove(0);
+        assert!(backend
+            .database()
+            .unwrap()
+            .list_screenshots(&game, true)
+            .unwrap()[0]
+            .image_url
+            .starts_with("assets/"));
+        let stored = backend
+            .database()
+            .unwrap()
+            .screenshot_asset_source(&item.id)
+            .unwrap()
+            .unwrap();
+        assert!(stored.0);
+        assert!(stored
+            .1
+            .as_deref()
+            .is_some_and(|path| path.starts_with("assets/")));
+
+        fs::remove_file(&source).unwrap();
+        let state = BackendState(Ok(backend.clone()));
+        let response = crate::screenshot_protocol::response(
+            Some(&state),
+            &format!("/{}", item.id),
+            "tauri://localhost",
+        );
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers()[tauri::http::header::CONTENT_TYPE]
+                .to_str()
+                .unwrap(),
+            "image/png"
+        );
+        assert_eq!(response.body(), &original);
+        assert_eq!(
+            backend
+                .database()
+                .unwrap()
+                .screenshot_path(&item.id)
+                .unwrap()
+                .unwrap()
+                .0,
+            source_text
+        );
+
+        drop(state);
+        drop(backend);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn protocol_uses_bound_asset_but_rejects_unbound_external_source() {
+        let root = std::env::temp_dir().join(format!("gm-screenshot-boundary-{}", id()));
+        fs::create_dir_all(root.join("game")).unwrap();
+        let source = root.join("game/shot.png");
+        RgbaImage::from_pixel(960, 600, Rgba([30, 90, 150, 255]))
+            .save_with_format(&source, ImageFormat::Png)
+            .unwrap();
+        let original = fs::read(&source).unwrap();
+        let backend = Backend::open(root.join("data")).unwrap();
+        let game = backend
+            .database()
+            .unwrap()
+            .import_installation(
+                root.join("game").to_str().unwrap(),
+                "作品",
+                None,
+                InstallSource::Manual,
+                &[],
+                "fixture",
+            )
+            .unwrap();
+        let install = backend
+            .database()
+            .unwrap()
+            .get_game(&game)
+            .unwrap()
+            .summary
+            .installations[0]
+            .id
+            .clone();
+        backend
+            .scan_screenshots(ScanScreenshotsRequest {
+                install_id: install,
+            })
+            .unwrap();
+        let item = backend
+            .list_screenshots(ScreenshotQuery {
+                game_id: game,
+                include_spoilers: true,
+            })
+            .unwrap()
+            .remove(0);
+
+        let outside = root.join("outside.png");
+        RgbaImage::from_pixel(960, 600, Rgba([220, 20, 20, 255]))
+            .save_with_format(&outside, ImageFormat::Png)
+            .unwrap();
+        let outside_bytes = fs::read(&outside).unwrap();
+        backend
+            .database()
+            .unwrap()
+            .set_screenshot_absolute_path_for_test(&item.id, outside.to_str().unwrap())
+            .unwrap();
+
+        let state = BackendState(Ok(backend.clone()));
+        let request = || {
+            crate::screenshot_protocol::response(
+                Some(&state),
+                &format!("/{}", item.id),
+                "tauri://localhost",
+            )
+        };
+        let bound = request();
+        assert_eq!(bound.status(), 200);
+        assert_eq!(bound.body(), &original);
+        assert_ne!(bound.body(), &outside_bytes);
+
+        backend
+            .database()
+            .unwrap()
+            .set_screenshot_asset(&item.id, None)
+            .unwrap();
+        let unbound = request();
+        assert_eq!(unbound.status(), 403);
+        assert!(unbound.body().is_empty());
+        assert_eq!(fs::read(&outside).unwrap(), outside_bytes);
+
+        drop(state);
+        drop(backend);
         fs::remove_dir_all(root).unwrap();
     }
 }

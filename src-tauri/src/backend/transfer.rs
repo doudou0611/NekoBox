@@ -125,6 +125,7 @@ impl Backend {
                 categories: Vec::new(),
                 directory: request.directory,
                 password: None,
+                mode: application_backup::BackupMode::LibraryExport,
             },
         )?;
         Ok(ExportResult {

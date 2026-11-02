@@ -17,10 +17,17 @@ import type {
   BackupConfigView,
   SaveBackupConfig,
   ApplicationBackup,
+  BackupMode,
   BackupStatus,
   ApplicationRestorePreview,
   MetadataRefreshStatus,
 } from './backup';
+import type {
+  CloudSyncConfig,
+  Status as CloudSyncStatus,
+  SyncReport,
+  View as CloudSyncView,
+} from './cloudSync';
 import type { AppSettings } from './settings';
 import type { UserFont, DeleteFontResult } from './fonts';
 import type {
@@ -98,6 +105,22 @@ import type {
   ConfigureSaveProfile,
   RestorePreview,
 } from './saves';
+import type {
+  ClearCustomFieldValueRequest,
+  CreateCustomFieldRequest,
+  CustomFieldDefinition,
+  CustomFieldDeleteImpact,
+  CustomFieldDeleteOutcome,
+  CustomFieldsSnapshot,
+  CustomFieldValue,
+  DeleteCustomFieldRequest,
+  ListCustomFieldsRequest,
+  PreviewDeleteCustomFieldRequest,
+  ReorderCustomFieldsRequest,
+  SetCustomFieldValueRequest,
+  UpdateCustomFieldRequest,
+  UpdateCustomFieldResponse,
+} from './customFields';
 export const ERROR_CODES = [
   'INVALID_REQUEST',
   'NOT_FOUND',
@@ -193,7 +216,10 @@ export interface CommandPayloads {
   cancel_metadata_refresh: Record<string, never>;
   get_backup_settings: Record<string, never>;
   save_backup_settings: SaveBackupConfig;
-  create_application_backup: { directory: string };
+  create_application_backup: {
+    directory: string;
+    mode: BackupMode;
+  };
   list_application_backups: Record<string, never>;
   delete_application_backup: {
     backup_id: string;
@@ -210,10 +236,27 @@ export interface CommandPayloads {
   };
   cancel_application_restore: Record<string, never>;
   get_application_backup_status: Record<string, never>;
+  list_custom_fields: ListCustomFieldsRequest;
+  create_custom_field: CreateCustomFieldRequest;
+  update_custom_field: UpdateCustomFieldRequest;
+  reorder_custom_fields: ReorderCustomFieldsRequest;
+  preview_delete_custom_field: PreviewDeleteCustomFieldRequest;
+  delete_custom_field: DeleteCustomFieldRequest;
+  set_custom_field_value: SetCustomFieldValueRequest;
+  clear_custom_field_value: ClearCustomFieldValueRequest;
   test_webdav: Record<string, never>;
   list_webdav_backups: Record<string, never>;
   upload_webdav_backup: { backup_id: string };
   download_webdav_backup: { file_name: string };
+  get_cloud_sync_config: Record<string, never>;
+  save_cloud_sync_config: {
+    config: CloudSyncConfig;
+    secret: string | null;
+  };
+  test_cloud_sync: Record<string, never>;
+  sync_library: Record<string, never>;
+  get_cloud_sync_status: Record<string, never>;
+  disconnect_cloud_sync: Record<string, never>;
 
   get_app_settings: Record<string, never>;
   list_fonts: Record<string, never>;
@@ -482,10 +525,24 @@ export interface CommandResults {
   confirm_application_restore: boolean;
   cancel_application_restore: boolean;
   get_application_backup_status: BackupStatus;
+  list_custom_fields: CustomFieldsSnapshot;
+  create_custom_field: CustomFieldDefinition;
+  update_custom_field: UpdateCustomFieldResponse;
+  reorder_custom_fields: CustomFieldDefinition[];
+  preview_delete_custom_field: CustomFieldDeleteImpact;
+  delete_custom_field: CustomFieldDeleteOutcome;
+  set_custom_field_value: CustomFieldValue;
+  clear_custom_field_value: boolean;
   test_webdav: boolean;
   list_webdav_backups: { file_name: string }[];
   upload_webdav_backup: boolean;
   download_webdav_backup: ApplicationBackup;
+  get_cloud_sync_config: CloudSyncView;
+  save_cloud_sync_config: CloudSyncView;
+  test_cloud_sync: boolean;
+  sync_library: SyncReport;
+  get_cloud_sync_status: CloudSyncStatus;
+  disconnect_cloud_sync: boolean;
 
   get_app_settings: AppSettings;
   list_fonts: UserFont[];
@@ -668,10 +725,24 @@ export const IMPLEMENTED_COMMANDS = [
   'confirm_application_restore',
   'cancel_application_restore',
   'get_application_backup_status',
+  'list_custom_fields',
+  'create_custom_field',
+  'update_custom_field',
+  'reorder_custom_fields',
+  'preview_delete_custom_field',
+  'delete_custom_field',
+  'set_custom_field_value',
+  'clear_custom_field_value',
   'test_webdav',
   'list_webdav_backups',
   'upload_webdav_backup',
   'download_webdav_backup',
+  'get_cloud_sync_config',
+  'save_cloud_sync_config',
+  'test_cloud_sync',
+  'sync_library',
+  'get_cloud_sync_status',
+  'disconnect_cloud_sync',
 
   'health_check',
   'scan_roots',

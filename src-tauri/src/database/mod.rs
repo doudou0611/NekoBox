@@ -4,7 +4,12 @@
 mod account_sync;
 mod activity;
 pub(crate) mod application_backup;
+pub(crate) mod assets;
+pub mod cloud_sync;
+pub mod custom_fields;
 mod detail_metadata;
+mod domain_state;
+pub(crate) mod external_ids;
 mod hikarifield;
 mod home;
 mod import_identity;
@@ -88,7 +93,7 @@ impl Database {
         &mut self,
         game: &str,
         language: crate::backend::app_settings::TitleLanguage,
-    ) -> Result<()> {
+    ) -> crate::backend::Result<()> {
         metadata::preserve_legacy_title(&self.connection, game)?;
         let title = metadata::projected_title(&self.connection, game, language)?;
         self.connection.execute(
@@ -100,7 +105,7 @@ impl Database {
     pub(crate) fn project_titles(
         &mut self,
         language: crate::backend::app_settings::TitleLanguage,
-    ) -> Result<()> {
+    ) -> crate::backend::Result<()> {
         let transaction = self.connection.transaction()?;
         let games = {
             let mut statement = transaction.prepare("SELECT id FROM games ORDER BY id")?;

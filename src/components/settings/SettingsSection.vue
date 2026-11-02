@@ -82,8 +82,8 @@ function collapse(element: Element, done: () => void) {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface-glass);
-  backdrop-filter: blur(var(--panel-blur));
   -webkit-backdrop-filter: blur(var(--panel-blur));
+  backdrop-filter: blur(var(--panel-blur));
   transition: border-color var(--feedback-duration, 220ms) var(--ease-standard);
 }
 .settings-section.is-open {
@@ -158,13 +158,13 @@ function collapse(element: Element, done: () => void) {
   border-radius: 0;
   padding: 0;
   background: transparent;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 :root[data-global-glass='off'] .settings-section {
   background: var(--surface);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 :root[data-motion='reduced'] .settings-section,
 :root[data-motion='reduced'] .settings-section-toggle,

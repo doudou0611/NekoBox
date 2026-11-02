@@ -2,10 +2,12 @@ use super::{DatabaseError, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 2;
-pub const DOMAIN_TABLES: [&str; 16] = [
+pub const SCHEMA_VERSION: u32 = 7;
+pub const DOMAIN_TABLES: [&str; 27] = [
     "games",
     "game_installations",
+    "game_external_ids",
+    "game_store_ownerships",
     "metadata_records",
     "metadata_cache",
     "aliases",
@@ -20,6 +22,15 @@ pub const DOMAIN_TABLES: [&str; 16] = [
     "collection_members",
     "recommendation_preferences",
     "settings",
+    "game_player_state",
+    "metadata_overrides",
+    "game_metadata_policies",
+    "game_default_installations",
+    "play_session_corrections",
+    "play_session_runtime",
+    "custom_field_definitions",
+    "game_custom_field_values",
+    "assets",
 ];
 
 #[derive(Clone, Copy)]
@@ -42,6 +53,36 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "library_tools",
         up: include_str!("../../migrations/0002_library_tools.up.sql"),
         down: include_str!("../../migrations/0002_library_tools.down.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "identity",
+        up: include_str!("../../migrations/0003_identity.up.sql"),
+        down: include_str!("../../migrations/0003_identity.down.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "domain_state",
+        up: include_str!("../../migrations/0004_domain_state.up.sql"),
+        down: include_str!("../../migrations/0004_domain_state.down.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "custom_fields",
+        up: include_str!("../../migrations/0005_custom_fields.up.sql"),
+        down: include_str!("../../migrations/0005_custom_fields.down.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "assets",
+        up: include_str!("../../migrations/0006_assets.up.sql"),
+        down: include_str!("../../migrations/0006_assets.down.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "player_state_authority",
+        up: include_str!("../../migrations/0007_player_state_authority.up.sql"),
+        down: include_str!("../../migrations/0007_player_state_authority.down.sql"),
     },
 ];
 
@@ -147,6 +188,36 @@ fn check_foreign_keys(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Released v1/v2 writers could leave per-entity settings after removing that
+// entity. They are historical evidence, not live domain state. Keep the values
+// and timestamps under an archival key before the v4 backfill validates owners.
+fn archive_orphaned_legacy_settings(connection: &Connection) -> Result<()> {
+    for (prefix, table) in [
+        ("metadata.locked.", "games"),
+        ("metadata.priority.", "games"),
+        ("metadata.field_orders.", "games"),
+        ("metadata.override_groups.", "games"),
+        ("metadata.generated_title.", "games"),
+        ("launch.preferred.", "games"),
+        ("launch.origin.", "game_installations"),
+        ("launch.idle.", "game_installations"),
+        ("launch.tools.", "game_installations"),
+        ("playtime.corrections.", "play_sessions"),
+        ("playtime.checkpoint.", "play_sessions"),
+    ] {
+        connection.execute(
+            &format!(
+                "UPDATE settings SET key='legacy.orphaned.v4.'||id||'.'||key
+             WHERE substr(key,1,?1)=?2 AND NOT EXISTS(
+                 SELECT 1 FROM {table} WHERE id=substr(settings.key,?1+1)
+             )"
+            ),
+            params![prefix.len() as i64, prefix],
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn migrate_connection(
     connection: &mut Connection,
     migrations: &[Migration],
@@ -159,6 +230,9 @@ pub(super) fn migrate_connection(
     let current = current_version(&transaction, migrations)?;
     let mut changed_versions = Vec::new();
     for migration in migrations.iter().skip(current as usize) {
+        if migration.version == 4 {
+            archive_orphaned_legacy_settings(&transaction)?;
+        }
         transaction.execute_batch(migration.up)?;
         transaction.execute(
             "INSERT INTO schema_migrations (version, name, checksum) VALUES (?1, ?2, ?3)",
@@ -182,7 +256,7 @@ pub(super) fn rollback_empty(
     validate_manifest(migrations)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = current_version(&transaction, migrations)?;
-    if target > current {
+    if target > current || target == current && current > 0 {
         return Err(DatabaseError::InvalidRollbackTarget { target, current });
     }
     // Static trusted identifiers only. Includes tables such as settings/cache/tags

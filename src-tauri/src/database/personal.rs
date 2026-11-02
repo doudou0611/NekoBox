@@ -9,6 +9,8 @@ use crate::{
 };
 use rusqlite::{params, OptionalExtension};
 
+pub(crate) type ScreenshotAssetSource = (bool, Option<String>, Option<String>);
+
 impl Database {
     pub(crate) fn screenshot_has_other_references(&self, path: &str, id: &str) -> Result<bool> {
         Ok(self.connection.query_row(
@@ -35,11 +37,18 @@ impl Database {
         include_spoilers: bool,
     ) -> Result<Vec<Screenshot>> {
         self.get_game(game_id)?;
-        let mut sql = String::from("SELECT id,game_id,install_id,absolute_path,title,is_spoiler,captured_at,created_at,thumbnail_path FROM screenshots WHERE game_id=?");
+        let mut sql = String::from(
+            "SELECT s.id,s.game_id,s.install_id,
+                    COALESCE(a.managed_relative_path,s.absolute_path),
+                    s.title,s.is_spoiler,s.captured_at,s.created_at,s.thumbnail_path
+             FROM screenshots AS s
+             LEFT JOIN assets AS a ON a.sha256=s.asset_sha256
+             WHERE s.game_id=?",
+        );
         if !include_spoilers {
-            sql.push_str(" AND is_spoiler=0");
+            sql.push_str(" AND s.is_spoiler=0");
         }
-        sql.push_str(" ORDER BY coalesce(captured_at,created_at) DESC,id DESC");
+        sql.push_str(" ORDER BY coalesce(s.captured_at,s.created_at) DESC,s.id DESC");
         let mut statement = self.connection.prepare(&sql)?;
         let rows = statement.query_map([game_id], |r| {
             Ok((
@@ -80,15 +89,72 @@ impl Database {
             )
             .optional()?)
     }
+
+    #[cfg(test)]
+    pub(crate) fn set_screenshot_absolute_path_for_test(&self, id: &str, path: &str) -> Result<()> {
+        let asset_sha256 = self
+            .connection
+            .query_row(
+                "SELECT asset_sha256 FROM screenshots WHERE id=?",
+                [id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        if self.connection.execute(
+            "UPDATE screenshots SET absolute_path=?1 WHERE id=?2",
+            params![path, id],
+        )? != 1
+        {
+            return Err(backend::missing());
+        }
+        // Production deliberately clears the binding on path changes. This
+        // fixture keeps it only to test that a bound asset supersedes an
+        // untrusted legacy path.
+        if let Some(asset_sha256) = asset_sha256 {
+            self.connection.execute(
+                "UPDATE screenshots SET asset_sha256=?1 WHERE id=?2",
+                params![asset_sha256, id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Resolve one registered screenshot's asset binding. The boolean records
+    /// whether a hash is bound even when its asset row is unavailable.
+    pub(crate) fn screenshot_asset_source(
+        &self,
+        id: &str,
+    ) -> Result<Option<ScreenshotAssetSource>> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT s.asset_sha256 IS NOT NULL,a.managed_relative_path,a.availability
+                 FROM screenshots AS s
+                 LEFT JOIN assets AS a ON a.sha256=s.asset_sha256
+                 WHERE s.id=?",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?)
+    }
     pub fn upsert_screenshot(
         &self,
         game_id: &str,
         install_id: &str,
         path: &str,
         captured_at: Option<&str>,
-    ) -> Result<()> {
-        self.connection.execute("INSERT INTO screenshots(id,game_id,install_id,absolute_path,captured_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(game_id,absolute_path) DO UPDATE SET install_id=excluded.install_id,captured_at=coalesce(excluded.captured_at,screenshots.captured_at)", params![backend::id(),game_id,install_id,path,captured_at])?;
-        Ok(())
+    ) -> Result<String> {
+        Ok(self.connection.query_row(
+            "INSERT INTO screenshots(id,game_id,install_id,absolute_path,captured_at)
+             VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(game_id,absolute_path) DO UPDATE SET
+                install_id=excluded.install_id,
+                captured_at=coalesce(excluded.captured_at,screenshots.captured_at)
+             RETURNING id",
+            params![backend::id(), game_id, install_id, path, captured_at],
+            |row| row.get(0),
+        )?)
     }
     pub fn set_screenshot_thumbnail(
         &self,

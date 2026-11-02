@@ -123,10 +123,19 @@ pub fn import_image(b: &Backend, request: ImportImage) -> Result<app_settings::C
         .write_to(&mut output, image::ImageFormat::Png)
         .map_err(|_| invalid("无法编码背景图片。"))?;
     let bytes = output.into_inner();
-    let relative = format!("covers/{:x}.png", Sha256::digest(&bytes));
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    let relative = format!("covers/{hash}.png");
     std::fs::create_dir_all(b.data_directory.join("covers"))
         .map_err(|_| permission("无法创建图片缓存目录。"))?;
     import_metadata::persist_cover(b, &b.data_directory.join(&relative), &bytes, &relative)?;
+    super::asset_registry::record_verified(
+        b,
+        crate::database::assets::AssetEntity::CustomArtwork,
+        &request.game_id,
+        &relative,
+        &hash,
+        bytes.len() as u64,
+    )?;
     Ok(app_settings::CustomArtwork {
         path: relative,
         aspect,
@@ -401,7 +410,19 @@ pub fn get(b: &Backend, request: Request) -> Result<Response> {
         ));
     }
     // Failed downloads must not persist as "this game has no background".
-    if image.is_some() {
+    if let Some(art) = &image {
+        // Cached selections can predate content-addressed naming or retain a
+        // user-approved image under its existing cache name. The bytes, not the
+        // filename, are authoritative for the asset identity.
+        let stamp = b.assets.register_existing(&art.path, None)?;
+        super::asset_registry::record_verified(
+            b,
+            crate::database::assets::AssetEntity::CustomArtwork,
+            &request.game_id,
+            &art.path,
+            &stamp.sha256,
+            stamp.size_bytes,
+        )?;
         let mut receipt = serde_json::to_value(&image).unwrap();
         receipt["selection_revision"] = SELECTION_REVISION.into();
         receipt["policy_sources"] = serde_json::json!(policy.sources);
@@ -1135,6 +1156,20 @@ mod tests {
         assert_eq!(imported.aspect, 1600.0 / 900.0);
         std::fs::remove_file(source).unwrap();
         assert!(b.data_directory.join(&imported.path).is_file());
+        let hash = imported
+            .path
+            .strip_prefix("covers/")
+            .and_then(|name| name.strip_suffix(".png"))
+            .unwrap();
+        assert_eq!(
+            b.database()
+                .unwrap()
+                .get_asset(hash)
+                .unwrap()
+                .unwrap()
+                .managed_relative_path,
+            imported.path
+        );
         let mut settings = app_settings::get(&b).unwrap();
         settings.artwork_compositions.insert(
             game.clone(),

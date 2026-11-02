@@ -51,11 +51,16 @@ import { refreshBangumi } from './stores/bangumi';
 import {
   appSettings,
   loadAppSettings,
+  refreshAppSettings,
   saveAppSettings,
 } from './stores/settings';
 import { titlePreferences } from './services/titlePreferences';
 import { global_glass_enabled } from './composables/useDesktopMaterial';
 import { startBackupPolling, stopBackupPolling } from './stores/backupTasks';
+import {
+  startCloudSyncMonitoring,
+  stopCloudSyncMonitoring,
+} from './stores/cloudSync';
 import { pollMetadataRefresh } from './stores/metadataRefresh';
 import { checkStartupUpdate, updates } from './stores/updates';
 import StartupUpdateNotice from './components/StartupUpdateNotice.vue';
@@ -245,6 +250,15 @@ onMounted(() => {
       void refreshOwnedHikariField();
   });
   if (desktop) startHikariPolling();
+  void startCloudSyncMonitoring(async () => {
+    await refreshAppSettings();
+    if (desktop) {
+      preview.theme = appSettings.value.theme;
+      preview.palette = appSettings.value.palette;
+      global_glass_enabled.value = appSettings.value.glass_enabled;
+    }
+    await refreshLibrary({ reloadDetails: true });
+  }).catch(() => {});
   void refreshBangumi();
   void refreshHikariAccount();
   if (desktop)
@@ -277,6 +291,7 @@ onUnmounted(() => {
   clearInterval(playtimeTimer);
   clearTimeout(startupUpdateTimer);
   stopBackupPolling();
+  stopCloudSyncMonitoring();
   stopHikariPolling();
   window.removeEventListener('keydown', onShortcut);
   if (desktop)

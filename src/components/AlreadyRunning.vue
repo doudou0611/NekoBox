@@ -164,8 +164,8 @@ async function exit() {
   border: 0;
   color: var(--text);
   background: color-mix(in srgb, var(--background) 72%, transparent);
-  backdrop-filter: blur(24px) saturate(0.8);
   -webkit-backdrop-filter: blur(24px) saturate(0.8);
+  backdrop-filter: blur(24px) saturate(0.8);
   overflow-x: hidden;
 }
 .instance-overlay[open] {

@@ -75,6 +75,7 @@ pub fn run() {
                 .and_then(backend::Backend::open);
             if let Ok(service) = &backend {
                 backend::application_backup::scheduler(service);
+                backend::cloud_sync::scheduler(service, app.handle().clone());
                 let covers = service.data_directory.join("covers");
                 std::fs::create_dir_all(&covers)?;
                 app.asset_protocol_scope().allow_directory(&covers, false)?;
@@ -150,6 +151,12 @@ pub fn run() {
             commands::install_app_update,
             commands::open_app_update_release,
             commands::get_app_settings,
+            commands::get_cloud_sync_config,
+            commands::save_cloud_sync_config,
+            commands::test_cloud_sync,
+            commands::sync_library,
+            commands::get_cloud_sync_status,
+            commands::disconnect_cloud_sync,
             commands::list_fonts,
             commands::import_font,
             commands::delete_font,
@@ -168,6 +175,14 @@ pub fn run() {
             commands::confirm_application_restore,
             commands::cancel_application_restore,
             commands::get_application_backup_status,
+            commands::list_custom_fields,
+            commands::create_custom_field,
+            commands::update_custom_field,
+            commands::reorder_custom_fields,
+            commands::preview_delete_custom_field,
+            commands::delete_custom_field,
+            commands::set_custom_field_value,
+            commands::clear_custom_field_value,
             commands::test_webdav,
             commands::list_webdav_backups,
             commands::upload_webdav_backup,

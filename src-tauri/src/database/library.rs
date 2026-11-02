@@ -7,8 +7,26 @@ use crate::{
         requests::{RecommendationQuery, SetRecommendationPreferenceRequest},
     },
 };
-use rusqlite::{params, params_from_iter, types::Value, OptionalExtension};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 use std::path::Path;
+
+fn is_domain_compat_setting_key(key: &str) -> bool {
+    [
+        "metadata.locked.",
+        "metadata.priority.",
+        "metadata.field_orders.",
+        "metadata.override_groups.",
+        "metadata.generated_title.",
+        "launch.preferred.",
+        "launch.origin.",
+        "launch.idle.",
+        "launch.tools.",
+        "playtime.corrections.",
+        "playtime.checkpoint.",
+    ]
+    .iter()
+    .any(|prefix| key.strip_prefix(prefix).is_some_and(|id| !id.is_empty()))
+}
 
 pub(super) fn unsigned(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(index)?;
@@ -27,6 +45,43 @@ fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
 }
 fn encode(value: &impl serde::Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| backend::invalid("数据无法序列化。"))
+}
+
+fn installation_path_match(
+    connection: &Connection,
+    device_id: &str,
+    path: &str,
+    active_only: bool,
+) -> Result<Option<(String, String, Option<String>)>> {
+    let normalized = super::installation_versions::normalize_installation_path(path);
+    let local = connection
+        .query_row(
+            "SELECT id,game_id,removed_at FROM game_installations
+             WHERE device_id=?1 AND normalized_path=?2
+               AND (?3=0 OR removed_at IS NULL)
+             ORDER BY removed_at IS NULL DESC,created_at DESC,id DESC
+             LIMIT 1",
+            params![device_id, normalized, active_only],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(ServiceError::from)?;
+    if local.is_some() {
+        return Ok(local);
+    }
+    // A first cloud identity must not duplicate an existing local directory.
+    let mut statement = connection.prepare("SELECT id,game_id,removed_at FROM game_installations WHERE normalized_path=?1 AND (?2=0 OR removed_at IS NULL) LIMIT 2")?;
+    let rows = statement
+        .query_map(params![normalized, active_only], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if rows.len() > 1 {
+        return Err(backend::invalid(
+            "目录对应多个设备安装，请明确选择安装记录。",
+        ));
+    }
+    Ok(rows.into_iter().next())
 }
 
 fn metadata_publisher(fields: &[SourcedField]) -> Option<String> {
@@ -86,6 +141,16 @@ pub fn validate_query(q: &GameQuery) -> Result<()> {
         || q.tag_ids.len() > 100
         || q.statuses.len() > 6
         || q.sources.len() > 4
+        || q.custom_field_filters.len() > 100
+        || q.custom_field_filters.iter().any(|filter| {
+            filter.definition_id.trim().is_empty()
+                || filter.definition_id.len() > 128
+                || filter.definition_id.contains('\0')
+                || matches!(
+                    filter.operator,
+                    crate::domain::models::CustomFieldFilterOperator::Equals
+                ) && filter.value.is_none()
+        })
     {
         return Err(backend::invalid("分页或筛选参数超出范围。"));
     }
@@ -120,6 +185,7 @@ fn default_query() -> GameQuery {
         sort: GameSort::AddedAt,
         direction: SortDirection::Desc,
         filters: GameFilters::default(),
+        custom_field_filters: vec![],
     }
 }
 fn replace_members_transaction(
@@ -155,7 +221,84 @@ fn replace_members_transaction(
     }
     Ok(())
 }
-fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
+fn custom_field_filter_clause(
+    connection: &rusqlite::Connection,
+    filter: &crate::domain::models::CustomFieldFilter,
+    values: &mut Vec<Value>,
+) -> Result<String> {
+    use crate::{
+        database::custom_fields::{normalize_value, CustomFieldOption, CustomFieldType},
+        domain::models::CustomFieldFilterOperator,
+    };
+
+    let definition = connection
+        .query_row(
+            "SELECT value_type,options_json
+             FROM custom_field_definitions WHERE id=?1",
+            [&filter.definition_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| backend::invalid("自定义字段筛选引用了不存在的字段定义。"))?;
+    let value_type = match definition.0.as_str() {
+        "text" => CustomFieldType::Text,
+        "number" => CustomFieldType::Number,
+        "boolean" => CustomFieldType::Boolean,
+        "date" => CustomFieldType::Date,
+        "single_select" => CustomFieldType::SingleSelect,
+        "multi_select" => CustomFieldType::MultiSelect,
+        _ => {
+            return Err(backend::invalid(
+                "自定义字段定义的类型无效，请先恢复已验证的备份。",
+            ));
+        }
+    };
+    let options: Vec<CustomFieldOption> = serde_json::from_str(&definition.1)
+        .map_err(|_| backend::invalid("自定义字段选项数据损坏，请先恢复已验证的备份。"))?;
+    let exists = "EXISTS(SELECT 1 FROM game_custom_field_values cfv
+                WHERE cfv.game_id=g.id AND cfv.definition_id=?"
+        .to_string();
+    match filter.operator {
+        CustomFieldFilterOperator::IsSet => {
+            values.push(filter.definition_id.clone().into());
+            Ok(format!("{exists})"))
+        }
+        CustomFieldFilterOperator::IsUnset => {
+            values.push(filter.definition_id.clone().into());
+            Ok(format!("NOT {exists})"))
+        }
+        CustomFieldFilterOperator::Equals => {
+            let normalized = normalize_value(
+                value_type,
+                &options,
+                filter
+                    .value
+                    .clone()
+                    .ok_or_else(|| backend::invalid("自定义字段等于筛选缺少值。"))?,
+            )
+            .map_err(|_| backend::invalid("自定义字段筛选值与字段类型不匹配。"))?;
+            let canonical = serde_json::to_string(&normalized)
+                .map_err(|_| backend::invalid("自定义字段筛选值无法序列化。"))?;
+            values.push(filter.definition_id.clone().into());
+            values.push(canonical.into());
+            Ok(format!("{exists} AND cfv.value_json=?)"))
+        }
+    }
+}
+
+fn validate_custom_field_filters(connection: &rusqlite::Connection, q: &GameQuery) -> Result<()> {
+    let mut values = Vec::new();
+    for filter in &q.custom_field_filters {
+        custom_field_filter_clause(connection, filter, &mut values)?;
+    }
+    Ok(())
+}
+
+fn filters(
+    connection: &rusqlite::Connection,
+    q: &GameQuery,
+    values: &mut Vec<Value>,
+) -> Result<String> {
     let mut clauses = vec!["1=1".to_string()];
     if !q.search.trim().is_empty() {
         // LIKE escaping makes % and _ literal input, and all values are parameters.
@@ -165,14 +308,14 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
             .replace('\\', "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_");
-        clauses.push("(g.title LIKE ? ESCAPE '\\' OR coalesce(g.title_zh,'') LIKE ? ESCAPE '\\' OR coalesce(g.title_ja,'') LIKE ? ESCAPE '\\' OR coalesce(g.title_en,'') LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM aliases a WHERE a.game_id=g.id AND a.alias LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM game_tags gt JOIN tags t ON t.id=gt.tag_id WHERE gt.game_id=g.id AND t.name LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id AND i.scan_status<>'ignored' AND i.folder_name LIKE ? ESCAPE '\\'))".into());
+        clauses.push("(g.title LIKE ? ESCAPE '\\' OR coalesce(g.title_zh,'') LIKE ? ESCAPE '\\' OR coalesce(g.title_ja,'') LIKE ? ESCAPE '\\' OR coalesce(g.title_en,'') LIKE ? ESCAPE '\\' OR EXISTS(SELECT 1 FROM aliases a WHERE a.game_id=g.id AND a.alias LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM game_tags gt JOIN tags t ON t.id=gt.tag_id WHERE gt.game_id=g.id AND t.name LIKE ? ESCAPE '\\') OR EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id AND i.removed_at IS NULL AND i.folder_name LIKE ? ESCAPE '\\'))".into());
         for _ in 0..7 {
             values.push(format!("%{search}%").into());
         }
     }
     for (column, list) in [
         (
-            "g.status",
+            "COALESCE((SELECT status FROM game_player_state WHERE game_id=g.id),'not_started')",
             q.statuses
                 .iter()
                 .map(backend::enum_text)
@@ -189,7 +332,7 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
         let predicate = format!("{column} IN ({})", vec!["?"; list.len()].join(","));
         clauses.push(if column == "i.source" {
             format!(
-                "EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id AND i.scan_status<>'ignored' AND {predicate})"
+                "EXISTS(SELECT 1 FROM game_installations i WHERE i.game_id=g.id AND i.removed_at IS NULL AND {predicate})"
             )
         } else {
             predicate
@@ -197,7 +340,9 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
         values.extend(list.into_iter().map(Value::from));
     }
     if let Some(favorite) = q.favorite {
-        clauses.push("g.is_favorite=?".into());
+        clauses.push(
+            "COALESCE((SELECT is_favorite FROM game_player_state WHERE game_id=g.id),0)=?".into(),
+        );
         values.push(i64::from(favorite).into());
     }
     for tag in &q.tag_ids {
@@ -219,7 +364,7 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
         ("<=", f.max_playtime_seconds),
     ] {
         if let Some(seconds) = seconds {
-            clauses.push(format!("(SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE game_id=g.id) {op} ?"));
+            clauses.push(format!("(SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE game_id=g.id AND (end_reason IS NULL OR end_reason!='launch_failed')) {op} ?"));
             values.push((seconds as i64).into());
         }
     }
@@ -237,7 +382,7 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
             f.has_save_backup,
         ),
         (
-            "(SELECT count(*) FROM game_installations WHERE game_id=g.id AND scan_status<>'ignored')>1",
+            "(SELECT count(*) FROM game_installations WHERE game_id=g.id AND removed_at IS NULL)>1",
             f.multiple_installations,
         ),
         (
@@ -250,7 +395,10 @@ fn filters(q: &GameQuery, values: &mut Vec<Value>) -> String {
             values.push(i64::from(enabled).into());
         }
     }
-    clauses.join(" AND ")
+    for filter in &q.custom_field_filters {
+        clauses.push(custom_field_filter_clause(connection, filter, values)?);
+    }
+    Ok(clauses.join(" AND "))
 }
 
 impl Database {
@@ -260,6 +408,14 @@ impl Database {
         Ok(())
     }
     pub fn setting<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
+        if is_domain_compat_setting_key(key) {
+            let row = self
+                .domain_state()
+                .legacy_business_settings()?
+                .into_iter()
+                .find(|row| row.key == key);
+            return row.map(|row| decode(&row.value_json)).transpose();
+        }
         let value: Option<String> = self
             .connection
             .query_row("SELECT value_json FROM settings WHERE key=?", [key], |r| {
@@ -269,13 +425,84 @@ impl Database {
         value.map(|s| decode(&s)).transpose()
     }
     pub fn put_setting(&self, key: &str, value: &impl serde::Serialize) -> Result<()> {
-        self.connection.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",params![backend::id(),key,encode(value)?])?;
+        let value = encode(value)?;
+        if is_domain_compat_setting_key(key) {
+            self.domain_state().import_legacy_domain_projection(
+                &super::domain_state::LegacyDomainProjection {
+                    settings: vec![super::domain_state::BusinessSettingRow {
+                        key: key.into(),
+                        value_json: value,
+                        updated_at: backend::now(),
+                    }],
+                    metadata_records: vec![],
+                },
+            )?;
+            return Ok(());
+        }
+        self.connection.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",params![backend::id(),key,value])?;
         if key.starts_with("scan.task.") {
             self.connection.execute("DELETE FROM settings WHERE id IN (SELECT id FROM settings WHERE key LIKE 'scan.task.%' AND key!=? ORDER BY julianday(updated_at) DESC,id DESC LIMIT -1 OFFSET 31)",[key])?;
         }
         Ok(())
     }
     pub fn delete_setting(&self, key: &str) -> Result<()> {
+        if let Some(game) = key.strip_prefix("metadata.locked.") {
+            if !game.is_empty() {
+                return self.put_setting(key, &false);
+            }
+        } else if let Some(game) = key.strip_prefix("metadata.priority.") {
+            if !game.is_empty() {
+                return self.put_setting(key, &Vec::<String>::new());
+            }
+        } else if let Some(game) = key.strip_prefix("metadata.field_orders.") {
+            if !game.is_empty() {
+                return self.put_setting(key, &serde_json::Map::<String, serde_json::Value>::new());
+            }
+        } else if let Some(game) = key.strip_prefix("metadata.override_groups.") {
+            if !game.is_empty() {
+                return self.put_setting(key, &Vec::<String>::new());
+            }
+        } else if let Some(game) = key.strip_prefix("metadata.generated_title.") {
+            if !game.is_empty() {
+                return self.put_setting(key, &false);
+            }
+        } else if let Some(install) = key.strip_prefix("launch.origin.") {
+            if !install.is_empty() {
+                return self.put_setting(key, &"local_scan");
+            }
+        } else if let Some(install) = key.strip_prefix("launch.idle.") {
+            if !install.is_empty() {
+                return self.put_setting(key, &Option::<u16>::None);
+            }
+        } else if let Some(install) = key.strip_prefix("launch.tools.") {
+            if !install.is_empty() {
+                return self.put_setting(key, &[Option::<bool>::None, Option::<bool>::None]);
+            }
+        } else if let Some(game) = key.strip_prefix("launch.preferred.") {
+            if !game.is_empty() {
+                self.connection.execute(
+                    "DELETE FROM game_default_installations WHERE game_id=?",
+                    [game],
+                )?;
+                return Ok(());
+            }
+        } else if let Some(session) = key.strip_prefix("playtime.corrections.") {
+            if !session.is_empty() {
+                self.connection.execute(
+                    "DELETE FROM play_session_corrections WHERE session_id=?",
+                    [session],
+                )?;
+                return Ok(());
+            }
+        } else if let Some(session) = key.strip_prefix("playtime.checkpoint.") {
+            if !session.is_empty() {
+                self.connection.execute(
+                    "DELETE FROM play_session_runtime WHERE session_id=?",
+                    [session],
+                )?;
+                return Ok(());
+            }
+        }
         self.connection
             .execute("DELETE FROM settings WHERE key=?", [key])?;
         Ok(())
@@ -322,12 +549,16 @@ impl Database {
     }
     pub fn list_games(&self, q: &GameQuery) -> Result<Paginated<GameSummary>> {
         validate_query(q)?;
+        validate_custom_field_filters(&self.connection, q)?;
         let mut values = vec![];
-        let mut predicate = filters(q, &mut values);
+        let mut predicate = filters(&self.connection, q, &mut values)?;
         if let Some(id) = &q.collection_id {
             let c = self.get_collection(id)?;
             if let Some(query) = c.query {
-                predicate.push_str(&format!(" AND ({})", filters(&query, &mut values)));
+                predicate.push_str(&format!(
+                    " AND ({})",
+                    filters(&self.connection, &query, &mut values)?
+                ));
             } else {
                 predicate.push_str(" AND EXISTS(SELECT 1 FROM collection_members m WHERE m.game_id=g.id AND m.collection_id=?)");
                 values.push(id.clone().into());
@@ -346,7 +577,7 @@ impl Database {
                 "(SELECT max(julianday(started_at)) FROM play_sessions WHERE game_id=g.id AND (end_reason IS NULL OR end_reason!='launch_failed'))"
             }
             GameSort::Playtime => {
-                "(SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE game_id=g.id)"
+                "(SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE game_id=g.id AND (end_reason IS NULL OR end_reason!='launch_failed'))"
             }
         };
         let dir = match q.direction {
@@ -371,8 +602,9 @@ impl Database {
         })
     }
     pub fn get_game(&self, id: &str) -> Result<GameDetail> {
-        let row=self.connection.query_row(&format!("SELECT {DISPLAY_TITLE_SQL},g.title_zh,g.title_ja,g.title_en,g.developer,g.release_date,g.status,g.is_favorite,g.is_hidden,g.user_rating,g.created_at,g.description,g.cover_path FROM games g WHERE g.id=?"),[id],|r|Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,String>(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?))).optional()?.ok_or_else(backend::missing)?;
-        let mut stmt=self.connection.prepare("SELECT id,absolute_path,executable_path,source,steam_app_id FROM game_installations WHERE game_id=? AND scan_status<>'ignored' ORDER BY created_at,rowid")?;
+        let row=self.connection.query_row(&format!("SELECT {DISPLAY_TITLE_SQL},g.title_zh,g.title_ja,g.title_en,g.developer,g.release_date,COALESCE(state.status,'not_started'),COALESCE(state.is_favorite,0),COALESCE(state.is_hidden,0),state.user_rating,g.created_at,g.description,g.cover_path FROM games g LEFT JOIN game_player_state state ON state.game_id=g.id WHERE g.id=?"),[id],|r|Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,String>(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?))).optional()?.ok_or_else(backend::missing)?;
+        let device_id = super::installation_versions::current_device_id(&self.connection)?;
+        let mut stmt=self.connection.prepare("SELECT id,absolute_path,executable_path,source,steam_app_id,availability FROM game_installations WHERE game_id=? AND removed_at IS NULL ORDER BY created_at,rowid")?;
         let installations = stmt
             .query_map([id], |r| {
                 Ok((
@@ -381,22 +613,24 @@ impl Database {
                     r.get::<_, Option<String>>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, String>(5)?,
                 ))
             })?
             .map(|r| {
-                let (i, path, exe, source, app) = r?;
+                let (i, path, exe, source, app, availability) = r?;
                 Ok(GameInstallation {
                     import_origin: self.installation_origin(&i, id, &source, &path)?,
                     id: i,
                     game_id: id.into(),
-                    path_valid: super::network_paths::installation_available(
-                        &path,
-                        if source == "steam" {
-                            None
-                        } else {
-                            exe.as_deref()
-                        },
-                    ),
+                    path_valid: availability == "available"
+                        || super::network_paths::installation_available(
+                            &path,
+                            if source == "steam" {
+                                None
+                            } else {
+                                exe.as_deref()
+                            },
+                        ),
                     absolute_path: path,
                     executable_path: exe,
                     source: decode(&format!("\"{source}\""))?,
@@ -414,8 +648,11 @@ impl Database {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let(total_playtime_seconds,last_played_at)=self.connection.query_row("SELECT coalesce(sum(duration_seconds),0),(SELECT started_at FROM play_sessions WHERE game_id=?1 AND (end_reason IS NULL OR end_reason!='launch_failed') ORDER BY julianday(started_at) DESC LIMIT 1) FROM play_sessions WHERE game_id=?1",[id],|r|Ok((unsigned(r,0)?,r.get(1)?)))?;
-        let mut stmt=self.connection.prepare("SELECT field_name,value_json,provider,fetched_at,is_user_edited,remote_id FROM metadata_records WHERE game_id=? ORDER BY is_user_edited DESC,field_name")?;
+        let(total_playtime_seconds,last_played_at)=self.connection.query_row("SELECT coalesce(sum(duration_seconds),0),(SELECT started_at FROM play_sessions WHERE game_id=?1 AND (end_reason IS NULL OR end_reason!='launch_failed') ORDER BY julianday(started_at) DESC LIMIT 1) FROM play_sessions WHERE game_id=?1 AND (end_reason IS NULL OR end_reason!='launch_failed')",[id],|r|Ok((unsigned(r,0)?,r.get(1)?)))?;
+        // metadata_overrides is the sole display authority for manual metadata.
+        // A pre-migration compatibility row may still be present in tests or an
+        // interrupted upgrade, but it must not be shown a second time here.
+        let mut stmt=self.connection.prepare("SELECT field_name,value_json,provider,fetched_at,is_user_edited,remote_id FROM metadata_records WHERE game_id=? AND provider!='manual' ORDER BY is_user_edited DESC,field_name")?;
         let mut metadata = stmt
             .query_map([id], |r| {
                 Ok(SourcedField {
@@ -429,6 +666,7 @@ impl Database {
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        metadata.extend(super::metadata::detail_overrides(&self.connection, id)?);
         let orders = self.metadata_field_orders(id)?;
         let order_for =
             |f: &SourcedField| orders.get(backend::metadata_sources::field_group(&f.field));
@@ -450,10 +688,17 @@ impl Database {
             .cloned()
             .collect::<Vec<_>>();
         // Mixed takes the first populated tags source, rather than joining unrelated taxonomies.
-        if self
-            .setting::<serde_json::Value>(&format!("metadata.field_orders.{id}"))?
-            .is_some()
-        {
+        if self.connection.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM game_metadata_policies
+                WHERE game_id=?1
+                  AND EXISTS(
+                      SELECT 1 FROM json_each(field_orders_json)
+                  )
+            )",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )? {
             let tag_provider = active_metadata
                 .iter()
                 .find(|f| {
@@ -469,7 +714,20 @@ impl Database {
         }
         let publisher = metadata_publisher(&active_metadata);
         let source_rating = metadata_rating(&active_metadata);
-        let source_tags = metadata_tags(&active_metadata);
+        let source_tags = if orders.get("tags").is_some_and(Vec::is_empty) {
+            let mut retained: Vec<_> = metadata
+                .iter()
+                .filter(|f| f.field == "source_tags" || f.field == "source_tags_translation")
+                .cloned()
+                .collect();
+            retained.sort_by(|a, b| a.fetched_at.cmp(&b.fetched_at));
+            if let Some(provider) = retained.first().map(|f| f.provider.clone()) {
+                retained.retain(|f| f.provider == provider);
+            }
+            metadata_tags(&retained)
+        } else {
+            metadata_tags(&active_metadata)
+        };
         let metadata_status = if self.has_metadata_candidates(id)? {
             MetadataStatus::PendingConfirmation
         } else if metadata
@@ -499,7 +757,16 @@ impl Database {
             metadata_locked: self.metadata_locked(id)?,
             summary: GameSummary {
                 hikari_field: self.hf_entry(id)?,
-                preferred_installation_id: self.setting(&format!("launch.preferred.{id}"))?,
+                preferred_installation_id: self.connection
+                    .query_row(
+                        "SELECT installation_id FROM game_default_installations
+                         WHERE game_id=?1
+                         ORDER BY (device_id=?2) DESC,updated_at DESC,device_id
+                         LIMIT 1",
+                        params![id, device_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?,
                 id: id.into(),
                 title: row.0,
                 manual_title: super::metadata::manual_title(&self.connection, id)?,
@@ -822,8 +1089,9 @@ impl Database {
         Ok(())
     }
     pub fn steam_import_conflict(&self, _app_id: &str, directory: &str) -> Result<Option<String>> {
+        let device = super::installation_versions::current_device_id(&self.connection)?;
         Ok(
-            super::import_identity::installation_at_path(&self.connection, directory, true)?
+            installation_path_match(&self.connection, &device, directory, true)?
                 .map(|(_, game, _)| game),
         )
     }
@@ -840,9 +1108,9 @@ impl Database {
             return Err(backend::invalid("作品名称需要 1～200 个字符。"));
         }
         let tx = self.connection.transaction()?;
-        let existing = super::import_identity::installation_at_path(&tx, directory, false)?
-            .map(|(id, game, _)| (id, game));
-        let (install_id, target_game) = if let Some((i, g)) = existing {
+        let device_id = super::installation_versions::current_device_id(&tx)?;
+        let existing = installation_path_match(&tx, &device_id, directory, false)?;
+        let (install_id, target_game) = if let Some((i, g, _removed_at)) = existing {
             if game_id.is_some_and(|id| id != g) {
                 return Err(ServiceError(
                     ErrorCode::Conflict,
@@ -850,7 +1118,24 @@ impl Database {
                 ));
             }
             // Incremental rescans only refresh evidence; manual title/launch config is retained.
-            tx.execute("UPDATE game_installations SET fingerprint=?1,scanned_at=?2,scan_status='scanned' WHERE id=?3",params![fingerprint,backend::now(),i])?;
+            tx.execute(
+                "UPDATE game_installations
+                 SET absolute_path=?1,normalized_path=?2,path_case_sensitive=?3,
+                     removed_at=NULL,availability='unverified',fingerprint=?4,
+                     scanned_at=?5,scan_status='scanned',updated_at=?5
+                 WHERE id=?6",
+                params![
+                    directory,
+                    super::installation_versions::normalize_installation_path(directory),
+                    matches!(
+                        super::installation_versions::installation_path_semantics_for(directory),
+                        super::installation_versions::InstallationPathSemantics::Posix
+                    ),
+                    fingerprint,
+                    backend::now(),
+                    i
+                ],
+            )?;
             (i, g)
         } else {
             let g = if let Some(g) = game_id {
@@ -872,8 +1157,9 @@ impl Database {
                     // New scanner/import titles have known provenance. Only historical
                     // records without this marker need conservative custom-name recovery.
                     tx.execute(
-                        "INSERT INTO settings(id,key,value_json) VALUES(?1,?2,'true')",
-                        params![backend::id(), format!("metadata.generated_title.{g}")],
+                        "INSERT INTO game_metadata_policies(game_id,generated_title) VALUES(?1,1)
+                         ON CONFLICT(game_id) DO UPDATE SET generated_title=1,updated_at=?2",
+                        params![g, backend::now()],
                     )?;
                     g
                 }
@@ -883,37 +1169,116 @@ impl Database {
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy();
-            tx.execute("INSERT INTO game_installations(id,game_id,absolute_path,folder_name,source,fingerprint,scan_status,scanned_at,product_name,company_name) VALUES(?1,?2,?3,?4,?5,?6,'scanned',?7,?8,?9)",params![i,g,directory,folder,backend::enum_text(&source),fingerprint,backend::now(),candidates.first().and_then(|c|c.product_name.as_ref()),candidates.first().and_then(|c|c.company_name.as_ref())])?;
+            let import_origin = match source {
+                InstallSource::Steam => "steam",
+                InstallSource::Manual => "manual",
+                InstallSource::Unknown => "unknown",
+                InstallSource::Local => "local_scan",
+            };
+            tx.execute(
+                "INSERT INTO game_installations(
+                    id,game_id,absolute_path,folder_name,source,fingerprint,scan_status,
+                    scanned_at,product_name,company_name,device_id,normalized_path,
+                    path_case_sensitive,availability,import_origin
+                 ) VALUES(
+                    ?1,?2,?3,?4,?5,?6,'scanned',?7,?8,?9,?10,?11,?12,'unverified',?13
+                 )",
+                params![
+                    i,
+                    g,
+                    directory,
+                    folder,
+                    backend::enum_text(&source),
+                    fingerprint,
+                    backend::now(),
+                    candidates.first().and_then(|c| c.product_name.as_ref()),
+                    candidates.first().and_then(|c| c.company_name.as_ref()),
+                    device_id,
+                    super::installation_versions::normalize_installation_path(directory),
+                    matches!(
+                        super::installation_versions::installation_path_semantics_for(directory),
+                        super::installation_versions::InstallationPathSemantics::Posix
+                    ),
+                    import_origin,
+                ],
+            )?;
             (i, g)
         };
+        // `steam_app_id` is retained as a legacy launch/display projection.
+        // The cross-provider identity table is authoritative for deduplication.
+        let steam_evidence = tx
+            .query_row(
+                "SELECT game_id,steam_app_id
+                 FROM game_installations
+                 WHERE id=?1 AND steam_app_id IS NOT NULL",
+                [&install_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        if let Some((game, app_id)) = steam_evidence {
+            let app_id = app_id.to_string();
+            match super::external_ids::observe_with_connection(
+                &tx,
+                &game,
+                "steam",
+                super::external_ids::ExternalEntity::StoreApp,
+                &app_id,
+                super::external_ids::IdentityOrigin::Import,
+                Some(&format!("https://store.steampowered.com/app/{app_id}/")),
+            )? {
+                super::external_ids::IdentityResolution::Confirmed(confirmed)
+                    if confirmed == game => {}
+                super::external_ids::IdentityResolution::Confirmed(_)
+                | super::external_ids::IdentityResolution::Conflict => {
+                    return Err(ServiceError(
+                        ErrorCode::Conflict,
+                        "Steam AppID 已确认给另一作品，请先检查作品匹配。",
+                    ));
+                }
+                super::external_ids::IdentityResolution::Unbound => {
+                    return Err(backend::invalid("Steam 安装身份未能保存。"));
+                }
+            }
+        }
         tx.execute("INSERT INTO settings(id,key,value_json) VALUES(?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",params![backend::id(),format!("scan.candidates.{install_id}"),encode(&candidates)?])?;
         tx.commit()?;
         Ok(target_game)
     }
     pub fn scan_fingerprint(&self, directory: &str) -> Result<Option<String>> {
+        let device = super::installation_versions::current_device_id(&self.connection)?;
         Ok(self
             .connection
             .query_row(
-                "SELECT fingerprint FROM game_installations WHERE scan_status<>'ignored' AND absolute_path=? COLLATE NOCASE",
-                [directory],
+                "SELECT fingerprint FROM game_installations
+                 WHERE removed_at IS NULL AND device_id=?1 AND normalized_path=?2",
+                params![
+                    device,
+                    super::installation_versions::normalize_installation_path(directory)
+                ],
                 |r| r.get(0),
             )
             .optional()?
             .flatten())
     }
     pub fn game_id_for_installation(&self, directory: &str) -> Result<Option<String>> {
+        let device = super::installation_versions::current_device_id(&self.connection)?;
         self.connection
             .query_row(
-                "SELECT game_id FROM game_installations WHERE scan_status<>'ignored' AND absolute_path=? COLLATE NOCASE",
-                [directory],
+                "SELECT game_id FROM game_installations
+                 WHERE removed_at IS NULL AND device_id=?1 AND normalized_path=?2",
+                params![
+                    device,
+                    super::installation_versions::normalize_installation_path(directory)
+                ],
                 |row| row.get(0),
             )
             .optional()
             .map_err(Into::into)
     }
     pub fn installation_conflict(&self, directory: &str) -> Result<Option<String>> {
+        let device = super::installation_versions::current_device_id(&self.connection)?;
         Ok(
-            super::import_identity::installation_at_path(&self.connection, directory, true)?
+            installation_path_match(&self.connection, &device, directory, true)?
                 .map(|(_, game, _)| game),
         )
     }
@@ -963,9 +1328,34 @@ impl Database {
         } else {
             super::metadata::projected_title(&tx, &r.game_id, language)?
         };
-        tx.execute("UPDATE games SET title=?1,status=?2,is_favorite=?3,is_hidden=?4,user_rating=?5,updated_at=?6 WHERE id=?7",params![projected,backend::enum_text(&r.status),r.favorite,r.hidden,r.user_rating,backend::now(),r.game_id])?;
+        let updated_at = backend::now();
+        tx.execute(
+            "INSERT INTO game_player_state(game_id,status,is_favorite,is_hidden,user_rating,updated_at)
+             VALUES(?6,?1,?2,?3,?4,?5) ON CONFLICT(game_id) DO UPDATE SET
+             status=excluded.status,is_favorite=excluded.is_favorite,
+             is_hidden=excluded.is_hidden,user_rating=excluded.user_rating,updated_at=excluded.updated_at",
+            params![
+                backend::enum_text(&r.status),
+                r.favorite,
+                r.hidden,
+                r.user_rating,
+                updated_at,
+                r.game_id
+            ],
+        )?;
+        tx.execute(
+            "UPDATE games SET title=?1,updated_at=?2 WHERE id=?3",
+            params![projected, updated_at, r.game_id],
+        )?;
         if renamed {
-            tx.execute("INSERT INTO metadata_records(id,game_id,provider,field_name,value_json,is_user_edited,fetched_at) VALUES(?1,?2,'manual','title',?3,1,?4) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET value_json=excluded.value_json,is_user_edited=1,fetched_at=excluded.fetched_at",params![backend::id(),r.game_id,encode(&title)?,backend::now()])?;
+            tx.execute(
+                "INSERT INTO metadata_overrides(game_id,field_name,value_json,updated_at)
+                 VALUES(?1,'title',?2,?3)
+                 ON CONFLICT(game_id,field_name) DO UPDATE SET
+                     value_json=excluded.value_json,
+                     updated_at=excluded.updated_at",
+                params![r.game_id, encode(&title)?, updated_at],
+            )?;
         }
         tx.commit()?;
         self.get_game(&r.game_id)
@@ -982,21 +1372,45 @@ impl Database {
             ));
         }
         let tx = self.connection.transaction()?;
-        tx.execute("DELETE FROM settings WHERE key IN (SELECT 'playtime.corrections.'||id FROM play_sessions WHERE game_id=?1) OR key IN (SELECT 'playtime.checkpoint.'||id FROM play_sessions WHERE game_id=?1)",[id])?;
-        tx.execute("DELETE FROM settings WHERE key='hikarifield.game.'||?1 OR key='metadata.candidates.'||?1 OR key IN (SELECT 'scan.candidates.'||id FROM game_installations WHERE game_id=?2) OR key IN (SELECT 'launch.idle.'||id FROM game_installations WHERE game_id=?2)",params![id,id])?;
-        tx.execute(
-            "DELETE FROM settings WHERE key='metadata.locked.'||?1",
-            [id],
-        )?;
-        tx.execute("DELETE FROM settings WHERE key='launch.preferred.'||?1 OR key IN (SELECT 'launch.origin.'||id FROM game_installations WHERE game_id=?1)",[id])?;
+        tx.execute("DELETE FROM settings WHERE key='hikarifield.game.'||?1 OR key='metadata.candidates.'||?1 OR key IN (SELECT 'scan.candidates.'||id FROM game_installations WHERE game_id=?2)",params![id,id])?;
         let removed = tx.execute("DELETE FROM games WHERE id=?", [id])? != 0;
         tx.commit()?;
         Ok(removed)
     }
     pub fn installation(&self, id: &str) -> Result<InstallationDetails> {
-        let r=self.connection.query_row("SELECT game_id,absolute_path,executable_path,source,steam_app_id,launch_arguments_json,working_directory,environment_json,main_process_name,track_after_launcher_exit FROM game_installations WHERE id=? AND scan_status<>'ignored'",[id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get::<_,String>(3)?,r.get::<_,Option<i64>>(4)?,r.get::<_,String>(5)?,r.get(6)?,r.get::<_,String>(7)?,r.get(8)?,r.get(9)?))).optional()?.ok_or_else(backend::missing)?;
+        let r = self
+            .connection
+            .query_row(
+                "SELECT game_id,absolute_path,executable_path,source,steam_app_id,
+                    launch_arguments_json,working_directory,environment_json,
+                    main_process_name,track_after_launcher_exit,import_origin,
+                    idle_timeout_minutes,use_locale_emulator,use_magpie
+             FROM game_installations
+             WHERE id=? AND removed_at IS NULL",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get(6)?,
+                        r.get::<_, String>(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                        r.get::<_, String>(10)?,
+                        r.get::<_, Option<u16>>(11)?,
+                        r.get::<_, Option<bool>>(12)?,
+                        r.get::<_, Option<bool>>(13)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(backend::missing)?;
         Ok(InstallationDetails {
-            import_origin: self.installation_origin(id, &r.0, &r.3, &r.1)?,
+            import_origin: (r.10 != "local_scan").then_some(r.10.clone()),
             id: id.into(),
             game_id: r.0,
             absolute_path: r.1,
@@ -1008,13 +1422,9 @@ impl Database {
             environment: decode(&r.7)?,
             main_process_name: r.8,
             track_after_launcher_exit: r.9,
-            idle_timeout_minutes: self.setting(&format!("launch.idle.{id}"))?.flatten(),
-            use_locale_emulator: self
-                .setting::<(Option<bool>, Option<bool>)>(&format!("launch.tools.{id}"))?
-                .and_then(|v| v.0),
-            use_magpie: self
-                .setting::<(Option<bool>, Option<bool>)>(&format!("launch.tools.{id}"))?
-                .and_then(|v| v.1),
+            idle_timeout_minutes: r.11,
+            use_locale_emulator: r.12,
+            use_magpie: r.13,
             candidates: self
                 .setting(&format!("scan.candidates.{id}"))?
                 .unwrap_or_default(),
@@ -1040,12 +1450,61 @@ impl Database {
         {
             return Err(backend::invalid("空闲暂停阈值必须在 1～120 分钟之间。"));
         }
+        let idle_timeout_minutes = r.idle_timeout_minutes.map(i64::from);
         let tx = self.connection.transaction()?;
-        if tx.execute("UPDATE game_installations SET executable_path=NULLIF(?1,''),steam_app_id=?2,launch_arguments_json=?3,working_directory=?4,environment_json=?5,updated_at=?6,main_process_name=?8,track_after_launcher_exit=?9 WHERE id=?7 AND scan_status<>'ignored'",params![r.executable_path,steam_app_id,encode(&r.arguments)?,r.working_directory,encode(&r.environment)?,backend::now(),r.install_id,r.main_process_name,r.track_after_launcher_exit])?==0{return Err(backend::missing());}
-        tx.execute("UPDATE games SET status='not_started' WHERE id=(SELECT game_id FROM game_installations WHERE id=?) AND status='pending_confirmation'",[&r.install_id])?;
-        tx.execute("INSERT INTO settings(id,key,value_json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",params![backend::id(),format!("launch.idle.{}",r.install_id),encode(&r.idle_timeout_minutes)?,backend::now()])?;
-        tx.execute("INSERT INTO settings(id,key,value_json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",params![backend::id(),format!("launch.tools.{}",r.install_id),encode(&(r.use_locale_emulator,r.use_magpie))?,backend::now()])?;
-        tx.execute("INSERT INTO settings(id,key,value_json) SELECT ?1,'launch.preferred.'||game_id,?2 FROM game_installations WHERE id=?3 ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json", params![backend::id(),encode(&r.install_id)?,r.install_id])?;
+        let updated_at = backend::now();
+        let game_id = tx
+            .query_row(
+                "SELECT game_id FROM game_installations
+                 WHERE id=?1 AND removed_at IS NULL",
+                [&r.install_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or_else(backend::missing)?;
+        if tx.execute("UPDATE game_installations SET executable_path=NULLIF(?1,''),steam_app_id=?2,launch_arguments_json=?3,working_directory=?4,environment_json=?5,updated_at=?6,main_process_name=?8,track_after_launcher_exit=?9,idle_timeout_minutes=?10,use_locale_emulator=?11,use_magpie=?12 WHERE id=?7 AND removed_at IS NULL",params![r.executable_path,steam_app_id,encode(&r.arguments)?,r.working_directory,encode(&r.environment)?,updated_at,r.install_id,r.main_process_name,r.track_after_launcher_exit,idle_timeout_minutes,r.use_locale_emulator,r.use_magpie])?==0{return Err(backend::missing());}
+        if let Some(app_id) = steam_app_id {
+            let app_id = app_id.to_string();
+            match super::external_ids::observe_with_connection(
+                &tx,
+                &game_id,
+                "steam",
+                super::external_ids::ExternalEntity::StoreApp,
+                &app_id,
+                super::external_ids::IdentityOrigin::Import,
+                Some(&format!("https://store.steampowered.com/app/{app_id}/")),
+            )? {
+                super::external_ids::IdentityResolution::Confirmed(confirmed)
+                    if confirmed == game_id => {}
+                super::external_ids::IdentityResolution::Confirmed(_)
+                | super::external_ids::IdentityResolution::Conflict => {
+                    return Err(ServiceError(
+                        ErrorCode::Conflict,
+                        "Steam AppID 已确认给另一作品，请先检查作品匹配。",
+                    ));
+                }
+                super::external_ids::IdentityResolution::Unbound => {
+                    return Err(backend::invalid("Steam 安装身份未能保存。"));
+                }
+            }
+        }
+        tx.execute(
+            "UPDATE game_player_state SET status='not_started',updated_at=?1
+             WHERE game_id=(SELECT game_id FROM game_installations WHERE id=?2)
+               AND status='pending_confirmation'",
+            params![updated_at, r.install_id],
+        )?;
+        tx.execute(
+            "INSERT INTO game_default_installations(
+                game_id,device_id,installation_id,updated_at
+             ) SELECT game_id,device_id,id,?1
+               FROM game_installations
+               WHERE id=?2
+             ON CONFLICT(game_id,device_id) DO UPDATE SET
+                 installation_id=excluded.installation_id,
+                 updated_at=excluded.updated_at",
+            params![updated_at, r.install_id],
+        )?;
         tx.commit()?;
         self.installation(&r.install_id)
     }
@@ -1059,6 +1518,7 @@ impl Database {
             )?;
             let q: GameQuery = decode(&s)?;
             validate_query(&q)?;
+            validate_custom_field_filters(&self.connection, &q)?;
             if q.collection_id.is_some() {
                 return Err(backend::invalid("智能集合不能引用集合。"));
             }
@@ -1074,7 +1534,7 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let count = if let Some(q) = &query {
             let mut values = vec![];
-            let predicate = filters(q, &mut values);
+            let predicate = filters(&self.connection, q, &mut values)?;
             self.connection.query_row(
                 &format!("SELECT count(*) FROM games g WHERE {predicate}"),
                 params_from_iter(values.iter()),
@@ -1158,6 +1618,7 @@ impl Database {
             (CollectionKind::Normal, None) => {}
             (CollectionKind::Smart, Some(q)) => {
                 validate_query(q)?;
+                validate_custom_field_filters(&self.connection, q)?;
                 if q.collection_id.is_some() {
                     return Err(backend::invalid("智能集合不能引用集合。"));
                 }
@@ -1202,7 +1663,7 @@ impl Database {
         } else {
             None
         };
-        tx.execute("INSERT INTO collections(id,name,kind,smart_filter_id,icon,color,sort_order,is_hidden,cover_path) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,color=excluded.color,sort_order=excluded.sort_order,is_hidden=excluded.is_hidden,cover_path=excluded.cover_path,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",params![id,name,backend::enum_text(&r.kind),filter,r.icon,r.color,r.position,r.hidden,r.cover_url])?;
+        tx.execute("INSERT INTO collections(id,name,kind,smart_filter_id,icon,color,sort_order,is_hidden,cover_path) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(id) DO UPDATE SET name=excluded.name,icon=excluded.icon,color=excluded.color,sort_order=excluded.sort_order,is_hidden=excluded.is_hidden,cover_asset_sha256=CASE WHEN collections.cover_path IS excluded.cover_path THEN collections.cover_asset_sha256 ELSE NULL END,cover_path=excluded.cover_path,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",params![id,name,backend::enum_text(&r.kind),filter,r.icon,r.color,r.position,r.hidden,r.cover_url])?;
         if let Some(members) = &r.member_ids {
             replace_members_transaction(&tx, &id, members)?;
         }
@@ -1241,8 +1702,8 @@ impl Database {
         Ok(removed)
     }
     pub fn home_summary(&self) -> Result<HomeSummary> {
-        let(game_count,playing_count,completed_count)=self.connection.query_row("SELECT count(*),coalesce(sum(status='playing'),0),coalesce(sum(status='completed'),0) FROM games WHERE is_hidden=0",[],|r|Ok((unsigned(r,0)?,unsigned(r,1)?,unsigned(r,2)?)))?;
-        let week_playtime_seconds=self.connection.query_row("SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE julianday(started_at)>=julianday('now','-7 days')",[],|r|unsigned(r,0))?;
+        let(game_count,playing_count,completed_count)=self.connection.query_row("SELECT count(*),coalesce(sum(s.status='playing'),0),coalesce(sum(s.status='completed'),0) FROM games g LEFT JOIN game_player_state s ON s.game_id=g.id WHERE COALESCE(s.is_hidden,0)=0",[],|r|Ok((unsigned(r,0)?,unsigned(r,1)?,unsigned(r,2)?)))?;
+        let week_playtime_seconds=self.connection.query_row("SELECT coalesce(sum(duration_seconds),0) FROM play_sessions WHERE (end_reason IS NULL OR end_reason!='launch_failed') AND julianday(started_at)>=julianday('now','-7 days')",[],|r|unsigned(r,0))?;
         let mut q = default_query();
         q.sort = GameSort::LastPlayedAt;
         q.statuses = vec![GameStatus::Playing, GameStatus::Paused];
@@ -1265,7 +1726,7 @@ impl Database {
             .map(|g| g.id)
             .collect();
         let pending_match_count = self.connection.query_row(
-            "SELECT count(*) FROM games g WHERE g.is_hidden=0 AND EXISTS(SELECT 1 FROM settings s WHERE s.key='metadata.candidates.'||g.id)",
+            "SELECT count(*) FROM games g WHERE COALESCE((SELECT is_hidden FROM game_player_state WHERE game_id=g.id),0)=0 AND EXISTS(SELECT 1 FROM settings s WHERE s.key='metadata.candidates.'||g.id)",
             [],
             |row| unsigned(row, 0),
         )?;
@@ -1277,7 +1738,7 @@ impl Database {
             week_playtime_seconds,
             pending_match_count,
             save_issue_count: self.connection.query_row(
-                "SELECT count(*) FROM save_profiles p JOIN games g ON g.id=p.game_id JOIN settings s ON s.key='saves.error.'||p.id WHERE g.is_hidden=0 AND s.value_json!='null'", [], |row| unsigned(row,0))?,
+                "SELECT count(*) FROM save_profiles p JOIN games g ON g.id=p.game_id JOIN settings s ON s.key='saves.error.'||p.id WHERE COALESCE((SELECT is_hidden FROM game_player_state WHERE game_id=g.id),0)=0 AND s.value_json!='null'", [], |row| unsigned(row,0))?,
             continue_game_ids,
             recent_game_ids,
         })
@@ -1466,8 +1927,17 @@ impl Database {
         })
     }
     pub fn begin_session(&self, s: &LaunchSession, process: &str) -> Result<()> {
-        self.connection.execute("INSERT INTO play_sessions(id,game_id,install_id,started_at,process_name) VALUES(?1,?2,?3,?4,?5)",params![s.session_id,s.game_id,s.install_id,s.started_at,process])?;
-        Ok(())
+        let device = super::installation_versions::current_device_id(&self.connection)?;
+        self.domain_state()
+            .begin_play_session(&super::domain_state::SessionCreation {
+                id: s.session_id.clone(),
+                game_id: s.game_id.clone(),
+                install_id: Some(s.install_id.clone()),
+                started_at: s.started_at.clone(),
+                process_name: Some(process.to_owned()),
+                origin: super::domain_state::PlaySessionOrigin::Automatic,
+                origin_device_id: device,
+            })
     }
     pub fn has_open_session(&self, game: &str) -> Result<bool> {
         Ok(self.connection.query_row(
@@ -1481,11 +1951,8 @@ impl Database {
             .try_into()
             .map_err(|_| backend::invalid("会话时长超出范围。"))?;
         let tx = self.connection.unchecked_transaction()?;
-        tx.execute("UPDATE play_sessions SET ended_at=?1,duration_seconds=?2,end_reason=?3 WHERE id=?4 AND ended_at IS NULL",params![ended_at,duration,reason,id])?;
-        tx.execute(
-            "DELETE FROM settings WHERE key=?",
-            [format!("playtime.checkpoint.{id}")],
-        )?;
+        tx.execute("UPDATE play_sessions SET ended_at=?1,duration_seconds=?2,end_reason=?3,updated_at=?4 WHERE id=?5 AND ended_at IS NULL",params![ended_at,duration,reason,backend::now(),id])?;
+        tx.execute("DELETE FROM play_session_runtime WHERE session_id=?", [id])?;
         tx.commit()?;
         Ok(())
     }
@@ -1496,3 +1963,183 @@ mod tests;
 
 #[cfg(test)]
 mod publisher_tests;
+
+#[cfg(test)]
+mod custom_field_filter_tests {
+    use super::*;
+    use crate::{
+        database::custom_fields::{
+            CustomFieldOptionInput, CustomFieldType, NewCustomFieldDefinition,
+        },
+        domain::{
+            models::{
+                CollectionKind, CustomFieldFilter, CustomFieldFilterOperator, GameQuery,
+                SaveCollectionRequest,
+            },
+            protocol::InstallSource,
+        },
+    };
+
+    fn definition(
+        db: &mut Database,
+        name: &str,
+        value_type: CustomFieldType,
+        options: Vec<CustomFieldOptionInput>,
+    ) -> String {
+        db.create_custom_field_definition(NewCustomFieldDefinition {
+            name: name.into(),
+            value_type,
+            options,
+        })
+        .unwrap()
+        .id
+    }
+
+    fn filter(
+        definition_id: &str,
+        operator: CustomFieldFilterOperator,
+        value: Option<serde_json::Value>,
+    ) -> CustomFieldFilter {
+        CustomFieldFilter {
+            definition_id: definition_id.into(),
+            operator,
+            value,
+        }
+    }
+
+    #[test]
+    fn typed_custom_field_filters_share_count_and_pagination_sql() {
+        let mut db = Database::in_memory().unwrap();
+        let games = (0..5)
+            .map(|index| {
+                db.import_installation(
+                    &format!("/filter/{index}"),
+                    &format!("Filter Game {index}"),
+                    None,
+                    InstallSource::Manual,
+                    &[],
+                    &format!("fingerprint-{index}"),
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let text = definition(&mut db, "Text", CustomFieldType::Text, vec![]);
+        let boolean = definition(&mut db, "Boolean", CustomFieldType::Boolean, vec![]);
+        let number = definition(&mut db, "Number", CustomFieldType::Number, vec![]);
+        let multi = definition(
+            &mut db,
+            "Multi",
+            CustomFieldType::MultiSelect,
+            vec![
+                CustomFieldOptionInput {
+                    id: Some("00000000-0000-4000-8000-000000000001".into()),
+                    label: "First".into(),
+                },
+                CustomFieldOptionInput {
+                    id: Some("00000000-0000-4000-8000-000000000002".into()),
+                    label: "Second".into(),
+                },
+            ],
+        );
+        db.set_custom_field_value(&games[0], &text, serde_json::json!("alpha"))
+            .unwrap();
+        for game in games.iter().take(4) {
+            db.set_custom_field_value(game, &boolean, serde_json::json!(false))
+                .unwrap();
+        }
+        db.set_custom_field_value(&games[2], &number, serde_json::json!(0))
+            .unwrap();
+        db.set_custom_field_value(
+            &games[3],
+            &multi,
+            serde_json::json!(["00000000-0000-4000-8000-000000000002"]),
+        )
+        .unwrap();
+
+        let mut query = default_query();
+        query.custom_field_filters = vec![filter(&text, CustomFieldFilterOperator::IsSet, None)];
+        assert_eq!(db.list_games(&query).unwrap().total, 1);
+        query.custom_field_filters = vec![filter(
+            &boolean,
+            CustomFieldFilterOperator::Equals,
+            Some(serde_json::json!(false)),
+        )];
+        assert_eq!(db.list_games(&query).unwrap().total, 4);
+        assert!(db
+            .list_games(&query)
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| games[..4].contains(&item.id)));
+        query.custom_field_filters = vec![filter(
+            &number,
+            CustomFieldFilterOperator::Equals,
+            Some(serde_json::json!(0)),
+        )];
+        assert_eq!(db.list_games(&query).unwrap().items[0].id, games[2]);
+        query.custom_field_filters = vec![filter(
+            &multi,
+            CustomFieldFilterOperator::Equals,
+            Some(serde_json::json!(["00000000-0000-4000-8000-000000000002"])),
+        )];
+        assert_eq!(db.list_games(&query).unwrap().items[0].id, games[3]);
+
+        query.custom_field_filters = vec![filter(&boolean, CustomFieldFilterOperator::IsSet, None)];
+        query.page = 2;
+        query.page_size = 1;
+        let page = db.list_games(&query).unwrap();
+        assert_eq!(page.total, 4);
+        assert_eq!(page.items.len(), 1);
+        query.page = 1;
+        query.page_size = 100;
+        query.custom_field_filters = vec![filter(&text, CustomFieldFilterOperator::IsUnset, None)];
+        assert_eq!(db.list_games(&query).unwrap().total, 4);
+        let mut smart_query = default_query();
+        smart_query.custom_field_filters =
+            vec![filter(&text, CustomFieldFilterOperator::IsSet, None)];
+        let smart = db
+            .save_collection(&SaveCollectionRequest {
+                id: None,
+                name: "Has text".into(),
+                kind: CollectionKind::Smart,
+                icon: None,
+                color: None,
+                cover_url: None,
+                position: 0,
+                hidden: false,
+                query: Some(smart_query),
+                member_ids: None,
+            })
+            .unwrap();
+        assert_eq!(smart.summary.game_count, 1);
+
+        db.connection
+            .execute(
+                "DELETE FROM custom_field_definitions WHERE id=?",
+                [&boolean],
+            )
+            .unwrap();
+        query.custom_field_filters =
+            vec![filter(&boolean, CustomFieldFilterOperator::IsUnset, None)];
+        let error = db.list_games(&query).unwrap_err();
+        assert!(error.1.contains("不存在的字段定义"));
+    }
+
+    #[test]
+    fn old_queries_without_custom_field_filters_still_deserialize() {
+        let query: GameQuery = serde_json::from_value(serde_json::json!({
+            "page": 1,
+            "page_size": 20,
+            "search": "",
+            "statuses": [],
+            "sources": [],
+            "tag_ids": [],
+            "favorite": null,
+            "collection_id": null,
+            "sort": "added_at",
+            "direction": "desc"
+        }))
+        .unwrap();
+        assert!(query.custom_field_filters.is_empty());
+    }
+}

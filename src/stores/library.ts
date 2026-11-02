@@ -32,6 +32,11 @@ import {
   manualTitleOverride,
   titlePreferences,
 } from '../services/titlePreferences';
+import type {
+  CustomFieldCommandName,
+  CustomFieldCommandPayloads,
+  CustomFieldCommandResults,
+} from '../services/customFields';
 export {
   notify,
   dismissToast,
@@ -83,12 +88,28 @@ const libraryWrites = new Set<CommandName>([
   'remove_installation',
   'remove_local_installation',
   'save_collection',
+  'create_custom_field',
+  'update_custom_field',
+  'reorder_custom_fields',
+  'delete_custom_field',
+  'set_custom_field_value',
+  'clear_custom_field_value',
 ]);
+export async function api<K extends CustomFieldCommandName>(
+  command: K,
+  payload: CustomFieldCommandPayloads[K],
+  options?: ApiOptions,
+): Promise<CustomFieldCommandResults[K]>;
 export async function api<K extends CommandName>(
   command: K,
   payload: CommandPayloads[K],
   options?: ApiOptions,
-): Promise<CommandResults[K]> {
+): Promise<CommandResults[K]>;
+export async function api(
+  command: CommandName,
+  payload: CommandPayloads[CommandName],
+  options?: ApiOptions,
+): Promise<CommandResults[CommandName]> {
   const response = await invokeApi(command, payload, options);
   if (!response.success)
     throw new ApiClientError(response.error_code, response.message);

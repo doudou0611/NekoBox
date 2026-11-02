@@ -1,9 +1,44 @@
 use super::Database;
 use crate::{
-    backend::{self, hikarifield::Ownership, Result, ServiceError},
+    backend::{self, Result, ServiceError},
     domain::{models::GameDetail, protocol::ErrorCode},
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InstallationPathSemantics {
+    Windows,
+    Posix,
+}
+
+pub(super) fn installation_path_semantics_for(path: &str) -> InstallationPathSemantics {
+    match super::domain_state::path_semantics_for_path(path) {
+        super::domain_state::PathSemantics::Windows => InstallationPathSemantics::Windows,
+        super::domain_state::PathSemantics::Posix => InstallationPathSemantics::Posix,
+    }
+}
+
+pub(super) fn normalize_installation_path(path: &str) -> String {
+    let semantics = match installation_path_semantics_for(path) {
+        InstallationPathSemantics::Windows => super::domain_state::PathSemantics::Windows,
+        InstallationPathSemantics::Posix => super::domain_state::PathSemantics::Posix,
+    };
+    super::domain_state::normalize_installation_path(path, semantics)
+}
+
+pub(super) fn current_device_id(connection: &Connection) -> Result<String> {
+    Ok(connection
+        .query_row(
+            "SELECT json_extract(value_json,'$.device_id') FROM settings
+             WHERE key='cloud_sync.device'
+               AND json_type(value_json,'$.device_id')='text'
+               AND length(trim(json_extract(value_json,'$.device_id')))>0",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "legacy-local".into()))
+}
 
 impl Database {
     pub(super) fn installation_origin(
@@ -13,20 +48,33 @@ impl Database {
         source: &str,
         path: &str,
     ) -> Result<Option<String>> {
-        if let Some(origin) = self.setting::<String>(&format!("launch.origin.{id}"))? {
+        let origin: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT import_origin FROM game_installations WHERE id=?",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(origin) = origin.filter(|origin| origin != "local_scan") {
             return Ok(Some(origin));
         }
         // Compatibility for downloads made before origin was explicitly recorded.
         if source == "local" {
-            if let Some(ownership) =
-                self.setting::<Ownership>(&format!("hikarifield.game.{game}"))?
-            {
-                let folder = ownership
-                    .app
-                    .install_path
-                    .replace('\\', "/")
-                    .trim_matches('/')
-                    .to_lowercase();
+            let owned_path: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT json_extract(app_json,'$.install_path')
+                     FROM game_store_ownerships
+                     WHERE game_id=?1 AND provider='hikarifield'
+                     ORDER BY owner_order,id LIMIT 1",
+                    [game],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if let Some(folder) = owned_path {
+                let folder = folder.replace('\\', "/").trim_matches('/').to_lowercase();
                 let path = path.replace('\\', "/").trim_end_matches('/').to_lowercase();
                 if !folder.is_empty() && (path == folder || path.ends_with(&format!("/{folder}"))) {
                     return Ok(Some("hikarifield".into()));
@@ -65,22 +113,15 @@ impl Database {
             ));
         }
         tx.execute(
-            "UPDATE game_installations SET scan_status='ignored',updated_at=?1 WHERE id=?2",
+            "UPDATE game_installations
+             SET scan_status='ignored',removed_at=COALESCE(removed_at,?1),updated_at=?1
+             WHERE id=?2",
             params![backend::now(), id],
         )?;
-        let preferred: Option<String> = tx
-            .query_row(
-                "SELECT json_extract(value_json,'$') FROM settings WHERE key=?",
-                [format!("launch.preferred.{game_id}")],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if preferred.as_deref() == Some(id) {
-            tx.execute(
-                "DELETE FROM settings WHERE key=?",
-                [format!("launch.preferred.{game_id}")],
-            )?;
-        }
+        tx.execute(
+            "DELETE FROM game_default_installations WHERE installation_id=?",
+            [id],
+        )?;
         tx.commit()?;
         self.get_game(&game_id)
     }
@@ -88,3 +129,19 @@ impl Database {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod path_tests {
+    use super::normalize_installation_path;
+
+    #[test]
+    fn normalized_paths_follow_the_current_platform_case_rule() {
+        let path = "/Games/NekoBox/";
+        let normalized = normalize_installation_path(path);
+        if cfg!(windows) {
+            assert_eq!(normalized, "/games/nekobox");
+        } else {
+            assert_eq!(normalized, "/Games/NekoBox");
+        }
+    }
+}

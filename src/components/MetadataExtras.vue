@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, useId } from 'vue';
 import type { SourcedField } from '../types/domain';
 import { providerLabels } from '../services/metadataPolicy';
 import type { MetadataProvider } from '../services/metadataScraper';
+import PreviewIcon from './preview/PreviewIcon.vue';
 const props = defineProps<{ fields: Record<string, SourcedField> }>();
+const expanded = ref(false);
+const contentId = useId();
 const labels: Record<string, string> = {
   engine: '游戏引擎',
   expected_play_time: '预计游玩时长',
@@ -53,6 +56,7 @@ const entries = computed(() =>
   <section
     v-if="entries.length"
     class="workspace-card metadata-extras"
+    :class="{ 'is-expanded': expanded }"
     aria-label="更多刮削资料"
   >
     <header class="workspace-card-heading">
@@ -60,27 +64,102 @@ const entries = computed(() =>
         <h3>更多作品资料</h3>
         <p>角色、制作人员与游玩信息，按 Mixed 的字段顺序呈现。</p>
       </div>
+      <button
+        type="button"
+        class="metadata-extras-toggle"
+        :aria-expanded="expanded"
+        :aria-controls="contentId"
+        :aria-label="`${expanded ? '收起' : '展开'}更多作品资料`"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? '收起' : '展开' }}
+        <PreviewIcon name="chevron-down" :size="16" />
+      </button>
     </header>
-    <article v-for="entry in entries" :key="entry.key" class="extra-group">
-      <h4>
-        {{ entry.label }}<small>{{ entry.provider }}</small>
-      </h4>
-      <ul v-if="entry.items" class="extra-people">
-        <li
-          v-for="(person, index) in entry.items"
-          :key="`${person.id}:${index}`"
-        >
-          <strong>{{ person.name || '未命名' }}</strong
-          ><span v-if="person.role">{{
-            roles[person.role] || person.role
-          }}</span>
-        </li>
-      </ul>
-      <p v-else>{{ entry.text }}</p>
-    </article>
+    <div
+      :id="contentId"
+      class="metadata-extras-body"
+      :aria-hidden="!expanded"
+      :inert="!expanded"
+    >
+      <div class="metadata-extras-content">
+        <article v-for="entry in entries" :key="entry.key" class="extra-group">
+          <h4>
+            {{ entry.label }}<small>{{ entry.provider }}</small>
+          </h4>
+          <ul v-if="entry.items" class="extra-people">
+            <li
+              v-for="(person, index) in entry.items"
+              :key="`${person.id}:${index}`"
+            >
+              <strong>{{ person.name || '未命名' }}</strong
+              ><span v-if="person.role">{{
+                roles[person.role] || person.role
+              }}</span>
+            </li>
+          </ul>
+          <p v-else>{{ entry.text }}</p>
+        </article>
+      </div>
+    </div>
   </section>
 </template>
 <style scoped>
+.metadata-extras {
+  gap: 0;
+}
+.metadata-extras .workspace-card-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.metadata-extras-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash);
+  color: var(--accent-ink, var(--accent));
+  font-size: var(--type-small);
+}
+.metadata-extras-toggle:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.metadata-extras-toggle svg {
+  transition: transform var(--layout-duration) var(--ease-standard);
+}
+.metadata-extras.is-expanded .metadata-extras-toggle svg {
+  transform: rotate(180deg);
+}
+.metadata-extras-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--layout-duration) var(--ease-standard),
+    opacity var(--feedback-duration),
+    visibility 0s var(--layout-duration);
+}
+.metadata-extras.is-expanded .metadata-extras-body {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+.metadata-extras-content {
+  min-height: 0;
+  overflow: hidden;
+}
+.extra-group:first-child {
+  padding-top: 22px;
+}
 .extra-group + .extra-group {
   margin-top: 20px;
   padding-top: 20px;
@@ -120,5 +199,15 @@ const entries = computed(() =>
 .extra-people span {
   color: var(--muted);
   font-size: var(--type-small);
+}
+:root[data-motion='reduced'] .metadata-extras-body,
+:root[data-motion='reduced'] .metadata-extras-toggle svg {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .metadata-extras-body,
+  .metadata-extras-toggle svg {
+    transition: none;
+  }
 }
 </style>

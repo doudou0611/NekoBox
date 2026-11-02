@@ -258,14 +258,17 @@ pub fn save(b: &Backend, settings: Settings) -> Result<Settings> {
         .into_iter()
         .flatten()
         {
-            if !fonts.iter().any(|font| &font.id == id) {
+            if !fonts.iter().any(|font| &font.id == id)
+                && previous.typography.body_font_id.as_ref() != Some(id)
+                && previous.typography.title_font_id.as_ref() != Some(id)
+            {
                 return Err(invalid("所选字体已不存在，请重新选择。"));
             }
         }
     }
     let titles_changed = previous.primary_title_language != settings.primary_title_language;
     let mut database = b.database()?;
-    database.put_setting(KEY, &settings)?;
+    crate::database::cloud_sync::record_preference_changes(&mut database, &previous, &settings)?;
     if titles_changed {
         database.project_titles(settings.primary_title_language)?;
     }
@@ -655,6 +658,15 @@ mod tests {
                     serde_json::json!({"id":7,"tag":"fixture","name":name,"have":1,"released":1}),
                 )
                 .unwrap();
+                db.confirm_external_id(
+                    &game,
+                    "hikarifield",
+                    crate::database::external_ids::ExternalEntity::StoreApp,
+                    "7",
+                    crate::database::external_ids::IdentityOrigin::Manual,
+                    None,
+                )
+                .unwrap();
                 db.import_hf_app(10, &app, None).unwrap();
             } else {
                 db.apply_remote_fields(
@@ -671,7 +683,13 @@ mod tests {
             db.apply_remote_fields(
                 &game,
                 "kun",
-                "517",
+                if provider == "hikarifield" {
+                    "5171"
+                } else if provider == "steam" {
+                    "5172"
+                } else {
+                    "5173"
+                },
                 &[
                     ("title_ja".into(), "日本語の作品名".into()),
                     ("title_zh".into(), "中文作品名".into()),

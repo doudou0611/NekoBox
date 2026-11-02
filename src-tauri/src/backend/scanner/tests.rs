@@ -231,6 +231,7 @@ fn folder_first_scan_imports_one_record_per_root_child() {
                 sort: crate::domain::models::GameSort::AddedAt,
                 direction: crate::domain::models::SortDirection::Desc,
                 filters: Default::default(),
+                custom_field_filters: vec![],
             })
             .unwrap()
             .total,

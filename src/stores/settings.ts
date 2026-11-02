@@ -54,6 +54,12 @@ export function loadAppSettings(): Promise<void> {
     }));
 }
 let saving: Promise<unknown> = Promise.resolve();
+export async function refreshAppSettings(): Promise<void> {
+  if (!desktop) return;
+  await saving.catch(() => {});
+  publish(normalized(await api('get_app_settings', {})));
+  appSettings.loaded = true;
+}
 export async function saveAppSettings(
   value: AppSettings,
   keys: (keyof AppSettings)[] = Object.keys(value) as (keyof AppSettings)[],

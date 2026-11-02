@@ -123,6 +123,17 @@ fn snapshot_directory(
         snapshot.size_bytes = stamp.size_bytes;
         snapshot.sha256 = stamp.sha256;
         rename(&temporary, &destination)?;
+        let relative = destination
+            .strip_prefix(&b.data_directory)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| conflict("存档快照缓存路径无效，备份未保存。"))?;
+        super::asset_registry::record_verified_asset(
+            b,
+            relative,
+            &snapshot.sha256,
+            snapshot.size_bytes,
+        )?;
         b.database()?.store_save_snapshot(&snapshot)?;
         record_error(b, &p.id, None)?;
         Ok(())

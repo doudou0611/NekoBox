@@ -24,6 +24,7 @@ import AppUpdates from '../components/settings/AppUpdates.vue';
 import GalleryColumns from '../components/settings/GalleryColumns.vue';
 import FontSettings from '../components/settings/FontSettings.vue';
 import CloudSaveSettings from '../components/settings/CloudSaveSettings.vue';
+import LibrarySyncSettings from '../components/settings/LibrarySyncSettings.vue';
 import TitleLanguageSettings from '../components/settings/TitleLanguageSettings.vue';
 import DetailLayoutSettings from '../components/settings/DetailLayoutSettings.vue';
 
@@ -634,6 +635,7 @@ onUnmounted(() => {
           <p>{{ chapters[3]!.description }}</p>
         </div>
       </header>
+      <LibrarySyncSettings />
       <CloudSaveSettings />
       <ApplicationBackup />
     </section>

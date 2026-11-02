@@ -3,13 +3,18 @@ pub mod account_sync;
 pub mod activity;
 pub mod app_settings;
 pub mod application_backup;
+mod asset_registry;
+pub mod asset_store;
+pub mod backup_archive;
 pub mod backup_crypto;
 pub mod bangumi;
 pub mod bangumi_account;
 pub mod catalog_community;
 mod catalog_identity;
 pub mod catalog_story;
+pub mod cloud_sync;
 mod credential;
+pub mod custom_fields;
 pub mod detail_metadata;
 pub mod fonts;
 pub mod hikarifield;
@@ -126,6 +131,132 @@ pub fn path_text(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or(ServiceError(ErrorCode::PathInvalid, "路径编码不受支持。"))
+}
+
+fn snapshot_before_migration(data_directory: &Path, database: &Path) -> Result<()> {
+    if !database.is_file() {
+        return Ok(());
+    }
+    let source = rusqlite::Connection::open_with_flags(
+        database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let has_history: bool = source.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM sqlite_schema
+            WHERE type='table' AND name='schema_migrations'
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+    let version: i64 = if has_history {
+        source.query_row(
+            "SELECT coalesce(max(version),0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )?
+    } else {
+        // Databases created before migration history existed are migrated from
+        // their live schema. Snapshot that image before `Database::open` can
+        // create the history table or alter anything.
+        0
+    };
+    let version = u32::try_from(version)
+        .map_err(|_| ServiceError(ErrorCode::DatabaseError, "数据库迁移版本超出支持范围。"))?;
+    if version >= crate::database::SCHEMA_VERSION {
+        return Ok(());
+    }
+
+    let directory = data_directory.join("database-backups");
+    match std::fs::symlink_metadata(&directory) {
+        Ok(metadata) if scanner::linked(&metadata) || !metadata.is_dir() => {
+            return Err(permission("迁移安全快照目录不能是链接或特殊文件。"));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&directory)
+                .map_err(|_| permission("无法创建迁移安全快照目录。"))?;
+        }
+        Err(_) => return Err(permission("迁移安全快照目录无法访问。")),
+    }
+    let directory = directory
+        .canonicalize()
+        .map_err(|_| permission("迁移安全快照目录无法访问。"))?;
+    let canonical_data_directory = data_directory
+        .canonicalize()
+        .map_err(|_| permission("软件数据目录无法访问。"))?;
+    if directory.parent() != Some(canonical_data_directory.as_path()) {
+        return Err(permission("迁移安全快照目录越出数据目录。"));
+    }
+
+    let stem = format!(
+        "before-migration-v{}-to-v{}-{}",
+        version,
+        crate::database::SCHEMA_VERSION,
+        id()
+    );
+    let temporary = directory.join(format!(".{stem}.partial"));
+    let destination = directory.join(format!("{stem}.sqlite3"));
+    let result = (|| -> Result<()> {
+        let mut target = rusqlite::Connection::open(&temporary)?;
+        {
+            let backup = rusqlite::backup::Backup::new(&source, &mut target)?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                if backup.step(128)? == rusqlite::backup::StepResult::Done {
+                    break;
+                }
+                if std::time::Instant::now() > deadline {
+                    return Err(ServiceError(
+                        ErrorCode::DatabaseError,
+                        "迁移前数据库安全快照超时。",
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        target.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        drop(target);
+        // This is a preservation copy, not an imported database. Validate its
+        // physical integrity without attempting domain conversion first: even a
+        // conversion failure must leave the original-version snapshot available.
+        {
+            let snapshot = rusqlite::Connection::open_with_flags(
+                &temporary,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            snapshot.pragma_update(None, "trusted_schema", false)?;
+            let integrity: String =
+                snapshot.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+            if integrity != "ok"
+                || snapshot
+                    .prepare("PRAGMA foreign_key_check")?
+                    .query([])?
+                    .next()?
+                    .is_some()
+            {
+                return Err(ServiceError(
+                    ErrorCode::DatabaseError,
+                    "迁移前数据库安全快照校验失败。",
+                ));
+            }
+        }
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&temporary)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| permission("迁移前数据库安全快照无法同步。"))?;
+        if destination.exists() {
+            return Err(permission("迁移前数据库安全快照目标已存在。"));
+        }
+        std::fs::rename(&temporary, &destination)
+            .map_err(|_| permission("迁移前数据库安全快照无法发布。"))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
 }
 
 /// Return a Chinese display label for a scraped source tag.
@@ -249,6 +380,7 @@ pub struct Backend {
     pub metadata_search_cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub scans: Arc<scanner::ScanManager>,
     pub data_directory: PathBuf,
+    pub assets: asset_store::AssetStore,
     pub launch_lock: Arc<Mutex<()>>,
     pub bangumi_lock: Arc<Mutex<()>>,
     pub translation_lock: Arc<Mutex<()>>,
@@ -263,6 +395,7 @@ pub struct Backend {
     pub nextmoe_token: Arc<Mutex<Option<nextmoe_account::Credential>>>,
     pub vndb_lock: Arc<Mutex<()>>,
     pub account_sync_lock: Arc<Mutex<()>>,
+    pub cloud_sync: Arc<cloud_sync::Manager>,
     pub cover_lock: Arc<Mutex<()>>,
     pub screenshot_lock: Arc<Mutex<()>>,
     pub saves: Arc<Mutex<saves::types::SaveManager>>,
@@ -408,7 +541,20 @@ impl Backend {
                 "无法锁定便携数据目录，请检查目录权限与文件系统支持。",
             ),
         })?;
-        let mut db = Database::open(data_directory.join("galgame-manager.sqlite3"))?;
+        let database_path = data_directory.join("galgame-manager.sqlite3");
+        snapshot_before_migration(&data_directory, &database_path)?;
+        let mut db = Database::open(database_path).map_err(|error| {
+            let diagnostic = format!(
+                "NekoBox {}\nDatabase open/migration failed. Keep the original database and database-backups.\n{}\n",
+                env!("CARGO_PKG_VERSION"), error,
+            );
+            if std::fs::write(data_directory.join("database-open-error.log"), diagnostic).is_ok() {
+                ServiceError(ErrorCode::DatabaseError,
+                    "数据库打开或升级失败，详情见数据目录中的 database-open-error.log。请保留原数据库。")
+            } else {
+                error.into()
+            }
+        })?;
         let title_language = db
             .setting::<app_settings::Settings>(app_settings::KEY)?
             .unwrap_or_default()
@@ -418,10 +564,13 @@ impl Backend {
         translation::pin_existing_endpoint(&data_directory, &db)?;
         transfer::apply_pending(&mut db, &data_directory)?;
         db.recover_interrupted()?;
-        let backend = Self {
+        let cloud_sync = cloud_sync::Manager::load(&db)?;
+        let assets = asset_store::AssetStore::new(&data_directory)?;
+        let mut backend = Self {
             db: Arc::new(Mutex::new(db)),
             scans: Arc::new(scanner::ScanManager::default()),
             data_directory,
+            assets,
             launch_lock: Arc::new(Mutex::new(())),
             bangumi_lock: Arc::new(Mutex::new(())),
             translation_lock: Arc::new(Mutex::new(())),
@@ -436,6 +585,7 @@ impl Backend {
             nextmoe_token: Arc::new(Mutex::new(None)),
             vndb_lock: Arc::new(Mutex::new(())),
             account_sync_lock: Arc::new(Mutex::new(())),
+            cloud_sync: Arc::new(cloud_sync),
             cover_lock: Arc::new(Mutex::new(())),
             screenshot_lock: Arc::new(Mutex::new(())),
             saves: Arc::new(Mutex::new(saves::types::SaveManager::default())),
@@ -460,6 +610,12 @@ impl Backend {
         backend.recover_cloud_saves()?;
         backend.recover_save_restore()?;
         application_backup::recover(&backend)?;
+        // Recovery may roll the database back to a safety snapshot. Reload
+        // scope-bound status after the final database image is in place.
+        backend.cloud_sync = Arc::new({
+            let database = backend.database()?;
+            cloud_sync::Manager::load(&database)?
+        });
         #[cfg(not(test))]
         network::configure(app_settings::get(&backend)?);
         Ok(backend)
@@ -510,6 +666,197 @@ mod instance_tests {
         let backend = Backend::open(directory.clone()).unwrap();
         assert!(backend.status().is_ok());
         drop(backend);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migration_snapshot_covers_databases_without_migration_history() {
+        let directory = std::env::temp_dir().join(format!("nekobox-migration-snapshot-{}", id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let backend = Backend::open(directory.clone()).unwrap();
+        drop(backend);
+        let database = directory.join("galgame-manager.sqlite3");
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .execute_batch("DROP TABLE schema_migrations")
+            .unwrap();
+
+        snapshot_before_migration(&directory, &database).unwrap();
+
+        let snapshots = std::fs::read_dir(directory.join("database-backups"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(snapshots.len(), 1);
+        let expected_prefix = format!(
+            "before-migration-v0-to-v{}-",
+            crate::database::SCHEMA_VERSION
+        );
+        assert!(snapshots[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(expected_prefix.as_str()));
+        let snapshot = rusqlite::Connection::open_with_flags(
+            &snapshots[0],
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        assert_eq!(
+            snapshot
+                .query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        assert!(snapshot
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query([])
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_none());
+        drop(snapshot);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    fn old_schema_fixture(label: &str) -> (PathBuf, rusqlite::Connection) {
+        let directory = std::env::temp_dir().join(format!("nekobox-upgrade-{label}-{}", id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("galgame-manager.sqlite3");
+        let mut db = Database::open(&path).unwrap();
+        db.rollback_empty(2).unwrap();
+        drop(db);
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO games(id,title,status) VALUES('old-game','Old game','completed')",
+                [],
+            )
+            .unwrap();
+        (directory, connection)
+    }
+
+    #[test]
+    fn old_schema_upgrade_handles_status_smart_collection() {
+        let (directory, connection) = old_schema_fixture("smart");
+        let query = serde_json::json!({"page":1,"page_size":20,"search":"",
+            "statuses":["completed"],"sources":[],"tag_ids":[],"favorite":null,
+            "collection_id":null,"sort":"added_at","direction":"desc"});
+        connection
+            .execute(
+                "INSERT INTO smart_filters(id,name,query_json) VALUES('smart','Completed',?1)",
+                [query.to_string()],
+            )
+            .unwrap();
+        connection.execute("INSERT INTO collections(id,name,kind,smart_filter_id) VALUES('collection','Completed','smart','smart')", []).unwrap();
+        drop(connection);
+        let verified =
+            Database::verified_snapshot(&directory.join("galgame-manager.sqlite3")).unwrap();
+        assert_eq!(
+            verified
+                .get_collection("collection")
+                .unwrap()
+                .summary
+                .game_count,
+            1
+        );
+        drop(verified);
+        let backend = Backend::open(directory.clone()).unwrap();
+        assert_eq!(
+            backend
+                .database()
+                .unwrap()
+                .get_collection("collection")
+                .unwrap()
+                .summary
+                .game_count,
+            1
+        );
+        drop(backend);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn old_schema_upgrade_preserves_deleted_game_policy_settings() {
+        let (directory, connection) = old_schema_fixture("deleted");
+        // Released versions removed metadata.locked but left these settings
+        // behind after deleting a game.
+        connection.execute("INSERT INTO settings(id,key,value_json) VALUES('orphan-policy','metadata.priority.deleted-game','[\"vndb\"]')", []).unwrap();
+        drop(connection);
+        let backend = Backend::open(directory.clone()).unwrap();
+        let archived: Vec<String> = backend
+            .database()
+            .unwrap()
+            .setting("legacy.orphaned.v4.orphan-policy.metadata.priority.deleted-game")
+            .unwrap()
+            .unwrap();
+        assert_eq!(archived, vec!["vndb"]);
+        assert_eq!(
+            backend
+                .database()
+                .unwrap()
+                .get_game("old-game")
+                .unwrap()
+                .summary
+                .title,
+            "Old game"
+        );
+        drop(backend);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+    #[test]
+    fn old_schema_upgrade_failure_keeps_original_snapshot_and_diagnostic() {
+        let (directory, connection) = old_schema_fixture("failure");
+        connection.execute("INSERT INTO settings(id,key,value_json) VALUES('bad-policy','metadata.priority.old-game','{}')", []).unwrap();
+        // If an unrelated legacy row is archived before the invalid row fails,
+        // the whole migration must roll back, including that archival rename.
+        connection.execute("INSERT INTO settings(id,key,value_json) VALUES('orphan-policy','metadata.priority.deleted-game','[]')", []).unwrap();
+        drop(connection);
+        let error = Backend::open(directory.clone()).err().unwrap();
+        assert!(error.1.contains("database-open-error.log"));
+        let diagnostic =
+            std::fs::read_to_string(directory.join("database-open-error.log")).unwrap();
+        assert!(
+            diagnostic.contains("metadata.priority.old-game"),
+            "{diagnostic}"
+        );
+        let snapshots = std::fs::read_dir(directory.join("database-backups"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(snapshots.len(), 1);
+        for path in [
+            directory.join("galgame-manager.sqlite3"),
+            snapshots[0].clone(),
+        ] {
+            let db = rusqlite::Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            assert_eq!(
+                db.query_row("SELECT max(version) FROM schema_migrations", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                2
+            );
+            assert_eq!(
+                db.query_row("SELECT count(*) FROM games WHERE id='old-game'", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM settings WHERE key='metadata.priority.deleted-game'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

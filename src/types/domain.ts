@@ -120,6 +120,12 @@ export interface GameFilters {
   multiple_installations?: boolean | null;
   metadata_incomplete?: boolean | null;
 }
+export type CustomFieldFilterOperator = 'equals' | 'is_set' | 'is_unset';
+export interface CustomFieldFilter {
+  definition_id: string;
+  operator: CustomFieldFilterOperator;
+  value?: unknown;
+}
 export interface GameQuery {
   page: number;
   page_size: number;
@@ -132,6 +138,7 @@ export interface GameQuery {
   sort: 'title' | 'added_at' | 'last_played_at' | 'playtime';
   direction: 'asc' | 'desc';
   filters?: GameFilters;
+  custom_field_filters?: CustomFieldFilter[];
 }
 export interface Paginated<T> {
   items: T[];

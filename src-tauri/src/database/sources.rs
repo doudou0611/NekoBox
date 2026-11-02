@@ -1,4 +1,10 @@
-use super::Database;
+use super::{
+    external_ids::{
+        confirm_with_connection, entity_type_for_provider, retain_only_external_id_with_connection,
+        ExternalEntity, IdentityOrigin,
+    },
+    Database,
+};
 use crate::{
     backend::{self, types::BindSourceRequest, Result},
     domain::models::ExternalSource,
@@ -18,16 +24,26 @@ impl Database {
     ) -> Result<Vec<ExternalSource>> {
         self.get_game(&request.game_id)?;
         self.ensure_metadata_unlocked(&request.game_id)?;
-        match request.provider.as_str() {
+        let provider = request.provider.trim().to_ascii_lowercase();
+        let steam_install = if provider == "steam" {
+            let install_id = request
+                .install_id
+                .as_ref()
+                .ok_or_else(|| backend::invalid("请选择要绑定的安装版本。"))?;
+            let install = self.installation(install_id)?;
+            if install.game_id != request.game_id {
+                return Err(backend::invalid("安装版本不属于该作品。"));
+            }
+            Some((install_id.clone(), install))
+        } else {
+            None
+        };
+        let transaction = self.connection.transaction()?;
+        match provider.as_str() {
             "steam" => {
-                let id = request
-                    .install_id
+                let (id, _) = steam_install
                     .as_ref()
                     .ok_or_else(|| backend::invalid("请选择要绑定的安装版本。"))?;
-                let install = self.installation(id)?;
-                if install.game_id != request.game_id {
-                    return Err(backend::invalid("安装版本不属于该作品。"));
-                }
                 let value = request.value.trim();
                 let app_id = if value.is_empty() {
                     None
@@ -41,171 +57,226 @@ impl Database {
                 if app_id.is_some_and(|id| id <= 0) {
                     return Err(backend::invalid("Steam AppID 必须是正整数。"));
                 }
-                self.connection.execute(
-                    "UPDATE game_installations SET steam_app_id=?1,updated_at=?2 WHERE id=?3",
-                    params![app_id, backend::now(), id],
+                if let Some(app_id) = app_id {
+                    transaction.execute(
+                        "UPDATE game_installations
+                         SET steam_app_id=?1,updated_at=?2
+                         WHERE id=?3",
+                        params![app_id, backend::now(), id],
+                    )?;
+                    // The identity row is game-scoped. Clear stale per-install
+                    // projections so an old AppID cannot outlive an explicit rebind.
+                    transaction.execute(
+                        "UPDATE game_installations
+                         SET steam_app_id=NULL
+                         WHERE game_id=?1 AND id<>?2 AND steam_app_id IS NOT NULL",
+                        params![request.game_id, id],
+                    )?;
+                } else {
+                    // An explicit unbind applies to the game-level source and
+                    // must clear every installation projection, not only the
+                    // installation selected in the request.
+                    transaction.execute(
+                        "UPDATE game_installations
+                         SET steam_app_id=NULL
+                         WHERE game_id=?1 AND steam_app_id IS NOT NULL",
+                        [&request.game_id],
+                    )?;
+                }
+                let external_id = app_id.map(|id| id.to_string());
+                retain_only_external_id_with_connection(
+                    &transaction,
+                    &request.game_id,
+                    "steam",
+                    ExternalEntity::StoreApp,
+                    external_id.as_deref(),
                 )?;
+                if let Some(external_id) = external_id {
+                    confirm_with_connection(
+                        &transaction,
+                        &request.game_id,
+                        "steam",
+                        ExternalEntity::StoreApp,
+                        &external_id,
+                        IdentityOrigin::Manual,
+                        Some(&format!(
+                            "https://store.steampowered.com/app/{external_id}/"
+                        )),
+                    )?;
+                }
             }
             "dlsite" => {
                 let value = request.value.trim();
-                if value.is_empty() {
-                    self.connection.execute("DELETE FROM metadata_records WHERE game_id=? AND provider='dlsite' AND field_name='official_product'", [&request.game_id])?;
+                let remote_id =
+                    if value.is_empty() {
+                        None
+                    } else {
+                        Some(dlsite_product_id(value).ok_or_else(|| {
+                            backend::invalid("请粘贴 DLsite 官方商品 HTTPS 地址。")
+                        })?)
+                    };
+                retain_only_external_id_with_connection(
+                    &transaction,
+                    &request.game_id,
+                    "dlsite",
+                    ExternalEntity::Release,
+                    remote_id.as_deref(),
+                )?;
+                if let Some(remote_id) = remote_id.as_deref() {
+                    confirm_with_connection(
+                        &transaction,
+                        &request.game_id,
+                        "dlsite",
+                        ExternalEntity::Release,
+                        remote_id,
+                        IdentityOrigin::Manual,
+                        Some(value),
+                    )?;
+                    // Keep legacy metadata as a read/export projection, while the
+                    // identity table remains the source of truth for bindings.
+                    transaction.execute(
+                        "UPDATE metadata_records
+                         SET remote_id=?1,source_url=?2
+                         WHERE game_id=?3 AND provider='dlsite'",
+                        params![remote_id, value, request.game_id],
+                    )?;
+                    transaction.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url,is_user_edited) VALUES(?1,?2,'dlsite',?3,'official_product',?4,?5,1) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET remote_id=excluded.remote_id,value_json=excluded.value_json,source_url=excluded.source_url,is_user_edited=1",params![backend::id(),request.game_id,remote_id,serde_json::to_string(value).map_err(|_| backend::invalid("链接无效。"))?,value])?;
                 } else {
-                    let remote_id = dlsite_product_id(value)
-                        .ok_or_else(|| backend::invalid("请粘贴 DLsite 官方商品 HTTPS 地址。"))?;
-                    self.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url,is_user_edited) VALUES(?1,?2,'dlsite',?3,'official_product',?4,?5,1) ON CONFLICT(game_id,provider,field_name) DO UPDATE SET remote_id=excluded.remote_id,value_json=excluded.value_json,source_url=excluded.source_url,is_user_edited=1",params![backend::id(),request.game_id,remote_id,serde_json::to_string(value).map_err(|_| backend::invalid("链接无效。"))?,value])?;
+                    transaction.execute("DELETE FROM metadata_records WHERE game_id=? AND provider='dlsite' AND field_name='official_product'", [&request.game_id])?;
+                    // Cached field values may remain useful, but a restored
+                    // snapshot must not derive a new live source from them.
+                    transaction.execute(
+                        "UPDATE metadata_records
+                         SET remote_id=NULL,source_url=NULL
+                         WHERE game_id=? AND provider='dlsite'",
+                        [&request.game_id],
+                    )?;
                 }
             }
             _ => return Err(backend::invalid("仅支持 Steam 和 DLsite 人工来源绑定。")),
         }
+        transaction.commit()?;
         self.list_external_sources(&request.game_id)
     }
 
     pub fn list_external_sources(&self, game_id: &str) -> Result<Vec<ExternalSource>> {
         self.get_game(game_id)?;
         let mut items = Vec::new();
-        let mut installations = self.connection.prepare(
-            "SELECT steam_app_id FROM game_installations WHERE game_id=? AND steam_app_id IS NOT NULL ORDER BY created_at,id",
+        let mut identities = self.connection.prepare(
+            "SELECT provider,entity_type,external_id,source_url
+             FROM game_external_ids
+             WHERE game_id=?1 AND binding_status='confirmed'
+             ORDER BY provider,entity_type,external_id",
         )?;
-        for app_id in installations.query_map([game_id], |row| row.get::<_, Option<i64>>(0))? {
-            if let Some(app_id) = app_id?.filter(|id| *id > 0) {
-                push_unique(
-                    &mut items,
-                    ExternalSource {
-                        kind: "steam".into(),
-                        label: "Steam 官方商店".into(),
-                        provider: "steam".into(),
-                        url: format!("https://store.steampowered.com/app/{app_id}/"),
-                        remote_id: Some(app_id.to_string()),
-                        official: true,
-                    },
-                );
-            }
-        }
-        let mut metadata = self.connection.prepare(
-            "SELECT provider,remote_id,source_url FROM metadata_records WHERE game_id=? AND remote_id IS NOT NULL ORDER BY provider,field_name",
-        )?;
-        for row in metadata.query_map([game_id], |row| {
+        for row in identities.query_map([game_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })? {
-            let (provider, remote_id, source_url) = row?;
-            let Some(remote_id) = remote_id.filter(|id| !id.trim().is_empty()) else {
+            let (provider, entity_type, remote_id, source_url) = row?;
+            if entity_type != entity_type_for_provider(&provider).as_str() {
                 continue;
-            };
-            match provider.as_str() {
-                "kun" => {
-                    if !remote_id.is_empty()
-                        && remote_id.len() <= 20
-                        && remote_id.bytes().all(|c| c.is_ascii_digit())
-                        && remote_id.bytes().any(|c| c != b'0')
-                    {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "kun".into(),
-                                label: "鲲 Galgame 作品页".into(),
-                                provider,
-                                url: format!("https://www.kungal.com/galgame/{remote_id}"),
-                                remote_id: Some(remote_id),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                "ymgal" => {
-                    if remote_id.parse::<u64>().is_ok_and(|id| id > 0) {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "ymgal".into(),
-                                label: "月幕 Galgame 作品页".into(),
-                                provider,
-                                url: format!("https://www.ymgal.games/ga{remote_id}"),
-                                remote_id: Some(remote_id),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                "vndb" => {
-                    let id = remote_id.trim();
-                    if id
-                        .strip_prefix('v')
-                        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-                    {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "vndb".into(),
-                                label: "VNDB 作品页".into(),
-                                provider,
-                                url: format!("https://vndb.org/{id}"),
-                                remote_id: Some(id.into()),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                "bangumi" => {
-                    let id = remote_id.trim();
-                    if id.chars().all(|c| c.is_ascii_digit()) {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "bangumi".into(),
-                                label: "Bangumi 作品页".into(),
-                                provider,
-                                url: format!("https://bgm.tv/subject/{id}"),
-                                remote_id: Some(id.into()),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                "hikarinagi" => {
-                    let id = remote_id.trim();
-                    if !id.is_empty()
-                        && id.len() <= 20
-                        && id.bytes().all(|byte| byte.is_ascii_digit())
-                        && id.bytes().any(|byte| byte != b'0')
-                    {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "hikarinagi".into(),
-                                label: "Hikarinagi 作品页".into(),
-                                provider,
-                                url: format!("https://www.hikarinagi.org/galgames/{id}"),
-                                remote_id: Some(id.into()),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                "dlsite" => {
-                    if let Some(url) = source_url.filter(|url| is_dlsite_url(url)) {
-                        push_unique(
-                            &mut items,
-                            ExternalSource {
-                                kind: "dlsite".into(),
-                                label: "DLsite 官方商品".into(),
-                                provider,
-                                url,
-                                remote_id: Some(remote_id),
-                                official: true,
-                            },
-                        );
-                    }
-                }
-                _ => {}
+            }
+            if let Some(source) = external_source(&provider, &remote_id, source_url.as_deref()) {
+                push_unique(&mut items, source);
             }
         }
         Ok(items)
     }
+}
+
+fn external_source(
+    provider: &str,
+    remote_id: &str,
+    source_url: Option<&str>,
+) -> Option<ExternalSource> {
+    let id = remote_id.trim();
+    let positive_numeric = || {
+        id.parse::<u64>()
+            .ok()
+            .filter(|value| *value > 0)
+            .map(|_| ())
+    };
+    let (kind, label, url) = match provider {
+        "steam" => {
+            positive_numeric()?;
+            (
+                "steam",
+                "Steam 官方商店",
+                format!("https://store.steampowered.com/app/{id}/"),
+            )
+        }
+        "kun" => {
+            if id.len() > 20
+                || !id.bytes().all(|byte| byte.is_ascii_digit())
+                || !id.bytes().any(|byte| byte != b'0')
+            {
+                return None;
+            }
+            (
+                "kun",
+                "鲲 Galgame 作品页",
+                format!("https://www.kungal.com/galgame/{id}"),
+            )
+        }
+        "ymgal" => {
+            positive_numeric()?;
+            (
+                "ymgal",
+                "月幕 Galgame 作品页",
+                format!("https://www.ymgal.games/ga{id}"),
+            )
+        }
+        "vndb" => {
+            let number = id.strip_prefix('v')?;
+            if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            ("vndb", "VNDB 作品页", format!("https://vndb.org/{id}"))
+        }
+        "bangumi" => {
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            (
+                "bangumi",
+                "Bangumi 作品页",
+                format!("https://bgm.tv/subject/{id}"),
+            )
+        }
+        "hikarinagi" => {
+            if id.len() > 20
+                || !id.bytes().all(|byte| byte.is_ascii_digit())
+                || !id.bytes().any(|byte| byte != b'0')
+            {
+                return None;
+            }
+            (
+                "hikarinagi",
+                "Hikarinagi 作品页",
+                format!("https://www.hikarinagi.org/galgames/{id}"),
+            )
+        }
+        "dlsite" => {
+            let url = source_url?;
+            if dlsite_product_id(url).as_deref() != Some(id) {
+                return None;
+            }
+            ("dlsite", "DLsite 官方商品", url.to_owned())
+        }
+        _ => return None,
+    };
+    Some(ExternalSource {
+        kind: kind.into(),
+        label: label.into(),
+        provider: provider.into(),
+        url,
+        remote_id: Some(id.into()),
+        official: true,
+    })
 }
 
 fn dlsite_product_id(value: &str) -> Option<String> {
@@ -233,14 +304,15 @@ fn dlsite_product_id(value: &str) -> Option<String> {
     }
     Some(id.to_owned())
 }
-fn is_dlsite_url(value: &str) -> bool {
-    dlsite_product_id(value).is_some()
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{backend, domain::protocol::InstallSource};
+    use crate::{
+        backend,
+        database::external_ids::{ExternalEntity, IdentityResolution},
+        domain::protocol::InstallSource,
+    };
 
     #[test]
     fn dlsite_urls_reject_credentials_redirect_hosts_and_non_products() {
@@ -251,11 +323,13 @@ mod tests {
             "https://www.dlsite.com/",
             "https://www.dlsite.com/maniax/work/=/product_id/RJ.html",
         ] {
-            assert!(!is_dlsite_url(invalid));
+            assert!(dlsite_product_id(invalid).is_none());
         }
-        assert!(is_dlsite_url(
-            "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html"
-        ));
+        assert_eq!(
+            dlsite_product_id("https://www.dlsite.com/maniax/work/=/product_id/RJ123.html")
+                .as_deref(),
+            Some("RJ123")
+        );
     }
     #[test]
     fn binding_validates_ownership_and_preserves_launch_configuration() {
@@ -286,19 +360,100 @@ mod tests {
             Some("123")
         );
         assert!(db.installation(&install).unwrap().executable_path.is_none());
+        db.connection
+            .execute(
+                "INSERT INTO game_installations(
+                    id,game_id,absolute_path,folder_name,steam_app_id
+                 ) VALUES('second',?, '/fixture/second','second',789)",
+                [&game],
+            )
+            .unwrap();
         request.value = "-1".into();
         assert!(db.bind_external_source(&request).is_err());
         assert_eq!(
             db.installation(&install).unwrap().steam_app_id.as_deref(),
             Some("123")
         );
+        request.value = "456".into();
+        assert_eq!(
+            db.bind_external_source(&request).unwrap()[0]
+                .remote_id
+                .as_deref(),
+            Some("456")
+        );
+        assert_eq!(
+            db.installation(&install).unwrap().steam_app_id.as_deref(),
+            Some("456")
+        );
+        let second_app_id: Option<i64> = db
+            .connection
+            .query_row(
+                "SELECT steam_app_id FROM game_installations WHERE id='second'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(second_app_id.is_none());
         request.value.clear();
         assert!(db.bind_external_source(&request).unwrap().is_empty());
+        assert!(db.installation(&install).unwrap().steam_app_id.is_none());
+        assert_eq!(
+            db.resolve_external_id("steam", ExternalEntity::StoreApp, "123")
+                .unwrap(),
+            IdentityResolution::Unbound
+        );
+        assert_eq!(
+            db.resolve_external_id("steam", ExternalEntity::StoreApp, "456")
+                .unwrap(),
+            IdentityResolution::Unbound
+        );
         request.provider = "dlsite".into();
         request.value = "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html".into();
         assert_eq!(db.bind_external_source(&request).unwrap()[0].kind, "dlsite");
+        assert_eq!(
+            db.resolve_external_id("dlsite", ExternalEntity::Release, "RJ123")
+                .unwrap(),
+            IdentityResolution::Confirmed(game.clone())
+        );
+        request.value = "https://www.dlsite.com/maniax/work/=/product_id/RJ456.html".into();
+        assert_eq!(
+            db.bind_external_source(&request).unwrap()[0]
+                .remote_id
+                .as_deref(),
+            Some("RJ456")
+        );
+        assert_eq!(
+            db.resolve_external_id("dlsite", ExternalEntity::Release, "RJ123")
+                .unwrap(),
+            IdentityResolution::Unbound
+        );
+        let projected_id: String = db
+            .connection
+            .query_row(
+                "SELECT remote_id FROM metadata_records
+                 WHERE game_id=? AND provider='dlsite' AND field_name='official_product'",
+                [&game],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(projected_id, "RJ456");
         request.value.clear();
         assert!(db.bind_external_source(&request).unwrap().is_empty());
+        assert_eq!(
+            db.resolve_external_id("dlsite", ExternalEntity::Release, "RJ456")
+                .unwrap(),
+            IdentityResolution::Unbound
+        );
+        let live_remote_ids: i64 = db
+            .connection
+            .query_row(
+                "SELECT count(*) FROM metadata_records
+                 WHERE game_id=? AND provider='dlsite' AND remote_id IS NOT NULL",
+                [&game],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(live_remote_ids, 0);
     }
     #[test]
     fn derives_only_official_sources() {
@@ -327,6 +482,18 @@ mod tests {
         db.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url) VALUES('v',?,'vndb','v123','title','\"作品\"','https://vndb.org/v123')", [&game]).unwrap();
         db.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url) VALUES('b',?,'bangumi','123','cover_url','\"封面\"','https://bgm.tv/subject/123')", [&game]).unwrap();
         db.connection.execute("INSERT INTO metadata_records(id,game_id,provider,remote_id,field_name,value_json,source_url) VALUES('d',?,'dlsite','RJ0001','title','\"商品\"','https://example.invalid/RJ0001')", [&game]).unwrap();
+        db.backfill_legacy_external_links().unwrap();
+        // The identity rows remain authoritative even if compatibility fields
+        // are cleared by an old consumer.
+        db.connection
+            .execute(
+                "UPDATE game_installations SET steam_app_id=NULL WHERE id=?",
+                [&install],
+            )
+            .unwrap();
+        db.connection
+            .execute("DELETE FROM metadata_records WHERE game_id=?", [&game])
+            .unwrap();
         let items = db.list_external_sources(&game).unwrap();
         assert_eq!(items.len(), 3);
         assert!(items.iter().any(|item| item.kind == "steam"));

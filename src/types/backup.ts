@@ -19,18 +19,48 @@ export const BACKUP_CATEGORIES = [
   },
   {
     value: 'settings',
-    label: '偏好与字体',
-    description: '偏好、来源和启动配置',
+    label: '便携偏好',
+    description: '界面、来源与便携设置',
   },
   {
-    value: 'screenshots',
-    label: '截图附件',
-    description: '原图随包保存，可独立恢复',
+    value: 'identity',
+    label: '作品身份',
+    description: '跨来源稳定标识与商店归属',
+  },
+  {
+    value: 'domain_state',
+    label: '资料与游玩状态',
+    description: '个人状态、覆盖策略与时长修正',
+  },
+  {
+    value: 'custom_fields',
+    label: '自定义字段',
+    description: '字段定义与作品取值',
+  },
+  {
+    value: 'assets',
+    label: '受管资源',
+    description: '内容寻址资源登记与完整性信息',
   },
 ] as const;
 // Older standard packages may also contain save data; keep their restore scope visible.
 export const RESTORE_CATEGORIES = [
   ...BACKUP_CATEGORIES,
+  {
+    value: 'device_config',
+    label: '本机安装配置',
+    description: '设备路径、启动参数与默认版本',
+  },
+  {
+    value: 'fonts',
+    label: '自定义字体',
+    description: '完整备份中包含字体文件',
+  },
+  {
+    value: 'screenshots',
+    label: '截图原图',
+    description: '完整备份中包含所有受管截图',
+  },
   {
     value: 'save_archives',
     label: '旧版存档快照',
@@ -42,6 +72,7 @@ export const RESTORE_CATEGORIES = [
     description: '需要逐项确认恢复目录',
   },
 ] as const;
+export type BackupMode = 'library_export' | 'full_backup';
 export interface BackupConfig {
   categories: string[];
   directory: string;
@@ -52,7 +83,9 @@ export interface BackupConfig {
   on_game_exit: boolean;
   interval_minutes: number;
   retention: number;
+  max_archive_gib: number;
   upload_local: boolean;
+  mode: BackupMode;
   webdav_url: string;
   webdav_directory: string;
   webdav_username: string;
@@ -73,6 +106,9 @@ export interface ApplicationBackup {
   sha256: string;
   categories: string[];
   encrypted: boolean;
+  mode: BackupMode;
+  file_count: number;
+  total_bytes: number;
 }
 export interface BackupStatus {
   running: boolean;
@@ -92,6 +128,11 @@ export interface ApplicationRestorePreview {
   attachment_count: number;
   size_bytes: number;
   save_paths: Record<string, string>;
+  mode: BackupMode;
+  complete: boolean;
+  missing_items: string[];
+  file_count: number;
+  total_bytes: number;
 }
 export interface MetadataRefreshItem {
   game_id: string;

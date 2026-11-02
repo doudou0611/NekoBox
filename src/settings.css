@@ -44,8 +44,8 @@ body:has(.settings-page),
   border-radius: var(--radius-lg);
   background: var(--dialog-surface);
   background-clip: padding-box;
-  backdrop-filter: blur(var(--panel-blur));
   -webkit-backdrop-filter: blur(var(--panel-blur));
+  backdrop-filter: blur(var(--panel-blur));
   box-shadow:
     inset 0 1px 0 var(--dialog-highlight),
     var(--shadow-subtle);
@@ -91,8 +91,8 @@ body:has(.settings-page),
 }
 :root[data-global-glass='off'] .settings-v1-nav {
   background: var(--surface);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .settings-chapter {
   padding-top: 48px;

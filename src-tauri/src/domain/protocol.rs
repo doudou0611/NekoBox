@@ -56,16 +56,17 @@ pub enum TaskStatus {
     Failed,
 }
 
-pub const EVENTS: [(&str, &str); 6] = [
+pub const EVENTS: [(&str, &str); 7] = [
     ("scan_progress", "scan:progress"),
     ("metadata_progress", "metadata:progress"),
     ("session_started", "playtime:session-started"),
     ("session_ended", "playtime:session-ended"),
     ("backup_created", "save:backup-created"),
     ("download_progress", "download:progress"),
+    ("cloud_sync_completed", "cloud_sync:completed"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 160] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 174] = [
     "add_play_session",
     "preview_relocation",
     "confirm_relocation",
@@ -98,10 +99,24 @@ pub const IMPLEMENTED_COMMANDS: [&str; 160] = [
     "confirm_application_restore",
     "cancel_application_restore",
     "get_application_backup_status",
+    "list_custom_fields",
+    "create_custom_field",
+    "update_custom_field",
+    "reorder_custom_fields",
+    "preview_delete_custom_field",
+    "delete_custom_field",
+    "set_custom_field_value",
+    "clear_custom_field_value",
     "test_webdav",
     "list_webdav_backups",
     "upload_webdav_backup",
     "download_webdav_backup",
+    "get_cloud_sync_config",
+    "save_cloud_sync_config",
+    "test_cloud_sync",
+    "sync_library",
+    "get_cloud_sync_status",
+    "disconnect_cloud_sync",
     "get_app_settings",
     "list_fonts",
     "import_font",

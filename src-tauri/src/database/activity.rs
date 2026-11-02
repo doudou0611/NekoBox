@@ -114,7 +114,7 @@ impl Database {
             ..Default::default()
         };
         let (played, completed) = tx.query_row(
-            &format!("SELECT count(*),coalesce(sum(status='completed'),0) FROM (SELECT g.id,g.status FROM play_sessions p JOIN games g ON g.id=p.game_id WHERE {filter} GROUP BY g.id HAVING sum(p.duration_seconds)>0)"),
+            &format!("SELECT count(*),coalesce(sum(status='completed'),0) FROM (SELECT g.id,COALESCE(s.status,'not_started') AS status FROM play_sessions p JOIN games g ON g.id=p.game_id LEFT JOIN game_player_state s ON s.game_id=g.id WHERE {filter} GROUP BY g.id HAVING sum(p.duration_seconds)>0)"),
             params![as_of, from, to],
             |r| Ok((unsigned(r, 0)?, unsigned(r, 1)?)),
         )?;
