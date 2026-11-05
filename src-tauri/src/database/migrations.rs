@@ -2,8 +2,8 @@ use super::{DatabaseError, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
-pub const SCHEMA_VERSION: u32 = 7;
-pub const DOMAIN_TABLES: [&str; 27] = [
+pub const SCHEMA_VERSION: u32 = 8;
+pub const DOMAIN_TABLES: [&str; 30] = [
     "games",
     "game_installations",
     "game_external_ids",
@@ -31,6 +31,9 @@ pub const DOMAIN_TABLES: [&str; 27] = [
     "custom_field_definitions",
     "game_custom_field_values",
     "assets",
+    "supplemental_snapshots",
+    "game_supplemental_links",
+    "supplemental_media_refs",
 ];
 
 #[derive(Clone, Copy)]
@@ -83,6 +86,12 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         name: "player_state_authority",
         up: include_str!("../../migrations/0007_player_state_authority.up.sql"),
         down: include_str!("../../migrations/0007_player_state_authority.down.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "supplemental_data",
+        up: include_str!("../../migrations/0008_supplemental_data.up.sql"),
+        down: include_str!("../../migrations/0008_supplemental_data.down.sql"),
     },
 ];
 

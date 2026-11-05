@@ -196,8 +196,10 @@ async function openRestore(path?: string) {
   if (!value) {
     const chosen = await open({
       multiple: false,
-      title: '选择软件备份包',
-      filters: [{ name: 'NekoBox 备份', extensions: ['gmbak'] }],
+      title: '选择 Windows / iOS 通用备份包',
+      filters: [
+        { name: 'NekoBox 备份（Windows / iOS）', extensions: ['gmbak'] },
+      ],
     });
     if (typeof chosen !== 'string') return;
     value = chosen;
@@ -305,7 +307,10 @@ async function download(file_name: string) {
         <div class="export-heading">
           <span class="export-eyebrow">你的游戏库 · 随时珍藏</span>
           <h4>选择适合用途的导出方式</h4>
-          <p>库数据可以分享迁移，完整备份用于重装与故障恢复。</p>
+          <p>
+            游戏库 .gmbak 可在 Windows 与 iOS 间迁移，也可直接导入 iOS
+            导出的通用备份。完整备份用于重装与故障恢复。
+          </p>
         </div>
         <span class="export-format">.gmbak</span>
       </div>

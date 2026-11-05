@@ -7,6 +7,7 @@ export default [
   {
     ignores: [
       'dist/**',
+      'crates/**/target/**',
       'node_modules/**',
       '.tools/**',
       'src-tauri/target/**',

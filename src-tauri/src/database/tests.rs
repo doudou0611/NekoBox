@@ -70,7 +70,7 @@ fn exists(connection: &Connection, table: &str) -> bool {
 }
 
 #[test]
-fn fresh_database_has_twenty_seven_empty_domain_tables_and_verified_history() {
+fn fresh_database_has_thirty_empty_domain_tables_and_verified_history() {
     let database = Database::in_memory().unwrap();
     assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
     for table in DOMAIN_TABLES {
@@ -85,7 +85,7 @@ fn fresh_database_has_twenty_seven_empty_domain_tables_and_verified_history() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(total, 28);
+    assert_eq!(total, 31);
     let (stored, timestamp): (String, String) = database
         .connection
         .query_row(
@@ -681,7 +681,7 @@ fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
     assert_eq!(
         database.rollback_empty(0).unwrap(),
         MigrationReport {
-            changed_versions: vec![7, 6, 5, 4, 3, 2, 1],
+            changed_versions: vec![8, 7, 6, 5, 4, 3, 2, 1],
             current_version: 0
         }
     );
@@ -696,7 +696,7 @@ fn empty_rollback_removes_domain_tables_then_reapplication_is_clean() {
         .is_empty());
     assert_eq!(
         database.migrate().unwrap().changed_versions,
-        vec![1, 2, 3, 4, 5, 6, 7]
+        vec![1, 2, 3, 4, 5, 6, 7, 8]
     );
     assert_eq!(database.schema_version().unwrap(), SCHEMA_VERSION);
 }
@@ -963,7 +963,7 @@ fn player_authority_migration_repairs_drift_without_rewriting_state() {
         .unwrap();
     assert_eq!(old, "not_started");
     let report = migrate_connection(&mut connection, MIGRATIONS).unwrap();
-    assert_eq!(report.changed_versions, vec![7]);
+    assert_eq!(report.changed_versions, vec![7, 8]);
     let row: (String, bool, String) = connection.query_row(
         "SELECT g.status,g.is_favorite,s.updated_at FROM games g JOIN game_player_state s ON s.game_id=g.id", [],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();

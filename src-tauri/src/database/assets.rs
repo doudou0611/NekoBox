@@ -53,6 +53,7 @@ pub struct AssetReferences {
     pub fonts: u64,
     pub screenshots: u64,
     pub save_snapshots: u64,
+    pub supplemental_media: u64,
 }
 
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub(crate) enum AssetReferenceKind {
     Font,
     Screenshot,
     SaveSnapshot,
+    SupplementalMedia,
 }
 
 #[cfg(test)]
@@ -78,6 +80,7 @@ impl AssetReferenceKind {
             "font" => Ok(Self::Font),
             "screenshot" => Ok(Self::Screenshot),
             "save_snapshot" => Ok(Self::SaveSnapshot),
+            "supplemental_media" => Ok(Self::SupplementalMedia),
             _ => Err(backend::invalid("资源引用类别无效。")),
         }
     }
@@ -121,6 +124,7 @@ impl AssetReferences {
             .saturating_add(self.fonts)
             .saturating_add(self.screenshots)
             .saturating_add(self.save_snapshots)
+            .saturating_add(self.supplemental_media)
     }
 }
 
@@ -330,6 +334,7 @@ impl Database {
                 AssetReferenceKind::Font => &mut references.fonts,
                 AssetReferenceKind::Screenshot => &mut references.screenshots,
                 AssetReferenceKind::SaveSnapshot => &mut references.save_snapshots,
+                AssetReferenceKind::SupplementalMedia => &mut references.supplemental_media,
             };
             *count = count.saturating_add(1);
         }

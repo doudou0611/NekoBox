@@ -1,5 +1,9 @@
 //! Read-only public reviews and full character sheets, with offline snapshots.
 use super::*;
+use crate::{
+    backend::supplemental_media::{self, SupplementalMediaDto, SupplementalMediaSummary},
+    database::supplemental::{LinkedSupplementalSnapshot, SupplementalKind, SupplementalSnapshot},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[derive(Deserialize)]
@@ -36,6 +40,87 @@ pub fn reviews(b: &Backend, q: ReviewsRequest) -> Result<ReviewsResponse> {
         Ok((id.to_owned(), kun::public_reviews(scope, id, cursor)?))
     })
 }
+
+fn review_fingerprint_matches(
+    record: &LinkedSupplementalSnapshot,
+    identity: &catalog_identity::Input,
+    anchors: &std::collections::BTreeMap<String, String>,
+) -> bool {
+    if record.binding_fingerprint == identity.key() {
+        return true;
+    }
+    let Ok(snapshot) = serde_json::from_value::<ReviewsSnapshot>(record.snapshot.payload.clone())
+    else {
+        return false;
+    };
+    anchors
+        .get("kun")
+        .is_none_or(|bound| bound == &snapshot.remote_id)
+}
+
+fn review_record(
+    records: &[LinkedSupplementalSnapshot],
+    identity: &catalog_identity::Input,
+    anchors: &std::collections::BTreeMap<String, String>,
+) -> Option<LinkedSupplementalSnapshot> {
+    records
+        .iter()
+        .find(|record| review_fingerprint_matches(record, identity, anchors))
+        .cloned()
+}
+
+fn review_legacy_key(
+    identity: &catalog_identity::Input,
+    anchors: &std::collections::BTreeMap<String, String>,
+    cursor: &str,
+) -> String {
+    let anchors = serde_json::to_string(anchors).unwrap_or_else(|_| "{}".into());
+    if identity.is_platform() {
+        format!("public-reviews:v2:{}:{anchors}:{cursor}", identity.key())
+    } else {
+        format!("public-reviews:v1:{anchors}:{cursor}")
+    }
+}
+
+fn import_legacy_reviews(
+    b: &Backend,
+    q: &ReviewsRequest,
+    identity: &catalog_identity::Input,
+    anchors: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<ReviewsSnapshot>> {
+    let key = review_legacy_key(identity, anchors, &q.cursor);
+    let Some((raw, fetched_at)) = b.database()?.metadata_cache_response("kun", &key)? else {
+        return Ok(None);
+    };
+    let Some(snapshot) = serde_json::from_str::<ReviewsSnapshot>(&raw).ok() else {
+        return Ok(None);
+    };
+    if anchors
+        .get("kun")
+        .is_some_and(|bound| bound != &snapshot.remote_id)
+    {
+        return Ok(None);
+    }
+    let record = SupplementalSnapshot {
+        provider: "kun".into(),
+        subject_type: "work".into(),
+        subject_id: snapshot.remote_id.clone(),
+        kind: SupplementalKind::PublicReviews,
+        variant: q.cursor.clone(),
+        payload: serde_json::to_value(&snapshot).map_err(|_| invalid("社区评论快照无法保存。"))?,
+        result_state: "found".into(),
+        fetched_at,
+        next_cursor: snapshot.next_cursor.clone(),
+    };
+    b.database()?.save_supplemental_snapshot(
+        &record,
+        Some(&q.game_id),
+        Some("public_reviews"),
+        Some(&identity.key()),
+    )?;
+    Ok(Some(snapshot))
+}
+
 fn reviews_with(
     b: &Backend,
     q: ReviewsRequest,
@@ -53,28 +138,57 @@ fn reviews_with(
         return Err(invalid("评论分页标识无效。"));
     }
     let identity = catalog_identity::Input::read(b, &q.game_id)?;
-    let anchors = identity.resolve(b, &q.game_id, q.refresh)?;
+    let current_anchors = kun_ratings::anchors(b, &q.game_id)?;
+    let linked = b.database()?.linked_supplemental_snapshots(
+        &q.game_id,
+        "kun",
+        SupplementalKind::PublicReviews,
+        &q.cursor,
+    )?;
+    let mut cached = review_record(&linked, &identity, &current_anchors)
+        .and_then(|record| serde_json::from_value::<ReviewsSnapshot>(record.snapshot.payload).ok());
+    if cached.is_none() {
+        cached = import_legacy_reviews(b, &q, &identity, &current_anchors)?;
+    }
+    if !q.refresh {
+        if let Some(snapshot) = cached.clone() {
+            return Ok(ReviewsResponse {
+                snapshot: Some(snapshot),
+            });
+        }
+    }
+    let anchors = match identity.resolve(b, &q.game_id, q.refresh) {
+        Ok(anchors) => anchors,
+        Err(error) => {
+            return match cached {
+                Some(mut snapshot) => {
+                    snapshot.stale = true;
+                    snapshot.message = Some(format!("{} 正在显示本地短评快照。", error.1));
+                    Ok(ReviewsResponse {
+                        snapshot: Some(snapshot),
+                    })
+                }
+                None => Err(error),
+            };
+        }
+    };
     if anchors.is_empty() {
         return Ok(ReviewsResponse { snapshot: None });
     }
-    let key = if identity.is_platform() {
-        format!(
-            "public-reviews:v2:{}:{}:{}",
-            identity.key(),
-            serde_json::to_string(&anchors).unwrap(),
-            q.cursor
-        )
-    } else {
-        format!(
-            "public-reviews:v1:{}:{}",
-            serde_json::to_string(&anchors).unwrap(),
-            q.cursor
-        )
-    };
-    let cached = b
-        .database()?
-        .metadata_cache_response("kun", &key)?
-        .and_then(|(raw, _)| serde_json::from_str::<ReviewsSnapshot>(&raw).ok());
+    if !q.refresh && cached.is_none() {
+        let linked = b.database()?.linked_supplemental_snapshots(
+            &q.game_id,
+            "kun",
+            SupplementalKind::PublicReviews,
+            &q.cursor,
+        )?;
+        cached = review_record(&linked, &identity, &anchors).and_then(|record| {
+            serde_json::from_value::<ReviewsSnapshot>(record.snapshot.payload).ok()
+        });
+    }
+    if !q.refresh && cached.is_none() {
+        cached = import_legacy_reviews(b, &q, &identity, &anchors)?;
+    }
     if !q.refresh {
         if let Some(snapshot) = cached.clone() {
             return Ok(ReviewsResponse {
@@ -119,20 +233,31 @@ fn reviews_with(
             return Err(invalid("社区评论分页格式无效。"));
         }
         let snapshot = ReviewsSnapshot {
-            remote_id,
+            remote_id: remote_id.clone(),
             items,
             next_cursor: cursor,
             fetched_at: now(),
             stale: false,
             message: None,
         };
-        b.database()?.save_metadata_cache(
-            "kun",
-            &key,
-            Some(&serde_json::to_string(&snapshot).unwrap()),
-            "success",
-            None,
-            &snapshot.fetched_at,
+        let payload =
+            serde_json::to_value(&snapshot).map_err(|_| invalid("社区评论快照无法保存。"))?;
+        let record = SupplementalSnapshot {
+            provider: "kun".into(),
+            subject_type: "work".into(),
+            subject_id: remote_id.clone(),
+            kind: SupplementalKind::PublicReviews,
+            variant: q.cursor.clone(),
+            payload,
+            result_state: "found".into(),
+            fetched_at: snapshot.fetched_at.clone(),
+            next_cursor: snapshot.next_cursor.clone(),
+        };
+        b.database()?.save_supplemental_snapshot(
+            &record,
+            Some(&q.game_id),
+            Some("public_reviews"),
+            Some(&identity.key()),
         )?;
         Ok(snapshot)
     });
@@ -166,9 +291,91 @@ pub struct CharacterResponse {
     pub character: Value,
     pub stale: bool,
     pub message: Option<String>,
+    #[serde(default)]
+    pub media: Vec<SupplementalMediaDto>,
+    #[serde(default)]
+    pub media_summary: SupplementalMediaSummary,
 }
+
+fn character_fingerprint(identity: &catalog_identity::Input, character_id: &str) -> String {
+    format!("{}:{character_id}", identity.key())
+}
+
+fn character_record_matches(
+    record: &LinkedSupplementalSnapshot,
+    identity: &catalog_identity::Input,
+    story_remote_id: &str,
+    character_id: &str,
+) -> bool {
+    record.snapshot.subject_id == character_id
+        && (record.binding_fingerprint == character_fingerprint(identity, character_id)
+            || record.binding_fingerprint
+                == serde_json::to_string(story_remote_id).unwrap_or_default()
+            || record.binding_fingerprint == story_remote_id)
+}
+
+fn project_character(
+    b: &Backend,
+    record: &SupplementalSnapshot,
+    stale_message: Option<String>,
+) -> Result<CharacterResponse> {
+    let mut response = serde_json::from_value::<CharacterResponse>(record.payload.clone())
+        .map_err(|_| invalid("人物资料快照格式无效。"))?;
+    let slots = supplemental_media::character_slots(&record.payload);
+    let projection = supplemental_media::snapshot_media(b, record, &slots)?;
+    response.media = projection.media;
+    response.media_summary = projection.summary;
+    response.stale = stale_message.is_some();
+    response.message = stale_message;
+    Ok(response)
+}
+
+fn stable_character_payload(response: &CharacterResponse) -> Result<Value> {
+    let mut response = response.clone();
+    response.stale = false;
+    response.message = None;
+    response.media.clear();
+    response.media_summary = SupplementalMediaSummary::default();
+    serde_json::to_value(response).map_err(|_| invalid("人物资料无法保存。"))
+}
+
+fn import_legacy_character(
+    b: &Backend,
+    q: &CharacterRequest,
+    identity: &catalog_identity::Input,
+) -> Result<Option<CharacterResponse>> {
+    let key = format!("character-sheet:v1:{}", q.character_id);
+    let Some((raw, fetched_at)) = b.database()?.metadata_cache_response("kun", &key)? else {
+        return Ok(None);
+    };
+    let Ok(response) = serde_json::from_str::<CharacterResponse>(&raw) else {
+        return Ok(None);
+    };
+    if response.character["id"].as_str() != Some(q.character_id.as_str()) {
+        return Ok(None);
+    }
+    let record = SupplementalSnapshot {
+        provider: "kun".into(),
+        subject_type: "character".into(),
+        subject_id: q.character_id.clone(),
+        kind: SupplementalKind::CharacterDetail,
+        variant: String::new(),
+        payload: stable_character_payload(&response)?,
+        result_state: "found".into(),
+        fetched_at,
+        next_cursor: None,
+    };
+    b.database()?.save_supplemental_snapshot(
+        &record,
+        Some(&q.game_id),
+        Some(&format!("character_detail:{}", q.character_id)),
+        Some(&character_fingerprint(identity, &q.character_id)),
+    )?;
+    project_character(b, &record, None).map(Some)
+}
+
 pub fn character(b: &Backend, q: CharacterRequest) -> Result<CharacterResponse> {
-    let bindings = catalog_identity::Input::read(b, &q.game_id)?;
+    let identity = catalog_identity::Input::read(b, &q.game_id)?;
     let story = catalog_story::get(
         b,
         catalog_story::Request {
@@ -185,11 +392,22 @@ pub fn character(b: &Backend, q: CharacterRequest) -> Result<CharacterResponse> 
     {
         return Err(invalid("该人物不属于当前作品。"));
     }
-    let key = format!("character-sheet:v1:{}", q.character_id);
-    let cached = b
-        .database()?
-        .metadata_cache_response("kun", &key)?
-        .and_then(|(raw, _)| serde_json::from_str::<CharacterResponse>(&raw).ok());
+    let linked = b.database()?.linked_supplemental_snapshots(
+        &q.game_id,
+        "kun",
+        SupplementalKind::CharacterDetail,
+        "",
+    )?;
+    let cached = linked
+        .iter()
+        .find(|record| {
+            character_record_matches(record, &identity, &story.remote_id, &q.character_id)
+        })
+        .cloned();
+    let cached = match cached {
+        Some(record) => Some(project_character(b, &record.snapshot, None)?),
+        None => import_legacy_character(b, &q, &identity)?,
+    };
     if !q.refresh {
         if let Some(c) = cached.clone() {
             return Ok(c);
@@ -197,7 +415,7 @@ pub fn character(b: &Backend, q: CharacterRequest) -> Result<CharacterResponse> 
     }
     let scope = metadata_sources::source_scope(b, "kun")?;
     let result = kun::catalog_character(&scope, &q.character_id);
-    if catalog_identity::Input::read(b, &q.game_id)? != bindings {
+    if catalog_identity::Input::read(b, &q.game_id)? != identity {
         return Err(ServiceError(
             ErrorCode::Cancelled,
             "作品绑定已变化，请重新加载人物资料。",
@@ -214,16 +432,36 @@ pub fn character(b: &Backend, q: CharacterRequest) -> Result<CharacterResponse> 
                 character: value,
                 stale: false,
                 message: None,
+                media: Vec::new(),
+                media_summary: SupplementalMediaSummary::default(),
             };
-            b.database()?.save_metadata_cache(
-                "kun",
-                &key,
-                Some(&serde_json::to_string(&response).unwrap()),
-                "success",
-                None,
-                &now(),
+            let record = SupplementalSnapshot {
+                provider: "kun".into(),
+                subject_type: "character".into(),
+                subject_id: q.character_id.clone(),
+                kind: SupplementalKind::CharacterDetail,
+                variant: String::new(),
+                payload: stable_character_payload(&response)?,
+                result_state: "found".into(),
+                fetched_at: now(),
+                next_cursor: None,
+            };
+            let slots = supplemental_media::character_slots(&record.payload);
+            let media = supplemental_media::prepare_media(b, &record, &slots)?;
+            if catalog_identity::Input::read(b, &q.game_id)? != identity {
+                return Err(ServiceError(
+                    ErrorCode::Cancelled,
+                    "作品绑定已变化，未采用下载中的资料。",
+                ));
+            }
+            b.database()?.save_supplemental_snapshot_with_media(
+                &record,
+                Some(&q.game_id),
+                Some(&format!("character_detail:{}", q.character_id)),
+                Some(&character_fingerprint(&identity, &q.character_id)),
+                &media,
             )?;
-            Ok(response)
+            project_character(b, &record, None)
         }
         Err(e) => {
             if let Some(mut c) = cached {

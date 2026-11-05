@@ -29,6 +29,7 @@ export interface CommunityRating {
   fetchedAt: string | null;
   via: string;
   stale: boolean;
+  cached: boolean;
 }
 
 function decode(field: SourcedField | undefined): unknown {
@@ -94,6 +95,7 @@ function normalize(
   fetchedAt: string | null,
   via: string,
   stale = false,
+  cached = false,
 ): CommunityRating | null {
   if (!raw || typeof raw !== 'object') return null;
   const row = raw as SourceRating;
@@ -138,6 +140,7 @@ function normalize(
     fetchedAt,
     via,
     stale,
+    cached,
   };
 }
 
@@ -175,6 +178,7 @@ export function communityRatings(
     refs: unknown[],
     at: string | null,
     stale = false,
+    cached = false,
   ) => {
     if (!raw || typeof raw !== 'object') return;
     const source = (raw as SourceRating).source;
@@ -201,7 +205,7 @@ export function communityRatings(
         !linked.some((r) => bound.includes(r.external_id)))
     )
       return;
-    put(normalize(raw, at, '鲲 Galgame', stale));
+    put(normalize(raw, at, '鲲 Galgame', stale, cached));
   };
   const refsAgree = (refs: unknown[]) =>
     ['bangumi', 'vndb', 'steam'].every((provider) => {
@@ -266,7 +270,13 @@ export function communityRatings(
       (ids('kun').length === 1 && ids('kun')[0] === snapshot.remote_id))
   )
     for (const raw of snapshot.ratings)
-      accept(raw, snapshot.refs, snapshot.fetched_at, snapshot.stale);
+      accept(
+        raw,
+        snapshot.refs,
+        snapshot.fetched_at,
+        snapshot.stale,
+        snapshot.cached,
+      );
   if (
     wall &&
     (ids('hikarinagi').length === 0 ||
@@ -283,6 +293,7 @@ export function communityRatings(
       wall.fetched_at,
       'Hikarinagi',
       wall.stale,
+      wall.cached,
     );
     if (rating) {
       rating.tags = wall.keywords

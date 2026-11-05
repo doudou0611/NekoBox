@@ -30,6 +30,7 @@ const USERNAME: &str = "e2e-dav-user";
 const SECRET: &str = "e2e-dav-secret";
 const PREFIX: &str = "sync-e2e";
 const COLLECTION: &str = "/dav/sync-e2e/";
+const EXTENSION_COLLECTION: &str = "/dav/sync-e2e-supplemental-v1/";
 const DEVICE_A: &str = "11111111-1111-4111-8111-111111111111";
 const DEVICE_B: &str = "22222222-2222-4222-8222-222222222222";
 const SESSION_A: &str = "33333333-3333-4333-8333-333333333333";
@@ -155,7 +156,12 @@ impl DavServer {
     }
 
     fn object_names(&self) -> BTreeSet<String> {
-        self.state().objects.keys().cloned().collect()
+        self.state()
+            .objects
+            .keys()
+            .filter(|key| !key.starts_with("extension:"))
+            .cloned()
+            .collect()
     }
 
     fn requests(&self) -> Vec<RecordedRequest> {
@@ -216,7 +222,7 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
     }
     match request.method.as_str() {
         "MKCOL" => {
-            if request.target != COLLECTION {
+            if request.target != COLLECTION && request.target != EXTENSION_COLLECTION {
                 state
                     .protocol_errors
                     .push(format!("unexpected MKCOL target {}", request.target));
@@ -230,7 +236,7 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
             }
         }
         "PROPFIND" => {
-            if request.target != COLLECTION
+            if (request.target != COLLECTION && request.target != EXTENSION_COLLECTION)
                 || request.headers.get("depth").map(String::as_str) != Some("1")
             {
                 state.protocol_errors.push(format!(
@@ -250,9 +256,22 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .push("PROPFIND did not use application/xml".into());
             }
             let mut body = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\">".to_owned();
-            for name in state.objects.keys().filter(|name| !temporary_object(name)) {
+            let extension = request.target == EXTENSION_COLLECTION;
+            for key in state.objects.keys() {
+                let name = if extension {
+                    key.strip_prefix("extension:")
+                } else {
+                    (!key.starts_with("extension:")).then_some(key.as_str())
+                };
+                let Some(name) = name.filter(|name| !temporary_object(name)) else {
+                    continue;
+                };
                 body.push_str("<d:response><d:href>");
-                body.push_str(COLLECTION);
+                body.push_str(if extension {
+                    EXTENSION_COLLECTION
+                } else {
+                    COLLECTION
+                });
                 body.push_str(name);
                 body.push_str("</d:href></d:response>");
             }
@@ -266,7 +285,7 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .push(format!("invalid GET target {}", request.target));
                 return reply(400, "text/plain", Vec::new());
             };
-            match state.objects.get(name).cloned() {
+            match state.objects.get(&name).cloned() {
                 Some(bytes) => reply(200, "application/octet-stream", bytes),
                 None => reply(404, "text/plain", Vec::new()),
             }
@@ -287,7 +306,7 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .protocol_errors
                     .push(format!("{name} PUT did not use application/octet-stream"));
             }
-            if !temporary_object(name) {
+            if !temporary_object(&name) {
                 state
                     .protocol_errors
                     .push(format!("direct PUT bypassed atomic MOVE for {name}"));
@@ -303,7 +322,7 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .push(format!("invalid MOVE source {}", request.target));
                 return reply(400, "text/plain", Vec::new());
             };
-            if !temporary_object(source) {
+            if !temporary_object(&source) {
                 state
                     .protocol_errors
                     .push(format!("MOVE source is not temporary: {source}"));
@@ -350,29 +369,29 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .push(format!("invalid MOVE destination {destination_header}"));
                 return reply(400, "text/plain", Vec::new());
             };
-            if temporary_object(destination) {
+            if temporary_object(&destination) {
                 state
                     .protocol_errors
                     .push("MOVE destination remained temporary".into());
                 return reply(400, "text/plain", Vec::new());
             }
-            let Some(bytes) = state.objects.get(source).cloned() else {
+            let Some(bytes) = state.objects.get(&source).cloned() else {
                 state
                     .protocol_errors
                     .push(format!("MOVE source does not exist: {source}"));
                 return reply(404, "text/plain", Vec::new());
             };
-            if !validate_public_object(destination, &bytes, &mut state.protocol_errors) {
+            if !validate_public_object(&destination, &bytes, &mut state.protocol_errors) {
                 return reply(400, "text/plain", Vec::new());
             }
-            if cover_hash(destination).is_some() && state.fail_cover_put {
+            if cover_hash(&destination).is_some() && state.fail_cover_put {
                 return reply(500, "text/plain", Vec::new());
             }
-            if snapshot_device(destination).is_some() && state.fail_snapshot_put {
+            if snapshot_device(&destination).is_some() && state.fail_snapshot_put {
                 return reply(403, "text/plain", Vec::new());
             }
-            let replaced = state.objects.contains_key(destination);
-            state.objects.remove(source);
+            let replaced = state.objects.contains_key(&destination);
+            state.objects.remove(&source);
             state.objects.insert(destination.to_owned(), bytes);
             reply(if replaced { 204 } else { 201 }, "text/plain", Vec::new())
         }
@@ -383,13 +402,13 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
                     .push(format!("invalid DELETE target {}", request.target));
                 return reply(400, "text/plain", Vec::new());
             };
-            if !temporary_object(name) {
+            if !temporary_object(&name) {
                 state
                     .protocol_errors
                     .push(format!("DELETE only temporary uploads: {name}"));
                 return reply(400, "text/plain", Vec::new());
             }
-            state.objects.remove(name);
+            state.objects.remove(&name);
             reply(204, "text/plain", Vec::new())
         }
         method => {
@@ -401,9 +420,20 @@ fn handle_request(state: &Arc<Mutex<DavState>>, request: RecordedRequest) -> Htt
     }
 }
 
-fn object_name(target: &str) -> Option<&str> {
-    let name = target.strip_prefix(COLLECTION)?;
-    (!name.is_empty() && !name.contains('/')).then_some(name)
+fn object_name(target: &str) -> Option<String> {
+    let (name, extension) = if let Some(name) = target.strip_prefix(COLLECTION) {
+        (name, false)
+    } else {
+        (target.strip_prefix(EXTENSION_COLLECTION)?, true)
+    };
+    if name.is_empty() || name.contains('/') {
+        return None;
+    }
+    Some(if extension {
+        format!("extension:{name}")
+    } else {
+        name.to_owned()
+    })
 }
 
 fn snapshot_device(name: &str) -> Option<&str> {
@@ -437,11 +467,28 @@ fn cover_hash(name: &str) -> Option<&str> {
 }
 
 fn temporary_object(name: &str) -> bool {
+    let name = name.strip_prefix("extension:").unwrap_or(name);
     name.strip_prefix(".upload-")
         .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
 }
 
 fn validate_public_object(name: &str, bytes: &[u8], errors: &mut Vec<String>) -> bool {
+    if let Some(name) = name.strip_prefix("extension:") {
+        if name.ends_with(".supplemental-v1.json") {
+            return serde_json::from_slice::<
+                crate::database::supplemental_sync::SupplementalExtensionSnapshot,
+            >(bytes)
+            .is_ok_and(|snapshot| snapshot.validate().is_ok());
+        }
+        let expected = name
+            .strip_prefix("supplemental-")
+            .and_then(|name| name.split_once('.'))
+            .map(|(hash, _)| hash);
+        return expected.is_some_and(|hash| {
+            format!("{:x}", Sha256::digest(bytes)) == hash && image::load_from_memory(bytes).is_ok()
+        });
+    }
+
     if let Some(device) = snapshot_device(name) {
         let snapshot: Snapshot = match serde_json::from_slice(bytes) {
             Ok(snapshot) => snapshot,
@@ -892,8 +939,8 @@ fn webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently() {
     assert!(server.object(&format!("cover-{cover_hash}.png")).is_some());
 
     let first_b = sync(&b, &storage).expect("B bootstraps from A");
-    assert_eq!(first_b.downloaded, 2);
-    assert_eq!(first_b.uploaded, 1);
+    assert_eq!(first_b.downloaded, 2); // Core snapshot and cover (extension counts attachments).
+    assert_eq!(first_b.uploaded, 2); // Core and supplemental snapshots.
     assert_peer(&b, &game, 6.5, 3600, 1, &cover, false);
     assert_valid_cover(&b, &cover, &cover_bytes);
 
@@ -958,7 +1005,9 @@ fn webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently() {
     assert!(requests
         .iter()
         .filter(|request| request.method == "PUT")
-        .all(|request| object_name(&request.target).is_some_and(temporary_object)));
+        .all(|request| object_name(&request.target)
+            .as_deref()
+            .is_some_and(temporary_object)));
     assert!(requests
         .iter()
         .filter(|request| request.method == "MOVE")
@@ -968,7 +1017,7 @@ fn webdav_two_backends_merge_playtime_rating_cover_and_converge_idempotently() {
                     .headers
                     .get("destination")
                     .and_then(|value| reqwest::Url::parse(value).ok())
-                    .and_then(|url| object_name(url.path()).map(str::to_owned))
+                    .and_then(|url| object_name(url.path()))
                     .is_some_and(|name| !temporary_object(&name))
         }));
     assert!(server
@@ -1088,7 +1137,7 @@ fn one_production_task_finishes_more_than_128_originals_and_repeats_without_uplo
         uploaded.failures,
         server.state().protocol_errors
     );
-    assert_eq!(uploaded.uploaded, 133);
+    assert_eq!(uploaded.uploaded, 134);
     assert_eq!(uploaded.deferred, 0);
     let first_publication = server
         .requests()
@@ -1111,7 +1160,7 @@ fn one_production_task_finishes_more_than_128_originals_and_repeats_without_uplo
     let before = server.cover_puts();
     let repeated = sync_report(&b, &storage).unwrap();
     assert!(repeated.complete);
-    assert_eq!(repeated.uploaded, 1);
+    assert_eq!(repeated.uploaded, 2); // Core and supplemental snapshots; no attachments.
     assert_eq!(server.cover_puts(), before);
     server.assert_protocol_clean();
     server.shutdown();
@@ -1161,7 +1210,7 @@ fn bad_original_does_not_block_preferences_or_good_original_and_queue_survives_r
     assert!(partial.published);
     assert!(!partial.complete);
     assert_eq!(partial.failures.len(), 1);
-    assert_eq!(partial.uploaded, 3); // Good original and both metadata states publish.
+    assert_eq!(partial.uploaded, 4); // Good original, core metadata states and the extension snapshot.
     let restored = sync_report(&b, &storage).unwrap();
     assert!(!restored.complete);
     assert_eq!(restored.missing_fonts.len(), 1);
@@ -1234,4 +1283,111 @@ fn base64(bytes: &[u8]) -> String {
         });
     }
     output
+}
+
+#[test]
+fn supplemental_picture_reaches_second_device_through_production_webdav() {
+    use crate::database::assets::AssetAvailability;
+    use crate::database::supplemental::{
+        content_sha256, SupplementalKind, SupplementalMedia, SupplementalSnapshot,
+    };
+    let _guard = E2E_TEST_LOCK.lock().unwrap();
+    let mut server = DavServer::new();
+    let storage = Storage::new(&server.storage_config(), SECRET).unwrap();
+    let a = Peer::new("supplemental-a", DEVICE_A, "A");
+    let b = Peer::new("supplemental-b", DEVICE_B, "B");
+    let game = seed_game(&a, "Supplemental fixture");
+    a.backend()
+        .database()
+        .unwrap()
+        .apply_remote_fields(
+            &game,
+            "kun",
+            "517",
+            &[("title".into(), "Supplemental fixture".into())],
+            &[],
+            &backend::now(),
+            true,
+        )
+        .unwrap();
+    let identity = backend::catalog_identity::Input::read(a.backend(), &game).unwrap();
+    let snapshot = SupplementalSnapshot {
+        provider: "kun".into(),
+        subject_type: "work".into(),
+        subject_id: "517".into(),
+        kind: SupplementalKind::Story,
+        variant: String::new(),
+        payload: serde_json::json!({"remote_id":"517","refs":[],"characters":[{"id":"12","display_name":"角色","image":{"url":"https://image.kungal.iloveren.link/offline.png"}}],"credits":[],"relations":[],"series":[],"playtimes":[],"fetched_at":"2026-11-04T00:00:00Z","cached":false,"stale":false,"message":null}),
+        result_state: "found".into(),
+        fetched_at: "2026-11-04T00:00:00Z".into(),
+        next_cursor: None,
+    };
+    let snapshot_id = a
+        .backend()
+        .database()
+        .unwrap()
+        .save_supplemental_snapshot(&snapshot, Some(&game), Some("story"), Some(&identity.key()))
+        .unwrap();
+    let mut image = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(4, 5)
+        .write_to(&mut image, ImageFormat::Png)
+        .unwrap();
+    let bytes = image.into_inner();
+    let original = a.root.join("portrait.png");
+    fs::write(&original, &bytes).unwrap();
+    let asset = a.backend().assets.import_file(&original).unwrap();
+    a.backend()
+        .database()
+        .unwrap()
+        .store_asset(
+            &a.backend().assets,
+            &asset.sha256,
+            &asset.relative_path,
+            asset.size_bytes,
+            "image/png",
+            AssetAvailability::Available,
+        )
+        .unwrap();
+    a.backend()
+        .database()
+        .unwrap()
+        .save_supplemental_media(&[SupplementalMedia {
+            snapshot_id,
+            content_revision: content_sha256(&snapshot.payload).unwrap(),
+            slot_key: "character:12:portrait".into(),
+            semantic_role: "portrait".into(),
+            source_url: "https://image.kungal.iloveren.link/offline.png".into(),
+            asset_sha256: Some(asset.sha256.clone()),
+            fetched_at: Some(snapshot.fetched_at.clone()),
+        }])
+        .unwrap();
+    let uploaded = sync_report(&a, &storage).unwrap();
+    assert!(uploaded.complete, "{:?}", uploaded.failures);
+    let received = sync_report(&b, &storage).unwrap();
+    assert!(received.complete, "{:?}", received.failures);
+    drop(a);
+    server.shutdown();
+    let story = backend::catalog_story::get(
+        b.backend(),
+        backend::catalog_story::Request {
+            game_id: game,
+            refresh: false,
+        },
+    )
+    .unwrap()
+    .snapshot
+    .unwrap();
+    assert_eq!(story.media_summary.ready, 1);
+    assert_eq!(
+        story.media[0].asset_id.as_deref(),
+        Some(asset.sha256.as_str())
+    );
+    let state = backend::BackendState(Ok(b.backend().clone()));
+    let response = crate::libraryasset_protocol::serve(
+        Some(&state),
+        &format!("/{}", asset.sha256),
+        "tauri://localhost",
+    );
+    assert_eq!(response.body(), &bytes);
+    server.assert_protocol_clean();
 }

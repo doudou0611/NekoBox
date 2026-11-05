@@ -48,6 +48,7 @@ describe('多来源社区评分', () => {
       score: 8.1,
       voteCount: 16,
       scale: 10,
+      cached: true,
     });
     const ero = rows.find((r) => r.source === 'erogamescape')!;
     expect(ero).toMatchObject({

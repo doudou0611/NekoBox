@@ -40,6 +40,116 @@ pub struct MergeResult {
 }
 
 impl super::Database {
+    /// Account service already resolved field versions. Apply its complete view
+    /// directly, rather than letting the legacy snapshot clock override it.
+    pub(crate) fn apply_hosted_snapshot(
+        &mut self,
+        snapshot: &Snapshot,
+        state_key: &str,
+        state: &serde_json::Value,
+        supplemental: &super::supplemental_sync::SupplementalExtensionSnapshot,
+    ) -> backend::Result<()> {
+        snapshot.validate()?;
+        self.enable_hosted_journal()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let revision: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(revision),0) FROM hosted_local_changes",
+            [],
+            |r| r.get(0),
+        )?;
+        if state
+            .get("local_revision")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|expected| expected != revision)
+        {
+            return Err(backend::invalid(
+                "本地资料在同步期间发生变化，已保留编辑，请重新同步。",
+            ));
+        }
+        tx.execute(
+            "UPDATE hosted_journal_control SET suppressed=1 WHERE id=1",
+            [],
+        )?;
+        if let Some(aliases) = state.get("aliases").and_then(serde_json::Value::as_object) {
+            // Create the canonical parent first so installation foreign keys stay valid.
+            for (old, new) in aliases {
+                if let Some(new) = new.as_str() {
+                    if let Some(game) = snapshot.records.get(&format!("game:{new}")) {
+                        if game.tombstone.is_none() {
+                            tx.execute(
+                                "INSERT OR IGNORE INTO games(id,title) VALUES(?1,?2)",
+                                rusqlite::params![
+                                    new,
+                                    game.fields
+                                        .get("title")
+                                        .and_then(|f| f.value.as_str())
+                                        .unwrap_or("待关联作品")
+                                ],
+                            )?;
+                            let defaults=tx.prepare("SELECT device_id,installation_id FROM game_default_installations WHERE game_id=?")?.query_map([old],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?;
+                            tx.execute(
+                                "DELETE FROM game_default_installations WHERE game_id=?",
+                                [old],
+                            )?;
+                            tx.execute(
+                                "UPDATE game_installations SET game_id=?1 WHERE game_id=?2",
+                                rusqlite::params![new, old],
+                            )?;
+                            for (device, installation) in defaults {
+                                tx.execute("INSERT OR IGNORE INTO game_default_installations(game_id,device_id,installation_id) VALUES(?1,?2,?3)",rusqlite::params![new,device,installation])?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let active = serde_json::to_string(
+            &snapshot
+                .records
+                .values()
+                .filter(|r| r.kind == RecordKind::Game && r.tombstone.is_none())
+                .map(|r| r.id.clone())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|_| backend::invalid("作品标识编码失败。"))?;
+        let columns = tx
+            .prepare("PRAGMA table_info(game_installations)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let properties = columns
+            .iter()
+            .map(|c| format!("'{c}',i.\"{c}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        tx.execute(&format!("INSERT OR REPLACE INTO hosted_detached_installations(id,original_game_id,title,payload_json) SELECT i.id,i.game_id,g.title,json_object({properties}) FROM game_installations i JOIN games g ON g.id=i.game_id WHERE i.game_id NOT IN(SELECT value FROM json_each(?1))"),[active])?;
+        let current = capture(&tx)?;
+        apply_snapshot(&tx, snapshot, &current)?;
+        let account = state
+            .get("account_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| backend::invalid("账号同步作用域缺失。"))?;
+        super::supplemental_sync::apply_hosted_transaction(
+            &tx,
+            &super::hosted_sync::stable_scope(account),
+            &snapshot.device_id,
+            &snapshot.device_name,
+            supplemental,
+        )?;
+        tx.execute(
+            "UPDATE hosted_journal_control SET suppressed=0 WHERE id=1",
+            [],
+        )?;
+        tx.execute(
+            "INSERT INTO settings(id,key,value_json,updated_at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",
+            rusqlite::params![backend::id(), state_key, serde_json::to_string(state).map_err(|_| backend::invalid("账号同步状态编码失败。"))?, backend::now()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn cloud_sync_snapshot(
         &mut self,
         scope: &str,

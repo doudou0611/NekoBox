@@ -4,6 +4,7 @@ mod cover_protocol;
 pub mod database;
 pub mod domain;
 mod font_protocol;
+mod libraryasset_protocol;
 mod screenshot_protocol;
 mod updates;
 mod window_lifecycle;
@@ -54,6 +55,20 @@ pub fn run() {
                 origin,
             )
         })
+        .register_uri_scheme_protocol("libraryasset", |context, request| {
+            #[cfg(target_os = "windows")]
+            let origin = "http://tauri.localhost";
+            #[cfg(not(target_os = "windows"))]
+            let origin = "tauri://localhost";
+            libraryasset_protocol::serve(
+                context
+                    .app_handle()
+                    .try_state::<backend::BackendState>()
+                    .as_deref(),
+                request.uri().path(),
+                origin,
+            )
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateState::default())
@@ -75,6 +90,8 @@ pub fn run() {
                 .and_then(backend::Backend::open);
             if let Ok(service) = &backend {
                 backend::application_backup::scheduler(service);
+                let account_backend = service.clone();
+                std::thread::spawn(move || backend::nekobox_account::scheduler(account_backend));
                 backend::cloud_sync::scheduler(service, app.handle().clone());
                 let covers = service.data_directory.join("covers");
                 std::fs::create_dir_all(&covers)?;
@@ -145,6 +162,7 @@ pub fn run() {
             commands::list_hikarifield_downloads,
             commands::cancel_hikarifield_download,
             commands::health_check,
+            commands::nekobox_account_action,
             commands::check_app_update,
             commands::get_app_update_status,
             commands::download_app_update,

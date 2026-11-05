@@ -2,7 +2,12 @@ use super::*;
 use crate::backend::backup_archive;
 use crate::database::assets::AssetEntity;
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::PathBuf,
+};
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 struct Fixture {
     root: PathBuf,
@@ -33,7 +38,97 @@ fn png_bytes(width: u32, height: u32) -> Vec<u8> {
 }
 
 #[test]
-fn disk_v2_roundtrip_streams_images_fonts_history_and_large_current_save() {
+#[ignore = "Run the iOS repository scripts/test-backup-interop.sh with NEKOBOX_BACKUP_INTEROP_DIR"]
+fn restore_real_ios_backup_and_export_for_ios() {
+    let directory = PathBuf::from(std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"));
+    let fixture = Fixture::new();
+    let target = Backend::open(fixture.root.join("target")).unwrap();
+    let before = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    before.execute("INSERT INTO games(id,title) VALUES('previous-library','旧资料库')", []).unwrap();
+    let preferences = serde_json::to_string(&super::super::super::metadata_sources::Config::default()).unwrap();
+    before.execute("INSERT INTO settings(id,key,value_json) VALUES('keep-prefs','metadata.sources',?1)", [&preferences]).unwrap();
+    drop(before);
+    let archive = directory.join("ios.gmbak");
+    let mut prepared = preflight_disk(&target, &archive, DiskBackupPolicy::default()).unwrap();
+    let categories = prepared.manifest.categories.clone();
+    restore_assets_from_disk(&target, &mut prepared, &categories).unwrap();
+    target.database().unwrap().restore_application_data(&prepared.data, &categories).unwrap();
+    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    assert_eq!(connection.query_row("SELECT user_rating FROM game_player_state WHERE game_id='interop-game'", [], |r| r.get::<_,f64>(0)).unwrap(), 8.5);
+    assert_eq!(connection.query_row("SELECT duration_seconds FROM play_sessions WHERE id='interop-session'", [], |r| r.get::<_,i64>(0)).unwrap(), 1800);
+    assert_eq!(connection.query_row("SELECT duration_seconds FROM play_session_corrections WHERE session_id='interop-session'", [], |r| r.get::<_,i64>(0)).unwrap(), 2400);
+    let cover:String = connection.query_row("SELECT cover_path FROM games WHERE id='interop-game'", [], |r|r.get(0)).unwrap();
+    assert!(target.data_directory.join(cover).is_file());
+    assert_eq!(connection.query_row("SELECT COUNT(*) FROM games WHERE id='previous-library'", [], |r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(connection.query_row("SELECT value_json FROM settings WHERE key='metadata.sources'", [], |r|r.get::<_,String>(0)).unwrap(),preferences);
+    for table in ["save_snapshots","screenshots","game_custom_field_values","game_supplemental_links","collection_members","game_tags"] {
+        assert_eq!(connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r|r.get::<_,i64>(0)).unwrap(),1,"{table}");
+    }
+    connection.execute("UPDATE game_player_state SET user_rating=7.75 WHERE game_id='interop-game'", []).unwrap();
+    drop(connection);
+    let package = capture_disk(&target, &categories, "manual", BackupMode::LibraryExport, DiskBackupPolicy::default()).unwrap();
+    write_disk_package(&target, package, &directory.join("pc.gmbak"), DiskBackupPolicy::default()).unwrap();
+    // Also exercise the default Windows full backup, including a real current-save
+    // tree. iOS retains its history but must never apply these Windows paths.
+    let game_root = fixture.root.join("windows-game");
+    let save_root = fixture.root.join("windows-save");
+    fs::create_dir(&game_root).unwrap();
+    fs::create_dir(&save_root).unwrap();
+    fs::write(save_root.join("slot.dat"), b"current-windows-save").unwrap();
+    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    connection.execute("UPDATE game_installations SET absolute_path=?1,normalized_path=?1,device_id='windows-source',availability='available' WHERE id='interop-install'", [game_root.to_str().unwrap()]).unwrap();
+    connection.execute("UPDATE save_profiles SET source_path=?1 WHERE id='11111111-1111-4111-8111-111111111111'", [save_root.to_str().unwrap()]).unwrap();
+    connection.execute("DELETE FROM settings WHERE key='metadata.sources'", []).unwrap();
+    drop(connection);
+    let full_categories = super::super::FULL_BACKUP_CATEGORIES.iter().map(|s|s.to_string()).collect::<Vec<_>>();
+    let package = capture_disk(&target, &full_categories, "manual", BackupMode::FullBackup, DiskBackupPolicy::default()).unwrap();
+    write_disk_package(&target, package, &directory.join("pc-full.gmbak"), DiskBackupPolicy::default()).unwrap();
+}
+
+#[test]
+#[ignore = "Run after the iOS roundtrip export in scripts/test-backup-interop.sh"]
+fn restore_returned_ios_backup_in_pc() {
+    let directory = PathBuf::from(std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"));
+    let fixture = Fixture::new();
+    let target = Backend::open(fixture.root.join("target")).unwrap();
+    let mut prepared = preflight_disk(&target, &directory.join("ios-return.gmbak"), DiskBackupPolicy::default()).unwrap();
+    let categories = prepared.manifest.categories.clone();
+    restore_assets_from_disk(&target, &mut prepared, &categories).unwrap();
+    target.database().unwrap().restore_application_data(&prepared.data, &categories).unwrap();
+    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    assert_eq!(connection.query_row("SELECT user_rating FROM game_player_state WHERE game_id='interop-game'", [], |r|r.get::<_,f64>(0)).unwrap(),7.75);
+    assert_eq!(connection.query_row("SELECT COUNT(*) FROM play_session_corrections", [], |r|r.get::<_,i64>(0)).unwrap(),1);
+}
+
+fn rewrite_manifest_version(path: &Path, version: u32) {
+    let mut archive = ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    let mut entries = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        entries.push((name, bytes));
+    }
+    let temporary = path.with_extension("rewrite");
+    let mut writer = ZipWriter::new(fs::File::create(&temporary).unwrap());
+    let options = SimpleFileOptions::default();
+    for (name, mut bytes) in entries {
+        if name == MANIFEST_NAME {
+            let mut manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+            manifest.version = version;
+            bytes = serde_json::to_vec(&manifest).unwrap();
+        }
+        writer.start_file(name, options).unwrap();
+        writer.write_all(&bytes).unwrap();
+    }
+    writer.finish().unwrap();
+    fs::remove_file(path).unwrap();
+    fs::rename(temporary, path).unwrap();
+}
+
+#[test]
+fn disk_v3_roundtrip_streams_images_fonts_history_and_large_current_save() {
     let fixture = Fixture::new();
     let game_root = fixture.root.join("game");
     let save_root = fixture.root.join("save");
@@ -390,6 +485,194 @@ fn library_export_keeps_only_assets_referenced_by_selected_entities() {
         package.attachments.keys().cloned().collect::<Vec<_>>(),
         vec![format!("assets/{referenced_hash}")]
     );
+}
+
+#[test]
+fn supplemental_backup_includes_media_without_generic_assets_category() {
+    let fixture = Fixture::new();
+    let backend = Backend::open(fixture.root.join("data")).unwrap();
+    let game = backend
+        .database()
+        .unwrap()
+        .import_installation(
+            fixture.root.join("game").to_str().unwrap(),
+            "Supplemental closure",
+            None,
+            crate::domain::protocol::InstallSource::Manual,
+            &[],
+            "fixture",
+        )
+        .unwrap();
+    let image = png_bytes(6, 6);
+    let hash = format!("{:x}", Sha256::digest(&image));
+    let assets = backend.data_directory.join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::write(assets.join(&hash), &image).unwrap();
+    let connection =
+        rusqlite::Connection::open(backend.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO assets(sha256,managed_relative_path,size_bytes,media_type,availability)
+             VALUES(?1,?2,?3,'image/png','available')",
+            rusqlite::params![
+                hash,
+                format!("assets/{hash}"),
+                i64::try_from(image.len()).unwrap()
+            ],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO supplemental_snapshots(
+                id,provider,subject_type,subject_id,kind,variant,
+                payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+             ) VALUES('supplemental-story','kun','work','517','story','',1,'{}',
+                      '0000000000000000000000000000000000000000000000000000000000000000',
+                      'found','2026-11-02T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO game_supplemental_links(
+                id,game_id,snapshot_id,role,binding_fingerprint
+             ) VALUES('story-link',?1,'supplemental-story','story','kun:work:517:v1')",
+            [game],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO supplemental_media_refs(
+                snapshot_id,content_revision,slot_key,semantic_role,source_url,asset_sha256
+             ) VALUES('supplemental-story','r1','character:517:portrait','portrait',
+                      'https://example.invalid/portrait.png',?1)",
+            [&hash],
+        )
+        .unwrap();
+    drop(connection);
+
+    let categories = vec!["supplemental_data".to_string()];
+    let package = capture_disk(
+        &backend,
+        &categories,
+        "manual",
+        BackupMode::FullBackup,
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        package.attachments.keys().cloned().collect::<Vec<_>>(),
+        vec![format!("assets/{hash}")]
+    );
+}
+
+#[test]
+fn missing_supplemental_media_is_explicitly_incomplete_and_readable() {
+    let fixture = Fixture::new();
+    let backend = Backend::open(fixture.root.join("data")).unwrap();
+    let game = backend
+        .database()
+        .unwrap()
+        .import_installation(
+            fixture.root.join("game").to_str().unwrap(),
+            "Incomplete supplemental",
+            None,
+            crate::domain::protocol::InstallSource::Manual,
+            &[],
+            "fixture",
+        )
+        .unwrap();
+    let hash = "33f011ed3a865f8c5e8526378f0c9a4d9895720e0c7406e6d885cc7dba610d83";
+    let relative = format!("assets/{hash}");
+    let connection =
+        rusqlite::Connection::open(backend.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO assets(sha256,managed_relative_path,size_bytes,media_type,availability)
+             VALUES(?1,?2,8,'image/png','available')",
+            rusqlite::params![hash, relative],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO supplemental_snapshots(
+                id,provider,subject_type,subject_id,kind,variant,
+                payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+             ) VALUES('supplemental-story','kun','work','517','story','',1,'{}',?1,
+                      'found','2026-11-02T00:00:00Z')",
+            ["0".repeat(64)],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO game_supplemental_links(
+                id,game_id,snapshot_id,role,binding_fingerprint
+             ) VALUES('story-link',?1,'supplemental-story','story','kun:work:517:v1')",
+            [game],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO supplemental_media_refs(
+                snapshot_id,content_revision,slot_key,semantic_role,source_url,asset_sha256
+             ) VALUES('supplemental-story','r1','character:517:portrait','portrait',
+                      'https://example.invalid/portrait.png',?1)",
+            [hash],
+        )
+        .unwrap();
+    drop(connection);
+
+    let categories = vec!["supplemental_data".to_string()];
+    let package = capture_disk(
+        &backend,
+        &categories,
+        "manual",
+        BackupMode::LibraryExport,
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
+    assert!(!package.manifest.complete);
+    assert!(package
+        .manifest
+        .missing_items
+        .iter()
+        .any(|item| item.contains(hash) && item.contains("character:517:portrait")));
+    assert!(!package.attachments.contains_key(&format!("assets/{hash}")));
+
+    let archive = fixture.root.join("incomplete.gmbak");
+    write_disk_package(&backend, package, &archive, DiskBackupPolicy::default()).unwrap();
+    let target = Backend::open(fixture.root.join("target")).unwrap();
+    let prepared = preflight_disk(&target, &archive, DiskBackupPolicy::default()).unwrap();
+    assert!(!prepared.manifest.complete);
+    assert!(prepared
+        .manifest
+        .missing_items
+        .iter()
+        .any(|item| item.contains(hash)));
+}
+
+#[test]
+fn disk_v2_packages_remain_readable_after_v3_is_written() {
+    let fixture = Fixture::new();
+    let backend = Backend::open(fixture.root.join("data")).unwrap();
+    let archive = fixture.root.join("v2.gmbak");
+    let categories = vec!["metadata".to_string()];
+    let package = capture_disk(
+        &backend,
+        &categories,
+        "manual",
+        BackupMode::LibraryExport,
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
+    assert_eq!(package.manifest.version, FORMAT_VERSION);
+    write_disk_package(&backend, package, &archive, DiskBackupPolicy::default()).unwrap();
+    rewrite_manifest_version(&archive, 2);
+
+    let target = Backend::open(fixture.root.join("target")).unwrap();
+    let prepared = preflight_disk(&target, &archive, DiskBackupPolicy::default()).unwrap();
+    assert_eq!(prepared.manifest.version, 2);
+    assert_eq!(prepared.manifest.categories, categories);
 }
 
 #[test]

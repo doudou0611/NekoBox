@@ -6,7 +6,8 @@ const props = defineProps<{ gameId: string; characterId: string }>();
 const value = ref<Record<string, unknown>>({});
 const loading = ref(false),
   error = ref(''),
-  message = ref('');
+  message = ref(''),
+  missingMedia = ref(0);
 let version = 0;
 async function load(refresh = false) {
   const token = ++version;
@@ -21,6 +22,7 @@ async function load(refresh = false) {
     if (token === version) {
       value.value = result.character;
       message.value = result.message || '';
+      missingMedia.value = result.media_summary?.missing ?? 0;
     }
   } catch (cause) {
     if (token === version) error.value = errorText(cause);
@@ -33,6 +35,7 @@ watch(
   () => {
     value.value = {};
     message.value = '';
+    missingMedia.value = 0;
     void load();
   },
   { immediate: true },
@@ -86,6 +89,9 @@ const sheet = computed(() => characterSheet(value.value));
       {{ error }}<button @click="load()">重试</button>
     </p>
     <p v-if="message" class="sheet-note" role="status">{{ message }}</p>
+    <p v-if="missingMedia" class="sheet-note" role="status">
+      {{ missingMedia }} 张人物图片尚未下载。
+    </p>
   </section>
 </template>
 <style scoped>

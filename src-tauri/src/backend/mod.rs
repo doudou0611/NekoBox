@@ -37,6 +37,7 @@ pub mod metadata_search;
 pub mod metadata_sources;
 pub(crate) mod metadata_text;
 pub mod mixed;
+pub mod nekobox_account;
 pub mod network;
 pub mod nextmoe_access;
 pub mod nextmoe_account;
@@ -57,6 +58,9 @@ pub mod showroom_art;
 mod source_requests;
 pub mod sources;
 pub mod steam;
+pub mod supplemental_media;
+#[cfg(test)]
+mod supplemental_roundtrip_tests;
 pub mod thumbnails;
 pub mod transfer;
 pub mod translation;

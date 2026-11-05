@@ -47,6 +47,10 @@ import {
   startHikariPolling,
   stopHikariPolling,
 } from './stores/hikariField';
+import {
+  startNekoBoxMonitoring,
+  stopNekoBoxMonitoring,
+} from './stores/nekoboxAccount';
 import { refreshBangumi } from './stores/bangumi';
 import {
   appSettings,
@@ -213,6 +217,7 @@ function preventDesktopContextMenu(event: MouseEvent) {
   event.preventDefault();
 }
 onMounted(() => {
+  startNekoBoxMonitoring();
   window.addEventListener('keydown', onShortcut);
   if (desktop)
     document.addEventListener('contextmenu', preventDesktopContextMenu);
@@ -288,6 +293,7 @@ onMounted(() => {
     ).catch(() => {});
 });
 onUnmounted(() => {
+  stopNekoBoxMonitoring();
   clearInterval(playtimeTimer);
   clearTimeout(startupUpdateTimer);
   stopBackupPolling();

@@ -18,7 +18,7 @@ pub struct Data {
     #[serde(default)]
     pub collection_covers: BTreeMap<String, Option<String>>,
 }
-pub const CATEGORIES: [&str; 15] = [
+pub const CATEGORIES: [&str; 16] = [
     "metadata",
     "covers",
     "playtime",
@@ -34,6 +34,7 @@ pub const CATEGORIES: [&str; 15] = [
     "domain_state",
     "custom_fields",
     "assets",
+    "supplemental_data",
 ];
 pub fn selected(categories: &[String], category: &str) -> bool {
     categories.iter().any(|c| c == category)
@@ -56,15 +57,25 @@ fn table_categories(table: &str) -> &[&str] {
         "save_snapshots" => &["save_archives"],
         "screenshots" => &["screenshots"],
         "settings" => &["metadata", "covers", "playtime", "settings"],
-        "game_external_ids" | "game_store_ownerships" => &["identity"],
+        "game_external_ids" => &["identity", "supplemental_data"],
+        "game_store_ownerships" => &["identity"],
         "game_player_state" | "metadata_overrides" | "game_metadata_policies" => &["domain_state"],
         "game_default_installations" => &["device_config"],
         "custom_field_definitions" | "game_custom_field_values" => &["custom_fields"],
-        "assets" => &["assets", "covers", "screenshots", "save_archives"],
+        "assets" => &[
+            "assets",
+            "covers",
+            "screenshots",
+            "save_archives",
+            "supplemental_data",
+        ],
+        "supplemental_snapshots" | "game_supplemental_links" | "supplemental_media_refs" => {
+            &["supplemental_data"]
+        }
         _ => &["invalid"],
     }
 }
-const TABLES: [&str; 25] = [
+const TABLES: [&str; 28] = [
     "assets",
     "custom_field_definitions",
     "games",
@@ -90,6 +101,9 @@ const TABLES: [&str; 25] = [
     "save_snapshots",
     "screenshots",
     "settings",
+    "supplemental_snapshots",
+    "supplemental_media_refs",
+    "game_supplemental_links",
 ];
 fn allowed(table: &str, categories: &[String]) -> bool {
     table_categories(table).is_empty()
@@ -167,6 +181,9 @@ fn primary_keys(table: &str) -> &'static [&'static str] {
         "game_metadata_policies" => &["game_id"],
         "game_default_installations" => &["game_id", "device_id"],
         "game_custom_field_values" => &["game_id", "definition_id"],
+        "game_supplemental_links" => &["id"],
+        "supplemental_media_refs" => &["snapshot_id", "content_revision", "slot_key"],
+        "supplemental_snapshots" => &["id"],
         "settings" => &["key"],
         _ => &["id"],
     }
@@ -321,6 +338,154 @@ fn keep_row(table: &str, row: &mut Row, categories: &[String]) -> bool {
         return false;
     }
     true
+}
+
+fn supplemental_selective(categories: &[String]) -> bool {
+    selected(categories, "supplemental_data")
+        && categories
+            .iter()
+            .all(|category| category == "supplemental_data")
+}
+
+fn project_supplemental_closure(data: &mut Data, categories: &[String]) {
+    if !supplemental_selective(categories) {
+        return;
+    }
+    let game_ids = data
+        .tables
+        .get("game_supplemental_links")
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("game_id").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    if let Some(games) = data.tables.get_mut("games") {
+        games.retain(|row| {
+            row.get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|game_id| game_ids.contains(game_id))
+        });
+    }
+    if let Some(identities) = data.tables.get_mut("game_external_ids") {
+        identities.retain(|row| {
+            row.get("binding_status").and_then(Value::as_str) == Some("confirmed")
+                && row
+                    .get("game_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|game_id| game_ids.contains(game_id))
+        });
+    }
+}
+
+#[derive(Default)]
+struct PreservedSupplemental {
+    assets: Vec<Row>,
+    snapshots: Vec<Row>,
+    media: Vec<Row>,
+    links: Vec<Row>,
+}
+
+fn snapshot_supplemental(connection: &Connection) -> Result<PreservedSupplemental> {
+    let media = rows(connection, "supplemental_media_refs")?;
+    let hashes = media
+        .iter()
+        .filter_map(|row| row.get("asset_sha256").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    let assets = rows(connection, "assets")?
+        .into_iter()
+        .filter(|row| {
+            row.get("sha256")
+                .and_then(Value::as_str)
+                .is_some_and(|sha256| hashes.contains(sha256))
+        })
+        .collect();
+    Ok(PreservedSupplemental {
+        assets,
+        snapshots: rows(connection, "supplemental_snapshots")?,
+        media,
+        links: rows(connection, "game_supplemental_links")?,
+    })
+}
+
+fn insert_row_if_present(connection: &Connection, table: &str, row: &Row) -> Result<()> {
+    if row.is_empty() {
+        return Ok(());
+    }
+    let keys = row.keys().cloned().collect::<Vec<_>>();
+    let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
+    let placeholders = vec!["?"; keys.len()].join(",");
+    connection.execute(
+        &format!(
+            "INSERT OR IGNORE INTO {table}({}) VALUES({placeholders})",
+            keys.join(",")
+        ),
+        params_from_iter(values.iter()),
+    )?;
+    Ok(())
+}
+
+fn restore_preserved_supplemental(
+    connection: &Connection,
+    preserved: &PreservedSupplemental,
+) -> Result<()> {
+    for row in &preserved.assets {
+        insert_row_if_present(connection, "assets", row)?;
+    }
+    for row in &preserved.snapshots {
+        insert_row_if_present(connection, "supplemental_snapshots", row)?;
+    }
+    for row in &preserved.media {
+        let mut row = row.clone();
+        if let Some(sha256) = row.get("asset_sha256").and_then(Value::as_str) {
+            let exists = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM assets WHERE sha256=?1)",
+                [sha256],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !exists {
+                row.insert("asset_sha256".into(), Value::Null);
+            }
+        }
+        if row.is_empty() {
+            continue;
+        }
+        let keys = row.keys().cloned().collect::<Vec<_>>();
+        let values = row.values().map(sql_value).collect::<Result<Vec<_>>>()?;
+        let assignments = keys
+            .iter()
+            .filter(|key| !["snapshot_id", "content_revision", "slot_key"].contains(&key.as_str()))
+            .map(|key| format!("{key}=excluded.{key}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        connection.execute(
+            &format!(
+                "INSERT INTO supplemental_media_refs({}) VALUES({})
+                 ON CONFLICT(snapshot_id,content_revision,slot_key) DO UPDATE SET {assignments}",
+                keys.join(","),
+                vec!["?"; keys.len()].join(",")
+            ),
+            params_from_iter(values.iter()),
+        )?;
+    }
+    for row in &preserved.links {
+        let exists = row
+            .get("game_id")
+            .and_then(Value::as_str)
+            .map(|game_id| {
+                connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM games WHERE id=?1)",
+                    [game_id],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .transpose()?
+            .unwrap_or(false);
+        if exists {
+            insert_row_if_present(connection, "game_supplemental_links", row)?;
+        }
+    }
+    Ok(())
 }
 
 fn retain_referenced_assets(data: &mut Data, categories: &[String]) -> Result<()> {
@@ -530,6 +695,240 @@ fn validate_legacy_hf_evidence(data: &Data) -> Result<()> {
 }
 
 impl Database {
+    fn map_supplemental_game_ids(&self, data: &Data) -> Result<Data> {
+        let game_ids = data
+            .tables
+            .get("game_supplemental_links")
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get("game_id").and_then(Value::as_str))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        if game_ids.is_empty() {
+            return Ok(data.clone());
+        }
+
+        let mut identities = BTreeMap::<String, Vec<(String, String, String)>>::new();
+        for row in data.tables.get("game_external_ids").into_iter().flatten() {
+            if row.get("binding_status").and_then(Value::as_str) != Some("confirmed") {
+                continue;
+            }
+            let Some(game_id) = row.get("game_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(provider) = row.get("provider").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(entity_type) = row.get("entity_type").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(external_id) = row.get("external_id").and_then(Value::as_str) else {
+                continue;
+            };
+            identities.entry(game_id.to_owned()).or_default().push((
+                provider.to_owned(),
+                entity_type.to_owned(),
+                external_id.to_owned(),
+            ));
+        }
+
+        let mut mapping = BTreeMap::<String, String>::new();
+        for game_id in game_ids {
+            let mut candidates = BTreeSet::new();
+            for (provider, entity_type, external_id) in
+                identities.get(&game_id).into_iter().flatten()
+            {
+                let entity = match entity_type.as_str() {
+                    "work" => super::external_ids::ExternalEntity::Work,
+                    "release" => super::external_ids::ExternalEntity::Release,
+                    "store_app" => super::external_ids::ExternalEntity::StoreApp,
+                    _ => return Err(backend::invalid("备份中的作品身份类型无效。")),
+                };
+                match super::external_ids::resolve_with_connection(
+                    &self.connection,
+                    provider,
+                    entity,
+                    external_id,
+                )? {
+                    super::external_ids::IdentityResolution::Confirmed(target) => {
+                        candidates.insert(target);
+                    }
+                    super::external_ids::IdentityResolution::Conflict => {
+                        return Err(backend::invalid(
+                            "补充资料关联的作品身份在目标库中存在冲突。",
+                        ));
+                    }
+                    super::external_ids::IdentityResolution::Unbound => {}
+                }
+            }
+            if candidates.len() > 1 {
+                return Err(backend::invalid(
+                    "补充资料关联的作品身份匹配到多个目标作品。",
+                ));
+            }
+            mapping.insert(
+                game_id.clone(),
+                candidates.into_iter().next().unwrap_or(game_id),
+            );
+        }
+
+        let mut mapped = data.clone();
+        for row in mapped.tables.get_mut("games").into_iter().flatten() {
+            if let Some(game_id) = row.get("id").and_then(Value::as_str) {
+                if let Some(target) = mapping.get(game_id) {
+                    row.insert("id".into(), Value::String(target.clone()));
+                }
+            }
+        }
+        for row in mapped
+            .tables
+            .get_mut("game_supplemental_links")
+            .into_iter()
+            .flatten()
+        {
+            if let Some(game_id) = row.get("game_id").and_then(Value::as_str) {
+                if let Some(target) = mapping.get(game_id) {
+                    row.insert("game_id".into(), Value::String(target.clone()));
+                }
+            }
+        }
+        if let Some(identities) = mapped.tables.get_mut("game_external_ids") {
+            let mut restored = Vec::with_capacity(identities.len());
+            for mut row in identities.drain(..) {
+                let source_game = row
+                    .get("game_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let target_game = mapping.get(&source_game).cloned().unwrap_or(source_game);
+                let provider = row
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let entity_type = row
+                    .get("entity_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let external_id = row
+                    .get("external_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let exists = self.connection.query_row(
+                    "SELECT EXISTS(
+                    SELECT 1 FROM game_external_ids
+                    WHERE provider=?1 AND entity_type=?2 AND external_id=?3
+                 )",
+                    rusqlite::params![provider, entity_type, external_id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if exists {
+                    continue;
+                }
+                row.insert(
+                    "id".into(),
+                    Value::String(format!("external-restore:{}", backend::id())),
+                );
+                row.insert("game_id".into(), Value::String(target_game));
+                restored.push(row);
+            }
+            *identities = restored;
+        }
+        Ok(mapped)
+    }
+}
+
+impl Database {
+    // Selective restores merge complete source revisions; unrelated local
+    // documents and newer local revisions remain authoritative.
+    fn merge_supplemental_restore(&self, mut data: Data) -> Result<Data> {
+        let mut mapping = BTreeMap::<String, String>::new();
+        let mut retained = BTreeSet::new();
+        for row in data
+            .tables
+            .get_mut("supplemental_snapshots")
+            .into_iter()
+            .flatten()
+        {
+            let incoming_id = row["id"].as_str().unwrap_or_default().to_owned();
+            let existing = self.connection.query_row(
+                "SELECT id,fetched_at,content_sha256 FROM supplemental_snapshots
+                 WHERE provider=?1 AND subject_type=?2 AND subject_id=?3 AND kind=?4 AND variant=?5",
+                rusqlite::params![row["provider"].as_str(), row["subject_type"].as_str(), row["subject_id"].as_str(), row["kind"].as_str(), row["variant"].as_str()],
+                |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)),
+            ).optional()?;
+            if let Some((id, at, hash)) = existing {
+                let source_at = row["fetched_at"].as_str().unwrap_or_default();
+                let source_time = chrono::DateTime::parse_from_rfc3339(source_at)
+                    .map_err(|_| backend::invalid("补充资料时间无效。"))?;
+                let local_time = chrono::DateTime::parse_from_rfc3339(&at)
+                    .map_err(|_| backend::invalid("本地补充资料时间无效。"))?;
+                if (local_time, hash.as_str())
+                    >= (
+                        source_time,
+                        row["content_sha256"].as_str().unwrap_or_default(),
+                    )
+                {
+                    retained.insert(incoming_id.clone());
+                }
+                mapping.insert(incoming_id, id.clone());
+                row.insert("id".into(), Value::String(id));
+            }
+        }
+        // Apply retention before rewriting IDs; snapshots may use historic IDs.
+        if let Some(media) = data.tables.get_mut("supplemental_media_refs") {
+            media.retain(|r| !retained.contains(r["snapshot_id"].as_str().unwrap_or_default()));
+            for row in media {
+                if let Some(id) = row
+                    .get("snapshot_id")
+                    .and_then(Value::as_str)
+                    .and_then(|id| mapping.get(id))
+                {
+                    row.insert("snapshot_id".into(), Value::String(id.clone()));
+                }
+            }
+        }
+        let retained_targets = retained
+            .iter()
+            .filter_map(|id| mapping.get(id))
+            .collect::<BTreeSet<_>>();
+        if let Some(snapshots) = data.tables.get_mut("supplemental_snapshots") {
+            snapshots.retain(|r| {
+                !retained_targets.contains(&r["id"].as_str().unwrap_or_default().to_owned())
+            });
+        }
+        for row in data
+            .tables
+            .get_mut("game_supplemental_links")
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = row
+                .get("snapshot_id")
+                .and_then(Value::as_str)
+                .and_then(|id| mapping.get(id))
+            {
+                row.insert("snapshot_id".into(), Value::String(id.clone()));
+            }
+            let existing_id = self.connection.query_row(
+                "SELECT id FROM game_supplemental_links WHERE game_id=?1 AND snapshot_id=?2 AND role=?3",
+                rusqlite::params![row["game_id"].as_str(),row["snapshot_id"].as_str(),row["role"].as_str()],
+                |r| r.get::<_,String>(0),
+            ).optional()?;
+            if let Some(id) = existing_id {
+                row.insert("id".into(), Value::String(id));
+            }
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn application_backup_asset_is_referenced(&self, sha256: &str) -> Result<bool> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM asset_refs WHERE sha256=?1)",
+            [sha256],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(crate) fn export_application_data(&self, categories: &[String]) -> Result<Data> {
         let mut data = Data::default();
         for table in TABLES {
@@ -588,6 +987,7 @@ impl Database {
                 }
             }
         }
+        project_supplemental_closure(&mut data, categories);
         retain_referenced_assets(&mut data, categories)?;
         Ok(data)
     }
@@ -604,6 +1004,13 @@ impl Database {
         categories: &[String],
         save_paths: &BTreeMap<String, String>,
     ) -> Result<()> {
+        let mapped_data;
+        let data = if supplemental_selective(categories) {
+            mapped_data = self.merge_supplemental_restore(self.map_supplemental_game_ids(data)?)?;
+            &mapped_data
+        } else {
+            data
+        };
         // Validate against the actual released schema and the chosen category policy.
         let reference = Database::in_memory()?;
         for (table, records) in &data.tables {
@@ -633,6 +1040,11 @@ impl Database {
         }
         validate_legacy_hf_evidence(data)?;
         let tx = self.connection.transaction()?;
+        let preserved_supplemental = if selected(categories, "supplemental_data") {
+            None
+        } else {
+            Some(snapshot_supplemental(&tx)?)
+        };
         let retained_covers = if selected(categories, "groups") && !selected(categories, "covers") {
             rows(&tx, "collections")?
         } else {
@@ -641,19 +1053,44 @@ impl Database {
         // Both a full backup and a portable library export replace the library.
         let full = crate::backend::application_backup::FULL_BACKUP_CATEGORIES
             .iter()
-            .all(|c| selected(categories, c));
-        let library_replace = crate::backend::application_backup::EXPORT_CATEGORIES
-            .iter()
-            .all(|c| selected(categories, c));
+            .all(|c| selected(categories, c))
+            || crate::backend::application_backup::LEGACY_FULL_BACKUP_CATEGORIES
+                .iter()
+                .all(|c| selected(categories, c));
+        let library_replace = full
+            || crate::backend::application_backup::EXPORT_CATEGORIES
+                .iter()
+                .filter(|c| !matches!(**c, "supplemental_data" | "settings"))
+                .all(|c| selected(categories, c));
         if selected(categories, "domain_state") || selected(categories, "playtime") {
             tx.execute("DELETE FROM play_session_runtime", [])?;
         }
+        if selected(categories, "supplemental_data") && !supplemental_selective(categories) {
+            tx.execute("DELETE FROM game_supplemental_links", [])?;
+            tx.execute("DELETE FROM supplemental_media_refs", [])?;
+            tx.execute("DELETE FROM supplemental_snapshots", [])?;
+        }
         for table in TABLES.into_iter().rev() {
-            if !["games", "game_installations", "save_profiles", "settings"].contains(&table)
-                && allowed(table, categories)
-                || (full || library_replace)
-                    && ["games", "game_installations", "save_profiles"].contains(&table)
+            let delete = if supplemental_selective(categories)
+                && [
+                    "supplemental_snapshots",
+                    "supplemental_media_refs",
+                    "game_supplemental_links",
+                ]
+                .contains(&table)
             {
+                false
+            } else if table == "game_external_ids" {
+                selected(categories, "identity") || full || library_replace
+            } else if table == "assets" && supplemental_selective(categories) {
+                false
+            } else {
+                !["games", "game_installations", "save_profiles", "settings"].contains(&table)
+                    && allowed(table, categories)
+                    || (full || library_replace)
+                        && ["games", "game_installations", "save_profiles"].contains(&table)
+            };
+            if delete {
                 tx.execute(&format!("DELETE FROM {table}"), [])?;
             }
         }
@@ -683,6 +1120,19 @@ impl Database {
             {
                 tx.execute(
                     "DELETE FROM settings WHERE id=?",
+                    [row["id"].as_str().unwrap_or_default()],
+                )?;
+            }
+        }
+        if supplemental_selective(categories) {
+            for row in data
+                .tables
+                .get("supplemental_snapshots")
+                .into_iter()
+                .flatten()
+            {
+                tx.execute(
+                    "DELETE FROM supplemental_media_refs WHERE snapshot_id=?1",
                     [row["id"].as_str().unwrap_or_default()],
                 )?;
             }
@@ -788,6 +1238,9 @@ impl Database {
             &tx,
             &domain_projection,
         )?;
+        if let Some(preserved) = &preserved_supplemental {
+            restore_preserved_supplemental(&tx, preserved)?;
+        }
         for row in retained_covers {
             tx.execute(
                 "UPDATE collections SET cover_path=? WHERE id=?",
@@ -1141,6 +1594,7 @@ impl Data {
         if selected(categories, "covers") {
             data.collection_covers = self.collection_covers.clone();
         }
+        project_supplemental_closure(&mut data, categories);
         retain_referenced_assets(&mut data, categories)?;
         Ok(data)
     }
@@ -1163,6 +1617,435 @@ mod tests {
             )
             .unwrap();
         db
+    }
+
+    #[test]
+    fn selective_supplemental_restore_keeps_newer_and_unrelated_local_documents() {
+        use crate::database::supplemental::{SupplementalKind, SupplementalSnapshot};
+        let source = fixture();
+        let mut target = fixture();
+        let mut snapshot = SupplementalSnapshot {
+            provider: "kun".into(),
+            subject_type: "work".into(),
+            subject_id: "517".into(),
+            kind: SupplementalKind::Story,
+            variant: String::new(),
+            payload: serde_json::json!({"version":"old"}),
+            result_state: "found".into(),
+            fetched_at: "2026-11-01T00:00:00Z".into(),
+            next_cursor: None,
+        };
+        source
+            .save_supplemental_snapshot(&snapshot, Some("g"), Some("story"), Some("binding"))
+            .unwrap();
+        snapshot.payload = serde_json::json!({"version":"new"});
+        snapshot.fetched_at = "2026-11-03T00:00:00Z".into();
+        target
+            .save_supplemental_snapshot(&snapshot, Some("g"), Some("story"), Some("binding"))
+            .unwrap();
+        snapshot.subject_id = "other".into();
+        target
+            .save_supplemental_snapshot(&snapshot, Some("g"), Some("story"), Some("binding"))
+            .unwrap();
+        let categories = vec!["supplemental_data".to_owned()];
+        let data = source.export_application_data(&categories).unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let local = target
+            .supplemental_snapshot("kun", "work", "517", SupplementalKind::Story, "")
+            .unwrap()
+            .unwrap();
+        assert_eq!(local.payload["version"], "new");
+        assert!(target
+            .supplemental_snapshot("kun", "work", "other", SupplementalKind::Story, "")
+            .unwrap()
+            .is_some());
+        // Repeating the restore must retain the same links and revisions.
+        target.restore_application_data(&data, &categories).unwrap();
+        assert_eq!(
+            rows(&target.connection, "game_supplemental_links")
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn supplemental_backup_round_trips_without_generic_assets_selection() {
+        let source = fixture();
+        let snapshot = "supplemental:kun:work:517:story";
+        let hash = "33f011ed3a865f8c5e8526378f0c9a4d9895720e0c7406e6d885cc7dba610d83";
+        source
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('extra-game','Unrelated game')",
+                [],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO game_external_ids(
+                    id,game_id,provider,entity_type,external_id,binding_status,origin
+                 ) VALUES(
+                    'identity-g','g','kun','work','517','confirmed','import'
+                 )",
+                [],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO game_external_ids(
+                    id,game_id,provider,entity_type,external_id,binding_status,origin
+                 ) VALUES(
+                    'identity-extra','extra-game','kun','work','999','confirmed','import'
+                 )",
+                [],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO supplemental_snapshots(
+                    id,provider,subject_type,subject_id,kind,variant,
+                    payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+                 ) VALUES(?1,'kun','work','517','story','',1,
+                         '{\"source_url\":\"https://example.invalid/story\"}',?2,'found',
+                         '2026-11-02T00:00:00Z')",
+                rusqlite::params![snapshot, hash],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO game_supplemental_links(
+                    id,game_id,snapshot_id,role,binding_fingerprint
+                 ) VALUES('story-link','g',?1,'story','kun:work:517:v1')",
+                [snapshot],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO assets(
+                    sha256,managed_relative_path,size_bytes,media_type,availability
+                 ) VALUES(?1,?2,5,'image/png','available')",
+                rusqlite::params![hash, format!("assets/{hash}")],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO supplemental_media_refs(
+                    snapshot_id,content_revision,slot_key,semantic_role,source_url,asset_sha256
+                 ) VALUES(?1,'r1','character:517:portrait','portrait',
+                         'https://example.invalid/portrait.png',?2)",
+                rusqlite::params![snapshot, hash],
+            )
+            .unwrap();
+
+        let categories = vec!["supplemental_data".to_string()];
+        let data = source.export_application_data(&categories).unwrap();
+        assert_eq!(data.tables["supplemental_snapshots"].len(), 1);
+        assert_eq!(data.tables["game_supplemental_links"].len(), 1);
+        assert_eq!(data.tables["supplemental_media_refs"].len(), 1);
+        assert_eq!(data.tables["assets"].len(), 1);
+        assert_eq!(
+            data.tables["games"]
+                .iter()
+                .filter_map(|row| row.get("id").and_then(Value::as_str))
+                .collect::<Vec<_>>(),
+            ["g"]
+        );
+        assert_eq!(
+            data.tables["game_external_ids"]
+                .iter()
+                .filter_map(|row| row.get("game_id").and_then(Value::as_str))
+                .collect::<Vec<_>>(),
+            ["g"]
+        );
+        assert_eq!(
+            data.tables["supplemental_snapshots"][0]["payload_json"].as_str(),
+            Some("{\"source_url\":\"https://example.invalid/story\"}")
+        );
+        assert_eq!(
+            data.tables["supplemental_media_refs"][0]["source_url"].as_str(),
+            Some("https://example.invalid/portrait.png")
+        );
+        assert!(!data.tables.contains_key("metadata_records"));
+
+        let mut target = Database::in_memory().unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let links: i64 = target
+            .connection
+            .query_row("SELECT count(*) FROM game_supplemental_links", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let media: i64 = target
+            .connection
+            .query_row("SELECT count(*) FROM supplemental_media_refs", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!((links, media), (1, 1));
+    }
+
+    #[test]
+    fn supplemental_selective_restore_maps_confirmed_identity_to_existing_game() {
+        let source = fixture();
+        let snapshot = "supplemental:kun:work:517:story";
+        source
+            .connection
+            .execute(
+                "INSERT INTO game_external_ids(
+                    id,game_id,provider,entity_type,external_id,binding_status,origin
+                 ) VALUES(
+                    'source-identity','g','kun','work','517','confirmed','import'
+                 )",
+                [],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO supplemental_snapshots(
+                    id,provider,subject_type,subject_id,kind,variant,
+                    payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+                 ) VALUES(?1,'kun','work','517','story','',1,'{}',
+                          '0000000000000000000000000000000000000000000000000000000000000000',
+                          'found','2026-11-02T00:00:00Z')",
+                [snapshot],
+            )
+            .unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO game_supplemental_links(
+                    id,game_id,snapshot_id,role,binding_fingerprint
+                 ) VALUES('story-link','g',?1,'story','kun:work:517:v1')",
+                [snapshot],
+            )
+            .unwrap();
+        let categories = vec!["supplemental_data".to_string()];
+        let data = source.export_application_data(&categories).unwrap();
+
+        let mut target = Database::in_memory().unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('target-game','Target title')",
+                [],
+            )
+            .unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO game_external_ids(
+                    id,game_id,provider,entity_type,external_id,binding_status,origin
+                 ) VALUES(
+                    'target-identity','target-game','kun','work','517','confirmed','manual'
+                 )",
+                [],
+            )
+            .unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let linked_game: String = target
+            .connection
+            .query_row(
+                "SELECT game_id FROM game_supplemental_links WHERE id='story-link'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let source_game_exists: bool = target
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM games WHERE id='g')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let identity_game: String = target
+            .connection
+            .query_row(
+                "SELECT game_id FROM game_external_ids
+                 WHERE provider='kun' AND entity_type='work' AND external_id='517'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked_game, "target-game");
+        assert_eq!(identity_game, "target-game");
+        assert!(!source_game_exists);
+    }
+
+    #[test]
+    fn metadata_restore_does_not_clear_existing_supplemental_data() {
+        let source = fixture();
+        let mut target = Database::in_memory().unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO supplemental_snapshots(
+                    id,provider,subject_type,subject_id,kind,variant,
+                    payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+                 ) VALUES('existing','kun','work','517','story','',1,'{}',
+                          '0000000000000000000000000000000000000000000000000000000000000000',
+                          'found','2026-11-02T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let categories = vec!["metadata".to_string()];
+        let data = source.export_application_data(&categories).unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let snapshots: i64 = target
+            .connection
+            .query_row("SELECT count(*) FROM supplemental_snapshots", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(snapshots, 1);
+    }
+
+    #[test]
+    fn legacy_full_backup_restores_as_complete_replacement() {
+        let source = Database::in_memory().unwrap();
+        source
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('shared-game','Backup game')",
+                [],
+            )
+            .unwrap();
+        let categories = crate::backend::application_backup::LEGACY_FULL_BACKUP_CATEGORIES
+            .iter()
+            .map(|category| (*category).to_owned())
+            .collect::<Vec<_>>();
+        let data = source.export_application_data(&categories).unwrap();
+
+        let mut target = Database::in_memory().unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('shared-game','Target title')",
+                [],
+            )
+            .unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO games(id,title) VALUES('target-only','Target only')",
+                [],
+            )
+            .unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO supplemental_snapshots(
+                    id,provider,subject_type,subject_id,kind,variant,
+                    payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+                 ) VALUES('kept-supplemental','kun','work','517','story','',1,'{}',
+                          '0000000000000000000000000000000000000000000000000000000000000000',
+                          'found','2026-11-02T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO game_supplemental_links(
+                    id,game_id,snapshot_id,role,binding_fingerprint
+                 ) VALUES('kept-link','shared-game','kept-supplemental','story',
+                          'kun:work:517:v1')",
+                [],
+            )
+            .unwrap();
+        target.restore_application_data(&data, &categories).unwrap();
+        let titles = target
+            .connection
+            .prepare("SELECT title FROM games ORDER BY title")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(titles, ["Backup game"]);
+        let kept_link: String = target
+            .connection
+            .query_row(
+                "SELECT game_id FROM game_supplemental_links WHERE id='kept-link'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept_link, "shared-game");
+    }
+
+    #[test]
+    fn failed_supplemental_restore_rolls_back_existing_supplemental_rows() {
+        let mut target = Database::in_memory().unwrap();
+        target
+            .connection
+            .execute(
+                "INSERT INTO supplemental_snapshots(
+                    id,provider,subject_type,subject_id,kind,variant,
+                    payload_schema_version,payload_json,content_sha256,result_state,fetched_at
+                 ) VALUES('keep','kun','work','517','story','',1,'{}',
+                          '0000000000000000000000000000000000000000000000000000000000000000',
+                          'found','2026-11-02T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let data: Data = serde_json::from_value(serde_json::json!({
+            "tables": {
+                "supplemental_snapshots": [{
+                    "id": "incoming",
+                    "provider": "kun",
+                    "subject_type": "work",
+                    "subject_id": "518",
+                    "kind": "story",
+                    "variant": "",
+                    "payload_schema_version": 1,
+                    "payload_json": "{}",
+                    "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                    "result_state": "found",
+                    "fetched_at": "2026-11-02T00:00:00Z",
+                    "expires_at": null,
+                    "next_cursor": null,
+                    "created_at": "2026-11-02T00:00:00Z"
+                }],
+                "game_supplemental_links": [{
+                    "id": "incoming-link",
+                    "game_id": "missing-game",
+                    "snapshot_id": "incoming",
+                    "role": "story",
+                    "binding_fingerprint": "kun:work:518:v1",
+                    "updated_at": "2026-11-02T00:00:00Z"
+                }]
+            }
+        }))
+        .unwrap();
+        let categories = vec!["supplemental_data".to_string()];
+        assert!(target.restore_application_data(&data, &categories).is_err());
+        let kept: bool = target
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM supplemental_snapshots WHERE id='keep')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let incoming: bool = target
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM supplemental_snapshots WHERE id='incoming')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(kept);
+        assert!(!incoming);
     }
     fn hf_app() -> crate::backend::hikarifield::App {
         serde_json::from_value(serde_json::json!({

@@ -19,7 +19,7 @@ mod streaming;
 pub const KEY: &str = "backup.config";
 /// Portable library facts and resources. Device paths, original screenshots,
 /// installed source files, fonts and save-file trees are deliberately absent.
-pub const EXPORT_CATEGORIES: [&str; 10] = [
+pub const EXPORT_CATEGORIES: [&str; 11] = [
     "metadata",
     "covers",
     "playtime",
@@ -30,8 +30,27 @@ pub const EXPORT_CATEGORIES: [&str; 10] = [
     "domain_state",
     "custom_fields",
     "assets",
+    "supplemental_data",
 ];
-pub const FULL_BACKUP_CATEGORIES: [&str; 15] = [
+pub const FULL_BACKUP_CATEGORIES: [&str; 16] = [
+    "metadata",
+    "covers",
+    "playtime",
+    "groups",
+    "personal",
+    "settings",
+    "identity",
+    "domain_state",
+    "custom_fields",
+    "assets",
+    "supplemental_data",
+    "device_config",
+    "fonts",
+    "screenshots",
+    "save_archives",
+    "current_saves",
+];
+pub const LEGACY_FULL_BACKUP_CATEGORIES: [&str; 15] = [
     "metadata",
     "covers",
     "playtime",
@@ -301,6 +320,14 @@ struct Journal {
     credentials: bool,
     swaps: Vec<Swap>,
     safety_file: String,
+    #[serde(default)]
+    attachments: Vec<JournalAttachment>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct JournalAttachment {
+    relative: String,
+    size_bytes: u64,
+    sha256: String,
 }
 pub struct Package {
     pub manifest: Manifest,
@@ -352,7 +379,7 @@ fn package_format_and_manifest(
         serde_json::from_slice(&bytes).map_err(|_| invalid("备份清单无效。"))?;
     let format = match probe.version {
         1 => PackageFormat::Legacy,
-        2 => PackageFormat::Disk,
+        2 | 3 => PackageFormat::Disk,
         _ => return Err(invalid("备份版本或标识不兼容。")),
     };
     let manifest: Manifest =
@@ -1632,6 +1659,43 @@ pub fn cancel_restore(b: &Backend) -> Result<bool> {
     let _ = NativeVault::new(b, "dev.galgame.manager.restore.password")?.delete();
     Ok(true)
 }
+fn legacy_attachment_category(name: &str, chosen: &[String]) -> Option<&'static str> {
+    let category = if name.starts_with("assets/") {
+        "assets"
+    } else if name.starts_with("fonts/") {
+        "fonts"
+    } else if name.starts_with("covers/") {
+        "covers"
+    } else if name.starts_with("backup-screenshots/") {
+        "screenshots"
+    } else if name.starts_with("save-backups/") {
+        "save_archives"
+    } else {
+        return None;
+    };
+    selected(chosen, category).then_some(category)
+}
+fn legacy_new_attachment_plan(
+    backend: &Backend,
+    pack: &Package,
+    chosen: &[String],
+) -> Result<Vec<JournalAttachment>> {
+    let mut planned = Vec::new();
+    for (name, bytes) in &pack.attachments {
+        if name.starts_with("current-saves/")
+            || legacy_attachment_category(name, chosen).is_none()
+            || backend.data_directory.join(name).exists()
+        {
+            continue;
+        }
+        planned.push(JournalAttachment {
+            relative: name.clone(),
+            size_bytes: bytes.len() as u64,
+            sha256: hash(bytes),
+        });
+    }
+    Ok(planned)
+}
 fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<()> {
     if !selected(chosen, "covers") {
         strip_custom_artwork(&mut pack.data)?;
@@ -1640,18 +1704,9 @@ fn restore_assets(b: &Backend, pack: &mut Package, chosen: &[String]) -> Result<
         if name.starts_with("current-saves/") {
             continue;
         }
-        let category = if name.starts_with("fonts/") {
-            "fonts"
-        } else if name.starts_with("covers/") {
-            "covers"
-        } else if name.starts_with("backup-screenshots/") {
-            "screenshots"
-        } else {
-            "save_archives"
-        };
-        if !selected(chosen, category) {
+        let Some(category) = legacy_attachment_category(name, chosen) else {
             continue;
-        }
+        };
         if category == "fonts" {
             let filename = name
                 .strip_prefix("fonts/")
@@ -1779,6 +1834,26 @@ fn rollback(b: &Backend, j: &Journal) -> Result<()> {
     let path = journal_path(b, &j.safety_file)?;
     let db = Database::verified_snapshot(&path)?;
     b.database()?.restore_verified_snapshot(&db)?;
+    for attachment in &j.attachments {
+        if !files::valid_name(&attachment.relative) {
+            return Err(invalid("恢复回滚附件路径无效。"));
+        }
+        let referenced = b
+            .database()?
+            .application_backup_asset_is_referenced(&attachment.sha256)?;
+        if referenced {
+            continue;
+        }
+        let path = b.data_directory.join(&attachment.relative);
+        if path.exists() {
+            files::plain(&path)?;
+            if fs::metadata(&path).map_err(io)?.len() == attachment.size_bytes
+                && files::digest(&path, attachment.size_bytes)?.sha256 == attachment.sha256
+            {
+                fs::remove_file(path).map_err(io)?;
+            }
+        }
+    }
     if j.credentials {
         if let Some(old) = NativeVault::new(b, "dev.galgame.manager.restore.credentials")?.read()? {
             let old = serde_json::from_str(&old).map_err(|_| invalid("凭据回滚状态无效。"))?;
@@ -1871,11 +1946,26 @@ pub fn recover(b: &Backend) -> Result<()> {
         };
         let safety_file = format!("safety-{}.sqlite3", id());
         b.database()?.snapshot_to(&journal_path(b, &safety_file)?)?;
+        let attachments = if let Some(prepared) = disk.as_ref() {
+            streaming::new_attachment_plan(b, prepared, &pending.categories)?
+                .into_iter()
+                .map(|(relative, size_bytes, sha256)| JournalAttachment {
+                    relative,
+                    size_bytes,
+                    sha256,
+                })
+                .collect()
+        } else if let Some(pack) = pack.as_ref() {
+            legacy_new_attachment_plan(b, pack, &pending.categories)?
+        } else {
+            return Err(invalid("恢复包状态无效。"));
+        };
         let mut journal = Journal {
             committed: false,
             credentials: selected(&pending.categories, "credentials"),
             swaps: Vec::new(),
             safety_file,
+            attachments,
         };
         if selected(&pending.categories, "credentials") {
             let old = credential_values(b)?;
@@ -2504,7 +2594,7 @@ mod tests {
         let (format, manifest) =
             package_format_and_manifest(Path::new(&full.path), policy.max_json_bytes).unwrap();
         assert_eq!(format, PackageFormat::Disk);
-        assert_eq!(manifest.unwrap().version, 2);
+        assert_eq!(manifest.unwrap().version, 3);
 
         let encrypted = root.join(format!("GalgameManager-{}.gmbak", id()));
         fs::write(&encrypted, b"GMBKENC1retired").unwrap();
@@ -2649,6 +2739,7 @@ mod tests {
                     credentials: false,
                     swaps: vec![],
                     safety_file: String::new(),
+                    attachments: vec![],
                 },
             )
             .unwrap();
@@ -3375,6 +3466,7 @@ mod tests {
                 original: original.to_str().unwrap().into(),
                 stage: stage.to_str().unwrap().into(),
             }],
+            attachments: vec![],
         };
         write_restore_state(&b, JOURNAL_FILE, &journal).unwrap();
         drop(b);
@@ -3393,6 +3485,67 @@ mod tests {
         assert!(!restore_state_path(&b, JOURNAL_FILE).unwrap().exists());
         drop(b);
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn failed_restore_removes_only_new_unreferenced_attachments() {
+        let root = root();
+        let b = Backend::open(root.join("data")).unwrap();
+        fs::create_dir_all(root.join("data/application-restores")).unwrap();
+        fs::create_dir_all(b.data_directory.join("assets")).unwrap();
+        let shared_sha = "11".repeat(32);
+        let private_bytes = b"private restore attachment";
+        let private_sha = hash(private_bytes);
+        let shared = format!("assets/{shared_sha}");
+        let private = format!("assets/{private_sha}");
+        let connection =
+            rusqlite::Connection::open(b.data_directory.join("galgame-manager.sqlite3")).unwrap();
+        connection
+            .execute(
+                "INSERT INTO assets(
+                    sha256,managed_relative_path,size_bytes,media_type,availability
+                 ) VALUES(?1,?2,5,'image/png','available')",
+                rusqlite::params![shared_sha, shared],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO games(id,title,cover_asset_sha256)
+                 VALUES('shared-game','Shared',?1)",
+                [&shared_sha],
+            )
+            .unwrap();
+        drop(connection);
+        let safety_file = format!("safety-{}.sqlite3", id());
+        b.database()
+            .unwrap()
+            .snapshot_to(&journal_path(&b, &safety_file).unwrap())
+            .unwrap();
+        fs::write(b.data_directory.join(&shared), b"shared image").unwrap();
+        fs::write(b.data_directory.join(&private), private_bytes).unwrap();
+        let journal = Journal {
+            committed: false,
+            credentials: false,
+            safety_file,
+            swaps: vec![],
+            attachments: vec![
+                JournalAttachment {
+                    relative: shared,
+                    size_bytes: 12,
+                    sha256: shared_sha,
+                },
+                JournalAttachment {
+                    relative: private.clone(),
+                    size_bytes: private_bytes.len() as u64,
+                    sha256: private_sha,
+                },
+            ],
+        };
+        rollback(&b, &journal).unwrap();
+        assert!(b
+            .data_directory
+            .join(format!("assets/{}", "11".repeat(32)))
+            .is_file());
+        assert!(!b.data_directory.join(private).exists());
     }
     #[test]
     fn committed_external_journal_finishes_cleanup_without_rolling_back() {
@@ -3420,6 +3573,7 @@ mod tests {
                 original: path_text(&original).unwrap(),
                 stage: path_text(&stage).unwrap(),
             }],
+            attachments: vec![],
         };
         write_restore_state(&b, JOURNAL_FILE, &journal).unwrap();
         write_restore_state(&b, JOURNAL_COMMITTED_FILE, &true).unwrap();

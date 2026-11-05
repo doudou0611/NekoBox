@@ -5,6 +5,7 @@
 //! status persistence, attachment sequencing and the automatic scheduler.
 
 mod assets;
+mod supplemental;
 mod transport;
 
 #[cfg(test)]
@@ -491,6 +492,11 @@ pub fn save_config(backend: &Backend, request: SaveConfig) -> Result<View> {
 
 fn save_config_locked(backend: &Backend, request: SaveConfig) -> Result<View> {
     let config = normalize_config(request.config)?;
+    if config.enabled && super::nekobox_account::hosted_mode_enabled(backend)? {
+        return Err(super::invalid(
+            "请先退出 NekoBox 账号同步，再启用自定义存储同步。",
+        ));
+    }
     let old = load_config(backend).ok();
     let old_scope = old.as_ref().map(|old| storage_scope(&old.storage));
     validate_ready_config(&config)?;
@@ -603,6 +609,11 @@ fn sync_locked(
     app: Option<&tauri::AppHandle>,
 ) -> Result<SyncReport> {
     let config = load_config(backend)?;
+    if super::nekobox_account::hosted_mode_enabled(backend)? {
+        return Err(super::invalid(
+            "NekoBox 账号同步启用时不能运行自定义存储同步。",
+        ));
+    }
     if !config.enabled {
         return Err(super::invalid("请先启用跨设备同步。"));
     }
@@ -881,7 +892,12 @@ fn sync_with_storage(
         report.uploaded += 1;
     }
     report.published = true;
-    report.complete = report.failures.is_empty() && report.missing_fonts.is_empty();
+    manager.set_phase("supplemental")?;
+    supplemental::merge_into_report(
+        &mut report,
+        supplemental::synchronize(backend, config, storage, device_id),
+        &config.storage.prefix,
+    );
     report.phase = if report.complete {
         "published"
     } else {

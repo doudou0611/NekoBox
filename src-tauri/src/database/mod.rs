@@ -12,6 +12,8 @@ mod domain_state;
 pub(crate) mod external_ids;
 mod hikarifield;
 mod home;
+mod hosted_journal;
+pub(crate) mod hosted_sync;
 mod import_identity;
 mod installation_versions;
 mod library;
@@ -24,6 +26,8 @@ pub(crate) mod prepared_import;
 mod relocation;
 mod saves;
 mod sources;
+pub(crate) mod supplemental;
+pub(crate) mod supplemental_sync;
 pub mod transfer;
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};

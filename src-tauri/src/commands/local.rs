@@ -38,7 +38,13 @@ async fn dispatch<P: Send + 'static, T: Serialize + Send + 'static>(
             .operation_gate
             .read()
             .map_err(|_| backend::invalid("应用正在安装更新。"))?;
-        operation(backend, request.payload, &task_id)
+        let result = operation(backend.clone(), request.payload, &task_id);
+        if result.is_ok() {
+            if let Err(error) = backend::nekobox_account::checkpoint_local_edits(&backend) {
+                eprintln!("账号同步本地检查点未完成：{}", error.1);
+            }
+        }
+        result
     })
     .await
     {
@@ -1212,4 +1218,11 @@ command!(
     backend::catalog_community::CharacterRequest,
     backend::catalog_community::CharacterResponse,
     |b, q, _| backend::catalog_community::character(&b, q)
+);
+
+command!(
+    nekobox_account_action,
+    serde_json::Value,
+    serde_json::Value,
+    |b, q, _| backend::nekobox_account::execute(&b, q)
 );

@@ -50,6 +50,9 @@ const safeCharacters = computed(() =>
 const hiddenSpoilers = computed(
   () => story.value.characters.filter((c) => c.spoiler).length,
 );
+const missingImages = computed(
+  () => state.snapshot?.media_summary?.missing ?? 0,
+);
 const mainOnly = ref(true);
 const characters = computed(() =>
   safeCharacters.value.filter((character) => !mainOnly.value || character.main),
@@ -315,7 +318,8 @@ function failedImage(event: Event) {
       </p>
       <footer v-if="state.snapshot" class="catalog-footer">
         <span class="catalog-source-dot" aria-hidden="true"></span>资料来自鲲
-        Galgame · Catalog<span v-if="state.snapshot.stale"> · 上次记录</span>
+        Galgame · Catalog<span v-if="state.snapshot.stale"> · 上次记录</span
+        ><span v-if="missingImages"> · {{ missingImages }} 张图片未下载</span>
       </footer>
     </template>
     <button v-else class="catalog-empty-refresh" @click="refresh">

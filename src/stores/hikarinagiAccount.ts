@@ -6,7 +6,7 @@ export const hikariAccount = reactive({
   account: {
     status: 'signed_out',
     profile: null,
-    message: '登录自己的账户以同步游玩数据；未登录也可刮削。',
+    message: '登录 Hikarinagi 账户后可刮削资料并同步游玩数据。',
   } as HikarinagiAccount,
   busy: false,
   error: '',

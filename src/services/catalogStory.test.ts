@@ -3,6 +3,7 @@ import live from '../../src-tauri/src/backend/fixtures/kun-517-story.json';
 import type { CatalogStorySnapshot } from '../types/catalogStory';
 import {
   catalogImage,
+  catalogMedia,
   catalogStory,
   createStoryLoader,
   type StoryState,
@@ -62,17 +63,61 @@ describe('Catalog story information', () => {
     expect(story.characters.filter((c) => c.spoiler)).toHaveLength(2);
     expect(catalogStory(null).hasContent).toBe(false);
   });
-  it('accepts only the image host permitted by the desktop CSP', () => {
-    const url = 'https://image.kungal.iloveren.link/a.webp';
-    expect(catalogImage({ url, sexual: 'safe' })).toBe(url);
-    for (const url of [
-      'javascript:alert(1)',
-      'http://image.kungal.iloveren.link/a',
-      'https://evil.invalid/a',
-      'https://user@image.kungal.iloveren.link/a',
-      'https://image.kungal.iloveren.link:8080/a',
-    ])
-      expect(catalogImage({ url })).toBeNull();
+  it('uses only verified libraryasset URLs and never falls back to the source image', () => {
+    const slot = 'character:181856:portrait';
+    const hash = 'a'.repeat(64);
+    const local = `libraryasset://localhost/${hash}`;
+    const media = [
+      {
+        slot_key: slot,
+        asset_id: hash,
+        local_url: local,
+        state: 'available' as const,
+        source_attribution: '鲲 Galgame Catalog',
+      },
+    ];
+    const source = 'https://image.kungal.iloveren.link/a.webp';
+    expect(catalogImage({ url: source, sexual: 'safe' }, slot, media)).toBe(
+      local,
+    );
+    expect(catalogImage({ url: source }, slot, undefined)).toBeNull();
+    expect(
+      catalogImage({ url: source, sexual: 'explicit' }, slot, media),
+    ).toBeNull();
+    expect(catalogMedia([{ ...media[0]!, state: 'missing' }], slot)).toBeNull();
+    expect(
+      catalogMedia(
+        [{ ...media[0]!, local_url: 'https://image.kungal.iloveren.link/a' }],
+        slot,
+      ),
+    ).toBeNull();
+  });
+  it('projects local story slots without unbounded source URLs', () => {
+    const data = snapshot();
+    data.characters = [
+      {
+        id: '181856',
+        display_name: '角色',
+        spoiler: 'none',
+        image: {
+          url: 'https://image.kungal.iloveren.link/a.png',
+          sexual: 'safe',
+        },
+      },
+    ];
+    const hash = 'b'.repeat(64);
+    data.media = [
+      {
+        slot_key: 'character:181856:portrait',
+        asset_id: hash,
+        local_url: `libraryasset://localhost/${hash}`,
+        state: 'available',
+        source_attribution: '鲲 Galgame Catalog',
+      },
+    ];
+    expect(catalogStory(data).characters[0]?.image).toBe(
+      `libraryasset://localhost/${hash}`,
+    );
   });
   it('omits invalid durations and handles sparse catalog records without invented content', () => {
     const data = snapshot();

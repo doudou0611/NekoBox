@@ -1,4 +1,7 @@
-import type { CatalogStorySnapshot } from '../types/catalogStory';
+import type {
+  CatalogStorySnapshot,
+  SupplementalMediaDto,
+} from '../types/catalogStory';
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row =>
@@ -21,22 +24,42 @@ export function catalogName(value: unknown): string {
   return text(item.display_name) || text(item.latin);
 }
 
-/** Only the Catalog's existing image host, never arbitrary URLs from raw metadata. */
-export function catalogImage(value: unknown): string | null {
-  const image = row(value);
-  if (['explicit', 'sexual'].includes(text(image.sexual))) return null;
+function libraryAssetUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
   try {
-    const url = new URL(text(image.url));
-    return url.protocol === 'https:' &&
-      url.hostname === 'image.kungal.iloveren.link' &&
-      !url.username &&
-      !url.password &&
-      (!url.port || url.port === '443')
-      ? url.href
-      : null;
+    const url = new URL(value);
+    const windows =
+      url.protocol === 'http:' && url.hostname === 'libraryasset.localhost';
+    const desktop =
+      url.protocol === 'libraryasset:' && url.hostname === 'localhost';
+    return windows || desktop ? url.href : null;
   } catch {
     return null;
   }
+}
+
+export function catalogMedia(
+  media: readonly SupplementalMediaDto[] | undefined,
+  slotKey: string,
+): string | null {
+  const item = media?.find((entry) => entry.slot_key === slotKey);
+  return item?.state === 'available' && item.asset_id
+    ? libraryAssetUrl(item.local_url)
+    : null;
+}
+
+/**
+ * Raw Catalog images are only used to enforce content classification.
+ * Display URLs always come from the verified local media DTO.
+ */
+export function catalogImage(
+  value: unknown,
+  slotKey: string,
+  media: readonly SupplementalMediaDto[] | undefined,
+): string | null {
+  const image = row(value);
+  if (['explicit', 'sexual'].includes(text(image.sexual))) return null;
+  return catalogMedia(media, slotKey);
 }
 
 export interface StoryCharacter {
@@ -77,8 +100,16 @@ export function catalogStory(snapshot: CatalogStorySnapshot | null) {
         )[roster] || '登场角色',
       // Treat an unknown spoiler classification conservatively.
       spoiler: c.spoiler !== 'none',
-      image: catalogImage(c.image),
-      figure: catalogImage(c.figure),
+      image: catalogImage(
+        c.image,
+        `character:${key}:portrait`,
+        snapshot?.media,
+      ),
+      figure: catalogImage(
+        c.figure,
+        `character:${key}:figure`,
+        snapshot?.media,
+      ),
       // Keep the actual credit names, including stage names; don't rewrite them as legal names.
       voices: [
         ...new Set(
@@ -144,7 +175,11 @@ export function catalogStory(snapshot: CatalogStorySnapshot | null) {
       {
         id: key,
         name,
-        image: catalogImage(w.cover),
+        image: catalogImage(
+          w.cover,
+          `related-work:${key}:cover`,
+          snapshot?.media,
+        ),
         phrase: text(r.phrase) || '关联作品',
       },
     ];

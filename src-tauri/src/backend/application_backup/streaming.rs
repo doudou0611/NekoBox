@@ -1,8 +1,8 @@
 //! Disk-backed application backup capture and preflight.
 //!
-//! This module owns archive mechanics for backup format v2. The parent module
-//! owns public commands, restore journals, external-save swaps and compatibility
-//! with encrypted v1 packages.
+//! This module owns archive mechanics for backup formats v2 and v3. The parent
+//! module owns public commands, restore journals, external-save swaps and
+//! compatibility with encrypted v1 packages.
 
 use super::*;
 use crate::{
@@ -27,7 +27,8 @@ use std::{
 };
 use zip::ZipArchive;
 
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
+const MIN_DISK_FORMAT_VERSION: u32 = 2;
 pub const MANIFEST_NAME: &str = "manifest.json";
 pub const DATA_NAME: &str = "data.json";
 pub const SCREENSHOT_PREFIX: &str = "backup-screenshots/";
@@ -240,11 +241,11 @@ pub fn create_disk(
     policy: DiskBackupPolicy,
 ) -> Result<Backup> {
     if request.password.is_some() {
-        return Err(invalid("v2 磁盘备份不包含密码或加密凭据。"));
+        return Err(invalid("v2/v3 磁盘备份不包含密码或加密凭据。"));
     }
     let categories = request.mode.categories();
     if selected(&categories, "credentials") {
-        return Err(invalid("v2 磁盘备份不包含登录与 API 凭证。"));
+        return Err(invalid("v2/v3 磁盘备份不包含登录与 API 凭证。"));
     }
     let directory = if request.directory.is_empty() {
         let config: Config = backend.database()?.setting(KEY)?.unwrap_or_default();
@@ -291,7 +292,7 @@ fn capture_disk_locked(
     policy.validate()?;
     super::categories(categories)?;
     if selected(categories, "credentials") {
-        return Err(invalid("v2 磁盘备份不包含登录与 API 凭证。"));
+        return Err(invalid("v2/v3 磁盘备份不包含登录与 API 凭证。"));
     }
 
     let mut data = snapshot_data(backend, categories)?;
@@ -304,10 +305,12 @@ fn capture_disk_locked(
     collect_screenshots(backend, &mut data, categories, policy, &mut attachments)?;
     collect_save_archives(backend, &data, categories, policy, &mut attachments)?;
     filter_referenced_assets(&mut data, categories)?;
-    collect_assets(backend, &data, categories, &mut attachments)?;
+    let mut missing = BTreeSet::new();
+    collect_assets(backend, &data, categories, &mut attachments, &mut missing)?;
     let (current_saves, current_save_paths) =
         collect_current_saves(backend, &mut data, categories, policy, &mut attachments)?;
     validate_capture_data(&data, categories, &current_saves)?;
+    let missing_items = missing.into_iter().collect::<Vec<_>>();
 
     Ok(DiskPackage {
         manifest: Manifest {
@@ -321,8 +324,8 @@ fn capture_disk_locked(
             files: BTreeMap::new(),
             current_save_paths,
             mode,
-            complete: true,
-            missing_items: Vec::new(),
+            complete: missing_items.is_empty(),
+            missing_items,
             file_count: 0,
             total_bytes: 0,
         },
@@ -414,13 +417,21 @@ fn collect_assets(
     data: &Data,
     categories: &[String],
     attachments: &mut Attachments,
+    missing: &mut BTreeSet<String>,
 ) -> Result<()> {
-    if !["assets", "covers", "screenshots", "save_archives"]
-        .iter()
-        .any(|category| selected(categories, category))
+    if ![
+        "assets",
+        "covers",
+        "screenshots",
+        "save_archives",
+        "supplemental_data",
+    ]
+    .iter()
+    .any(|category| selected(categories, category))
     {
         return Ok(());
     }
+    let supplemental_references = supplemental_media_references(data);
     for row in data.tables.get("assets").into_iter().flatten() {
         let path = row
             .get("managed_relative_path")
@@ -434,14 +445,77 @@ fn collect_assets(
             .get("size_bytes")
             .and_then(Value::as_u64)
             .ok_or_else(|| invalid("资源登记大小无效。"))?;
+        let source = match managed_path(backend, path) {
+            Ok(path) => path,
+            Err(error)
+                if supplemental_references.contains_key(sha256)
+                    && error.0 == ErrorCode::NotFound =>
+            {
+                record_missing_supplemental_assets(missing, &supplemental_references, sha256, path);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let regular = match fs::symlink_metadata(&source) {
+            Ok(metadata) => metadata.is_file(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(io(error)),
+        };
+        if !regular {
+            if supplemental_references.contains_key(sha256) {
+                record_missing_supplemental_assets(missing, &supplemental_references, sha256, path);
+                continue;
+            }
+            return Err(invalid("备份附件必须是普通文件。"));
+        }
         attachments.add(
             path.to_owned(),
-            managed_path(backend, path)?,
+            source,
             Some(row_stamp(sha256, size_bytes)?),
             AttachmentKind::Asset,
         )?;
     }
     Ok(())
+}
+
+fn supplemental_media_references(data: &Data) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut references = BTreeMap::<String, Vec<(String, String)>>::new();
+    for row in data
+        .tables
+        .get("supplemental_media_refs")
+        .into_iter()
+        .flatten()
+    {
+        let Some(sha256) = row.get("asset_sha256").and_then(Value::as_str) else {
+            continue;
+        };
+        let snapshot = row
+            .get("snapshot_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let slot = row
+            .get("slot_key")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        references
+            .entry(sha256.to_owned())
+            .or_default()
+            .push((snapshot.to_owned(), slot.to_owned()));
+    }
+    references
+}
+
+fn record_missing_supplemental_assets(
+    missing: &mut BTreeSet<String>,
+    references: &BTreeMap<String, Vec<(String, String)>>,
+    sha256: &str,
+    path: &str,
+) {
+    for (snapshot, slot) in references.get(sha256).into_iter().flatten() {
+        missing.insert(format!(
+            "supplemental_media:{snapshot}:{slot}:{sha256}:{path}"
+        ));
+    }
 }
 
 fn filter_referenced_assets(data: &mut Data, categories: &[String]) -> Result<()> {
@@ -1364,7 +1438,7 @@ pub fn preflight_downloaded_disk(
 }
 
 fn validate_manifest(manifest: &Manifest, archive: &backup_archive::ArchiveInfo) -> Result<()> {
-    if manifest.version != FORMAT_VERSION
+    if !(MIN_DISK_FORMAT_VERSION..=FORMAT_VERSION).contains(&manifest.version)
         || !(1..=crate::database::SCHEMA_VERSION).contains(&manifest.schema_version)
         || uuid::Uuid::parse_str(&manifest.backup_id).is_err()
         || chrono::DateTime::parse_from_rfc3339(&manifest.created_at).is_err()
@@ -1373,7 +1447,7 @@ fn validate_manifest(manifest: &Manifest, archive: &backup_archive::ArchiveInfo)
     }
     super::categories(&manifest.categories)?;
     if selected(&manifest.categories, "credentials") {
-        return Err(invalid("v2 磁盘备份不能包含凭据类别。"));
+        return Err(invalid("v2/v3 磁盘备份不能包含凭据类别。"));
     }
     if manifest.complete != manifest.missing_items.is_empty() {
         return Err(invalid("备份完整性状态不一致。"));
@@ -1479,7 +1553,6 @@ fn validate_data_references(
             .get("managed_relative_path")
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("资源登记路径无效。"))?;
-        let stamp = require(path)?;
         let sha256 = row
             .get("sha256")
             .and_then(Value::as_str)
@@ -1488,6 +1561,12 @@ fn validate_data_references(
             .get("size_bytes")
             .and_then(Value::as_u64)
             .ok_or_else(|| invalid("资源登记大小无效。"))?;
+        let Some(stamp) = manifest.files.get(path) else {
+            if supplemental_asset_missing_is_declared(manifest, data, sha256, path) {
+                continue;
+            }
+            return Err(invalid("备份引用的附件缺失。"));
+        };
         if stamp != &row_stamp(sha256, size_bytes)? {
             return Err(invalid("资源登记与备份内容不一致。"));
         }
@@ -1639,24 +1718,10 @@ pub fn restore_assets_from_disk(
             continue;
         }
         let kind = kind_for_name(name)?;
-        let category = if registered_asset(&prepared.data, name) {
-            ["assets", "covers", "screenshots", "save_archives"]
-                .into_iter()
-                .find(|category| selected(chosen, category))
-                .unwrap_or("assets")
-        } else {
-            match kind {
-                AttachmentKind::Asset => "assets",
-                AttachmentKind::Cover => "covers",
-                AttachmentKind::Font => "fonts",
-                AttachmentKind::Screenshot => "screenshots",
-                AttachmentKind::SaveArchive => "save_archives",
-                AttachmentKind::CurrentSave => continue,
-            }
-        };
-        if !selected(chosen, category) {
+        let Some(category) = disk_attachment_category(kind, name, &prepared.data, chosen) else {
             continue;
-        }
+        };
+        debug_assert!(selected(chosen, category));
         let stamp = prepared
             .manifest
             .files
@@ -1664,6 +1729,24 @@ pub fn restore_assets_from_disk(
             .ok_or_else(|| invalid("恢复附件缺少完整性信息。"))?;
         let destination = managed_destination(backend, name)?;
         publish_attachment(source, &destination, stamp)?;
+    }
+    if selected(chosen, "supplemental_data") {
+        for row in prepared.data.tables.get_mut("assets").into_iter().flatten() {
+            let path = row
+                .get("managed_relative_path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("资源登记路径无效。"))?;
+            let sha256 = row
+                .get("sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| invalid("资源登记哈希无效。"))?;
+            let availability = match backend.assets.verify(path, sha256) {
+                Ok(_) => "available",
+                Err(error) if error.0 == ErrorCode::NotFound => "missing",
+                Err(error) => return Err(error),
+            };
+            row.insert("availability".into(), Value::String(availability.into()));
+        }
     }
     if selected(chosen, "screenshots") {
         for row in prepared
@@ -1714,6 +1797,55 @@ pub fn restore_assets_from_disk(
         }
     }
     Ok(())
+}
+
+pub fn new_attachment_plan(
+    backend: &Backend,
+    prepared: &PreparedBackup,
+    chosen: &[String],
+) -> Result<Vec<(String, u64, String)>> {
+    let mut planned = Vec::new();
+    for (name, stamp) in &prepared.manifest.files {
+        if name == DATA_NAME || name.starts_with(CURRENT_SAVE_PREFIX) {
+            continue;
+        }
+        let kind = kind_for_name(name)?;
+        if disk_attachment_category(kind, name, &prepared.data, chosen).is_none() {
+            continue;
+        }
+        if !backend.data_directory.join(name).exists() {
+            planned.push((name.clone(), stamp.size_bytes, stamp.sha256.clone()));
+        }
+    }
+    Ok(planned)
+}
+
+fn disk_attachment_category(
+    kind: AttachmentKind,
+    name: &str,
+    data: &Data,
+    chosen: &[String],
+) -> Option<&'static str> {
+    if registered_asset(data, name) {
+        return [
+            "assets",
+            "covers",
+            "screenshots",
+            "save_archives",
+            "supplemental_data",
+        ]
+        .into_iter()
+        .find(|category| selected(chosen, category));
+    }
+    let category = match kind {
+        AttachmentKind::Asset => "assets",
+        AttachmentKind::Cover => "covers",
+        AttachmentKind::Font => "fonts",
+        AttachmentKind::Screenshot => "screenshots",
+        AttachmentKind::SaveArchive => "save_archives",
+        AttachmentKind::CurrentSave => "current_saves",
+    };
+    selected(chosen, category).then_some(category)
 }
 
 pub fn stage_current_save(
@@ -1870,9 +2002,15 @@ fn validate_persistent_settings(data: &Data) -> Result<()> {
 fn allowed_attachment(name: &str, categories: &[String], data: &Data) -> bool {
     name == DATA_NAME
         || registered_asset(data, name)
-            && ["assets", "covers", "screenshots", "save_archives"]
-                .iter()
-                .any(|category| selected(categories, category))
+            && [
+                "assets",
+                "covers",
+                "screenshots",
+                "save_archives",
+                "supplemental_data",
+            ]
+            .iter()
+            .any(|category| selected(categories, category))
         || name.starts_with("covers/")
             && (selected(categories, "covers") || selected(categories, "assets"))
         || name
@@ -1884,6 +2022,28 @@ fn allowed_attachment(name: &str, categories: &[String], data: &Data) -> bool {
         || name.starts_with(SAVE_PREFIX)
             && (selected(categories, "save_archives") || selected(categories, "assets"))
         || name.starts_with(CURRENT_SAVE_PREFIX) && selected(categories, "current_saves")
+}
+
+fn supplemental_asset_missing_is_declared(
+    manifest: &Manifest,
+    data: &Data,
+    sha256: &str,
+    path: &str,
+) -> bool {
+    if manifest.complete {
+        return false;
+    }
+    let mut expected = BTreeSet::new();
+    record_missing_supplemental_assets(
+        &mut expected,
+        &supplemental_media_references(data),
+        sha256,
+        path,
+    );
+    !expected.is_empty()
+        && expected
+            .iter()
+            .any(|item| manifest.missing_items.contains(item))
 }
 
 fn registered_asset(data: &Data, name: &str) -> bool {

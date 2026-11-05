@@ -1,0 +1,22 @@
+
+#[cfg(test)]
+mod supplemental_review_probe {
+use crate::{database::Database, domain::protocol::InstallSource, backend::application_backup::FULL_BACKUP_CATEGORIES};
+fn seed(db: &mut Database, name: &str) {
+    db.import_installation(&format!("C:/probe/{name}"), name, None, InstallSource::Manual, &[], "probe").unwrap();
+}
+#[test]
+fn old_full_backup_review_probe() {
+    let old_categories: Vec<String> = FULL_BACKUP_CATEGORIES.iter().filter(|s| **s != "supplemental_data").map(|s| s.to_string()).collect();
+    let mut source = Database::in_memory().unwrap();
+    seed(&mut source, "BackupGame");
+    let data = source.export_application_data(&old_categories).unwrap();
+    let mut target = Database::in_memory().unwrap();
+    seed(&mut target, "TargetOnlyGame");
+    target.restore_application_data(&data, &old_categories).unwrap();
+    let count = target.transfer_counts().unwrap().games;
+    println!("old_full_backup_category_count={} restored_game_count={} expected_replacement_count=1", old_categories.len(), count);
+    assert_eq!(count, 2, "probe expects the currently reproduced replacement regression");
+}
+
+}

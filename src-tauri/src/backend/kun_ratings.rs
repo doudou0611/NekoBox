@@ -1,5 +1,8 @@
 //! Community scores are a local snapshot, independent of metadata field priority.
 use super::*;
+use crate::database::supplemental::{
+    LinkedSupplementalSnapshot, SupplementalKind, SupplementalSnapshot,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -133,6 +136,80 @@ fn local_snapshot(
     Ok(matches(&snapshot, anchors).then_some(snapshot))
 }
 
+fn linked_snapshot(
+    b: &Backend,
+    game: &str,
+    identity: &catalog_identity::Input,
+    anchors: &BTreeMap<String, String>,
+) -> Result<Option<Snapshot>> {
+    let records: Vec<LinkedSupplementalSnapshot> = b.database()?.linked_supplemental_snapshots(
+        game,
+        "kun",
+        SupplementalKind::RatingWall,
+        "",
+    )?;
+    for record in records {
+        let Some(snapshot) =
+            serde_json::from_value::<Snapshot>(record.snapshot.payload.clone()).ok()
+        else {
+            continue;
+        };
+        if record.binding_fingerprint == identity.key() || matches(&snapshot, anchors) {
+            return Ok(Some(snapshot));
+        }
+    }
+    Ok(None)
+}
+
+fn legacy_key(identity: &catalog_identity::Input, anchors: &BTreeMap<String, String>) -> String {
+    let anchors = serde_json::to_string(anchors).unwrap_or_else(|_| "{}".into());
+    if identity.is_platform() {
+        format!("ratings-wall:v2:{}:{anchors}", identity.key())
+    } else {
+        format!("ratings-wall:{anchors}")
+    }
+}
+
+fn import_legacy(
+    b: &Backend,
+    game: &str,
+    identity: &catalog_identity::Input,
+    anchors: &BTreeMap<String, String>,
+) -> Result<Option<Snapshot>> {
+    let key = legacy_key(identity, anchors);
+    let Some((raw, fetched_at)) = b.database()?.metadata_cache_response("kun", &key)? else {
+        return Ok(None);
+    };
+    let Some(mut snapshot) = serde_json::from_str::<Snapshot>(&raw).ok() else {
+        return Ok(None);
+    };
+    if !matches(&snapshot, anchors) {
+        return Ok(None);
+    }
+    snapshot.cached = false;
+    snapshot.stale = false;
+    snapshot.message = None;
+    snapshot.fetched_at = snapshot.fetched_at.or(Some(fetched_at.clone()));
+    let record = SupplementalSnapshot {
+        provider: "kun".into(),
+        subject_type: "work".into(),
+        subject_id: snapshot.remote_id.clone(),
+        kind: SupplementalKind::RatingWall,
+        variant: String::new(),
+        payload: serde_json::to_value(&snapshot).map_err(|_| invalid("社区评分快照无法保存。"))?,
+        result_state: "found".into(),
+        fetched_at,
+        next_cursor: None,
+    };
+    b.database()?.save_supplemental_snapshot(
+        &record,
+        Some(game),
+        Some("rating_wall"),
+        Some(&identity.key()),
+    )?;
+    Ok(Some(snapshot))
+}
+
 pub fn get(b: &Backend, request: Request) -> Result<Response> {
     get_with(b, request, kun::ratings_work)
 }
@@ -143,25 +220,12 @@ fn get_with(
     fetch: impl FnOnce(&Backend, &BTreeMap<String, String>) -> Result<Option<Value>>,
 ) -> Result<Response> {
     let identity = catalog_identity::Input::read(b, &request.game_id)?;
-    let bindings = identity.resolve(b, &request.game_id, request.refresh)?;
-    if bindings.is_empty() {
-        return Ok(Response { snapshot: None });
+    let current_anchors = anchors(b, &request.game_id)?;
+    let mut cached = linked_snapshot(b, &request.game_id, &identity, &current_anchors)?;
+    if cached.is_none() {
+        cached = import_legacy(b, &request.game_id, &identity, &current_anchors)?;
     }
-    let key = if identity.is_platform() {
-        format!(
-            "ratings-wall:v2:{}:{}",
-            identity.key(),
-            serde_json::to_string(&bindings).unwrap()
-        )
-    } else {
-        format!("ratings-wall:{}", serde_json::to_string(&bindings).unwrap())
-    };
-    let cached = b
-        .database()?
-        .metadata_cache_response("kun", &key)?
-        .and_then(|(raw, _)| serde_json::from_str::<Snapshot>(&raw).ok())
-        .filter(|s| matches(s, &bindings));
-    let local = local_snapshot(b, &request.game_id, &bindings)?;
+    let local = local_snapshot(b, &request.game_id, &current_anchors)?;
     let mut previous = [cached, local]
         .into_iter()
         .flatten()
@@ -175,8 +239,41 @@ fn get_with(
         }
         // An explicit refresh may resolve an exact existing site ID. Opening a
         // detail page must not silently enable another metadata provider.
-        if !bindings.contains_key("kun") && !identity.is_platform() {
+        if !current_anchors.contains_key("kun") && !identity.is_platform() {
             return Ok(Response { snapshot: None });
+        }
+    }
+    let bindings = match identity.resolve(b, &request.game_id, request.refresh) {
+        Ok(bindings) => bindings,
+        Err(error) => {
+            return match previous.take() {
+                Some(mut snapshot) => {
+                    snapshot.cached = true;
+                    snapshot.stale = true;
+                    snapshot.message = Some(format!("{} 正在显示上次获取的数据。", error.1));
+                    Ok(Response {
+                        snapshot: Some(snapshot),
+                    })
+                }
+                None => Err(error),
+            };
+        }
+    };
+    if bindings.is_empty() {
+        return Ok(Response { snapshot: None });
+    }
+    if !request.refresh && previous.is_none() {
+        let local = linked_snapshot(b, &request.game_id, &identity, &bindings)?.or(import_legacy(
+            b,
+            &request.game_id,
+            &identity,
+            &bindings,
+        )?);
+        if let Some(mut snapshot) = local {
+            snapshot.cached = true;
+            return Ok(Response {
+                snapshot: Some(snapshot),
+            });
         }
     }
     let scope = metadata_sources::source_scope(b, "kun")?;
@@ -210,13 +307,24 @@ fn get_with(
                 "评分与当前作品的来源绑定不一致，未应用本次结果。",
             ));
         }
-        b.database()?.save_metadata_cache(
-            "kun",
-            &key,
-            Some(&serde_json::to_string(&snapshot).unwrap()),
-            "success",
-            None,
-            snapshot.fetched_at.as_deref().unwrap(),
+        let payload =
+            serde_json::to_value(&snapshot).map_err(|_| invalid("社区评分快照无法保存。"))?;
+        let record = SupplementalSnapshot {
+            provider: "kun".into(),
+            subject_type: "work".into(),
+            subject_id: snapshot.remote_id.clone(),
+            kind: SupplementalKind::RatingWall,
+            variant: String::new(),
+            payload,
+            result_state: "found".into(),
+            fetched_at: snapshot.fetched_at.clone().unwrap_or_else(now),
+            next_cursor: None,
+        };
+        b.database()?.save_supplemental_snapshot(
+            &record,
+            Some(&request.game_id),
+            Some("rating_wall"),
+            Some(&identity.key()),
         )?;
         Ok(snapshot)
     });

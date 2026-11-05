@@ -1,5 +1,5 @@
 //! Browser consent with PKCE and a bounded loopback callback. User credentials
-//! are independent from the built-in application's catalog authorization.
+//! also authorize catalog access for the public native application.
 use super::{
     credential::{NativeVault, Vault},
     hikarinagi_app as app, *,
@@ -174,15 +174,26 @@ fn parse_credential(value: &Value, previous_refresh: Option<String>) -> Result<C
             .into(),
     })
 }
-fn exchange(form: &[(&str, &str)], previous: Option<String>) -> Result<Credential> {
-    let mut encoded = reqwest::Url::parse(app::TOKEN_URL).map_err(|_| invalid("授权地址无效。"))?;
-    encoded.query_pairs_mut().extend_pairs(form.iter().copied());
-    let response = client()?
-        .post(app::TOKEN_URL)
-        .basic_auth(app::CLIENT_ID, Some(app::CLIENT_SECRET))
+fn token_request(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    form: &[(&str, &str)],
+) -> Result<reqwest::blocking::Request> {
+    let mut encoded = reqwest::Url::parse(url).map_err(|_| invalid("授权地址无效。"))?;
+    encoded
+        .query_pairs_mut()
+        .append_pair("client_id", app::CLIENT_ID)
+        .extend_pairs(form.iter().copied());
+    http.post(url)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(encoded.query().unwrap_or("").to_owned())
-        .send()
+        .build()
+        .map_err(|_| invalid("无法构建账户授权请求。"))
+}
+fn exchange(form: &[(&str, &str)], previous: Option<String>) -> Result<Credential> {
+    let http = client()?;
+    let response = http
+        .execute(token_request(&http, app::TOKEN_URL, form)?)
         .map_err(|_| {
             ServiceError(
                 ErrorCode::NetworkUnavailable,
@@ -193,6 +204,7 @@ fn exchange(form: &[(&str, &str)], previous: Option<String>) -> Result<Credentia
         let value = response.json::<Value>().unwrap_or(Value::Null);
         return Err(ServiceError(ErrorCode::PermissionDenied,match value.get("error").and_then(Value::as_str) {
             Some("invalid_scope")=>"应用尚未允许账户与同步权限，请在开发者控制台启用登录、user:read、status:read/status:write 与 offline_access。",
+            Some("invalid_client" | "unauthorized_client")=>"Hikarinagi 应用须配置为原生应用（公共客户端），请检查控制台应用类型。",
             Some("invalid_grant")=>"Hikarinagi 授权已失效，请重新登录。",
             _=>"Hikarinagi 账户授权失败，请检查应用回调地址与账户权限。",
         }));
@@ -260,7 +272,7 @@ fn signed_out() -> Account {
     Account {
         status: "signed_out",
         profile: None,
-        message: "登录自己的 Hikarinagi 账户以同步游玩数据；未登录也可刮削。",
+        message: "登录 Hikarinagi 账户后可刮削资料并同步游玩数据。",
     }
 }
 pub fn account(backend: &Backend) -> Result<Account> {
@@ -340,6 +352,7 @@ fn authorization_url(state: &str, verifier: &str) -> Result<String> {
         ("response_type", "code"),
         ("redirect_uri", app::REDIRECT_URI),
         ("scope", SCOPES),
+        ("prompt", "consent"),
         ("state", state),
         ("code_challenge_method", "S256"),
         (
@@ -604,9 +617,43 @@ mod tests {
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
         let url = authorization_url("fixture-state", verifier).unwrap();
-        assert!(!url.contains(app::CLIENT_SECRET));
+        assert!(!url.contains("client_secret"));
+        assert!(url.contains("prompt=consent"));
         assert!(!url.contains(verifier));
         assert!(url.contains("code_challenge_method=S256"));
+    }
+    #[test]
+    fn public_client_token_requests_include_identity_without_secret_or_basic_auth() {
+        let http = client().unwrap();
+        for form in [
+            vec![
+                ("grant_type", "authorization_code"),
+                ("code", "code-fixture"),
+                ("redirect_uri", app::REDIRECT_URI),
+                ("code_verifier", "verifier-fixture"),
+            ],
+            vec![
+                ("grant_type", "refresh_token"),
+                ("refresh_token", "refresh-fixture"),
+            ],
+        ] {
+            let request = token_request(&http, app::TOKEN_URL, &form).unwrap();
+            assert_eq!(request.method(), reqwest::Method::POST);
+            assert!(request.headers().get("authorization").is_none());
+            assert_eq!(
+                request.headers()["content-type"],
+                "application/x-www-form-urlencoded"
+            );
+            let body = std::str::from_utf8(request.body().unwrap().as_bytes().unwrap()).unwrap();
+            let parsed = reqwest::Url::parse(&format!("https://example.test/?{body}")).unwrap();
+            let pairs: std::collections::HashMap<_, _> =
+                parsed.query_pairs().into_owned().collect();
+            assert_eq!(pairs.get("client_id").unwrap(), app::CLIENT_ID);
+            assert!(!pairs.contains_key("client_secret"));
+            for (key, value) in form {
+                assert_eq!(pairs.get(key).unwrap(), value);
+            }
+        }
     }
     #[test]
     fn callback_requires_current_state_and_exact_path() {

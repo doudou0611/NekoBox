@@ -42,6 +42,11 @@ export const BACKUP_CATEGORIES = [
     label: '受管资源',
     description: '内容寻址资源登记与完整性信息',
   },
+  {
+    value: 'supplemental_data',
+    label: '补充资料',
+    description: '人物、评分、短评与关联图片快照',
+  },
 ] as const;
 // Older standard packages may also contain save data; keep their restore scope visible.
 export const RESTORE_CATEGORIES = [

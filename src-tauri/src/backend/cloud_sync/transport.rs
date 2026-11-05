@@ -73,6 +73,10 @@ pub struct Storage {
 }
 
 impl Storage {
+    pub(super) fn sibling(&self, config: &StorageConfig) -> Result<Self> {
+        Self::new(config, &self.secret)
+    }
+
     pub fn new(config: &StorageConfig, secret: &str) -> super::super::Result<Self> {
         let provider = match config.provider.trim().to_ascii_lowercase().as_str() {
             "r2" | "s3" => Provider::S3,
@@ -600,7 +604,11 @@ fn is_ip_host(host: &str) -> bool {
 }
 
 fn validate_object_name(name: &str) -> Result<()> {
-    if is_snapshot_name(name) || is_cover_name(name) || is_probe_name(name) {
+    if is_snapshot_name(name)
+        || is_cover_name(name)
+        || is_supplemental_asset_name(name)
+        || is_probe_name(name)
+    {
         Ok(())
     } else {
         Err(invalid("云同步对象名称无效。"))
@@ -611,7 +619,14 @@ fn is_snapshot_name(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".json") else {
         return false;
     };
-    canonical_uuid(stem) || stem.strip_suffix(".v3").is_some_and(canonical_uuid)
+    canonical_uuid(stem)
+        || stem.strip_suffix(".v3").is_some_and(canonical_uuid)
+        || stem
+            .strip_suffix(&format!(
+                ".{}",
+                crate::database::supplemental_sync::EXTENSION_SUFFIX
+            ))
+            .is_some_and(canonical_uuid)
 }
 
 fn is_probe_name(name: &str) -> bool {
@@ -629,6 +644,20 @@ fn is_cover_name(name: &str) -> bool {
         && hash
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && matches!(extension, "jpg" | "png" | "webp" | "gif")
+}
+
+fn is_supplemental_asset_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("supplemental-") else {
+        return false;
+    };
+    let Some((hash, extension)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         && matches!(extension, "jpg" | "png" | "webp" | "gif")
 }
 

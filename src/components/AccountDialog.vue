@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import NekoBoxAccount from './NekoBoxAccount.vue';
+import { nekoboxAccount } from '../stores/nekoboxAccount';
 import BangumiLogin from './BangumiLogin.vue';
 import HikariFieldLogin from './HikariFieldLogin.vue';
 import NextMoeLogin from './NextMoeLogin.vue';
@@ -8,6 +10,7 @@ import { nextmoeAccount } from '../stores/nextmoeAccount';
 import AccountCard from './account/AccountCard.vue';
 import { hikariField, loadHikariField } from '../stores/hikariField';
 const accountProviders = [
+  'nekobox',
   'bangumi',
   'hikarinagi',
   'hikarifield',
@@ -210,25 +213,29 @@ onUnmounted(() => {
         @click="selectTab(provider)"
       >
         {{
-          provider === 'bangumi'
-            ? 'Bangumi'
-            : provider === 'hikarinagi'
-              ? 'Hikarinagi'
-              : provider === 'hikarifield'
-                ? 'HIKARI FIELD'
-                : 'NextMoe'
+          provider === 'nekobox'
+            ? 'NekoBox'
+            : provider === 'bangumi'
+              ? 'Bangumi'
+              : provider === 'hikarinagi'
+                ? 'Hikarinagi'
+                : provider === 'hikarifield'
+                  ? 'HIKARI FIELD'
+                  : 'NextMoe'
         }}<span
           class="account-status-dot"
           :class="{
             connected:
-              (provider === 'bangumi'
-                ? bangumi
-                : provider === 'hikarinagi'
-                  ? hikariAccount
-                  : provider === 'hikarifield'
-                    ? hikariField
-                    : nextmoeAccount
-              ).account.status === 'authenticated',
+              provider === 'nekobox'
+                ? Boolean(nekoboxAccount.view?.user)
+                : (provider === 'bangumi'
+                    ? bangumi
+                    : provider === 'hikarinagi'
+                      ? hikariAccount
+                      : provider === 'hikarifield'
+                        ? hikariField
+                        : nextmoeAccount
+                  ).account.status === 'authenticated',
           }"
         ></span>
       </button>
@@ -246,8 +253,9 @@ onUnmounted(() => {
           role="tabpanel"
           :aria-labelledby="`account-tab-${tab}`"
         >
+          <NekoBoxAccount v-if="tab === 'nekobox'" />
           <BangumiLogin
-            v-if="tab === 'bangumi'"
+            v-else-if="tab === 'bangumi'"
             embedded
             :locked="accountSync.busy"
           />
@@ -342,7 +350,7 @@ onUnmounted(() => {
             <small class="provider-security">
               <PreviewIcon name="lock" :size="14" />
               <span
-                >个人授权保存在本机系统凭据库。未登录也可使用内置应用刮削。</span
+                >使用官方授权登录，授权保存在本机系统凭据库；登录后可刮削资料并同步游玩数据。</span
               >
             </small>
             <p v-if="!desktop" class="provider-copy">

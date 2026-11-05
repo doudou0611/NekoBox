@@ -407,7 +407,8 @@ function closeDetails() {
                 ></span
               ><span
                 >{{ fetchedTime ? `更新于 ${fetchedTime}` : '本地资料快照'
-                }}<template v-if="selected.stale"> · 待更新</template></span
+                }}<template v-if="selected.cached"> · 本地快照</template
+                ><template v-if="selected.stale"> · 待更新</template></span
               >
             </footer>
           </section>

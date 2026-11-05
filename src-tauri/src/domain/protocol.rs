@@ -66,7 +66,8 @@ pub const EVENTS: [(&str, &str); 7] = [
     ("cloud_sync_completed", "cloud_sync:completed"),
 ];
 pub const PLANNED_COMMANDS: [&str; 0] = [];
-pub const IMPLEMENTED_COMMANDS: [&str; 174] = [
+pub const IMPLEMENTED_COMMANDS: [&str; 175] = [
+    "nekobox_account_action",
     "add_play_session",
     "preview_relocation",
     "confirm_relocation",

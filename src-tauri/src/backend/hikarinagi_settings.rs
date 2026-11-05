@@ -124,8 +124,9 @@ fn effective_secrets(mut secrets: Secrets, settings: &Settings) -> Secrets {
     secrets.access_token = secrets
         .access_token
         .or_else(|| environment("GALGAME_MANAGER_HIKARINAGI_ACCESS_TOKEN"));
-    if settings.client_id == super::hikarinagi_app::CLIENT_ID && secrets.client_secret.is_none() {
-        secrets.client_secret = Some(super::hikarinagi_app::CLIENT_SECRET.into());
+    if settings.client_id == super::hikarinagi_app::CLIENT_ID {
+        secrets.client_secret = None;
+        // The bundled identity is a public native client and has no secret.
     }
     secrets
 }
@@ -240,7 +241,7 @@ pub fn authorization(backend: &Backend) -> Result<Authorization> {
     if !view(settings.clone(), &secrets).can_search {
         return Err(ServiceError(
             ErrorCode::PermissionDenied,
-            "Hikarinagi 尚未授权，请在设置的“刮削来源”中配置；也可使用 Bangumi 或 VNDB。",
+            "请先在账户设置中登录 Hikarinagi，再使用资料刮削；也可启用其他刮削来源。",
         ));
     }
     Ok(match settings.method {
@@ -267,14 +268,20 @@ mod tests {
         }
     }
     #[test]
-    fn bundled_application_is_available_without_entering_credentials() {
+    fn bundled_native_application_never_uses_client_credentials() {
         let config = Settings {
             client_id: super::super::hikarinagi_app::CLIENT_ID.into(),
             ..Settings::default()
         };
-        let credentials = effective_secrets(Secrets::default(), &config);
-        assert!(view(config, &credentials).can_search);
-        assert!(credentials.client_secret.is_some());
+        let credentials = effective_secrets(
+            Secrets {
+                client_secret: Some("obsolete-bundled-secret".into()),
+                access_token: None,
+            },
+            &config,
+        );
+        assert!(!view(config, &credentials).can_search);
+        assert!(credentials.client_secret.is_none());
     }
     #[test]
     fn availability_requires_matching_authorization_and_enabled_source() {

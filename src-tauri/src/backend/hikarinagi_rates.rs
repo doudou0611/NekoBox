@@ -1,5 +1,8 @@
 //! Public community statistics; no account cookies, credentials or user reviews.
 use super::{now, Backend, Result, ServiceError};
+use crate::database::supplemental::{
+    LinkedSupplementalSnapshot, SupplementalKind, SupplementalSnapshot,
+};
 use crate::domain::{models::ExternalSource, ErrorCode};
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -219,6 +222,69 @@ fn fetch(id: &str) -> Result<Wall> {
     )?;
     parse(id, &statistics, &keywords)
 }
+
+fn linked_wall(backend: &Backend, game_id: &str, id: &str) -> Result<Option<Wall>> {
+    let fingerprint = format!("hikarinagi:work:{id}");
+    let records: Vec<LinkedSupplementalSnapshot> = backend
+        .database()?
+        .linked_supplemental_snapshots(game_id, "hikarinagi", SupplementalKind::RatingWall, "")?;
+    for record in records {
+        if record.snapshot.subject_id != id {
+            continue;
+        }
+        let Some(wall) = serde_json::from_value::<Wall>(record.snapshot.payload.clone()).ok()
+        else {
+            continue;
+        };
+        if record.binding_fingerprint == fingerprint
+            || (wall.remote_id == id
+                && wall.source_url == format!("{WEB_BASE}/galgames/{id}/rates"))
+        {
+            return Ok(Some(wall));
+        }
+    }
+    Ok(None)
+}
+
+fn import_legacy(backend: &Backend, game_id: &str, id: &str) -> Result<Option<Wall>> {
+    let key = format!("rates-wall:{id}");
+    let Some((raw, fetched_at)) = backend
+        .database()?
+        .metadata_cache_response("hikarinagi", &key)?
+    else {
+        return Ok(None);
+    };
+    let Some(mut wall) = serde_json::from_str::<Wall>(&raw).ok() else {
+        return Ok(None);
+    };
+    if wall.remote_id != id || wall.source_url != format!("{WEB_BASE}/galgames/{id}/rates") {
+        return Ok(None);
+    }
+    wall.cached = false;
+    wall.stale = false;
+    wall.message = None;
+    wall.fetched_at = fetched_at;
+    let payload = serde_json::to_value(&wall).map_err(|_| invalid_response())?;
+    let record = SupplementalSnapshot {
+        provider: "hikarinagi".into(),
+        subject_type: "work".into(),
+        subject_id: id.into(),
+        kind: SupplementalKind::RatingWall,
+        variant: String::new(),
+        payload,
+        result_state: "found".into(),
+        fetched_at: wall.fetched_at.clone(),
+        next_cursor: None,
+    };
+    backend.database()?.save_supplemental_snapshot(
+        &record,
+        Some(game_id),
+        Some("rating_wall"),
+        Some(&format!("hikarinagi:work:{id}")),
+    )?;
+    Ok(Some(wall))
+}
+
 pub fn get(backend: &Backend, request: Request) -> Result<Response> {
     get_with(backend, request, fetch)
 }
@@ -230,14 +296,10 @@ fn get_with(
     let Some(id) = bound_id(backend, &request.game_id)? else {
         return Ok(Response { wall: None });
     };
-    let key = format!("rates-wall:{id}");
-    let cached = backend
-        .database()?
-        .metadata_cache_response("hikarinagi", &key)?
-        .and_then(|(json, _)| serde_json::from_str::<Wall>(&json).ok())
-        .filter(|wall| {
-            wall.remote_id == id && wall.source_url == format!("{WEB_BASE}/galgames/{id}/rates")
-        });
+    let cached = match linked_wall(backend, &request.game_id, &id)? {
+        Some(wall) => Some(wall),
+        None => import_legacy(backend, &request.game_id, &id)?,
+    };
     if !request.refresh {
         if let Some(mut wall) = cached.clone() {
             wall.cached = true;
@@ -254,14 +316,23 @@ fn get_with(
     }
     match result {
         Ok(wall) => {
-            let json = serde_json::to_string(&wall).map_err(|_| invalid_response())?;
-            backend.database()?.save_metadata_cache(
-                "hikarinagi",
-                &key,
-                Some(&json),
-                "success",
-                None,
-                &wall.fetched_at,
+            let payload = serde_json::to_value(&wall).map_err(|_| invalid_response())?;
+            let record = SupplementalSnapshot {
+                provider: "hikarinagi".into(),
+                subject_type: "work".into(),
+                subject_id: id.clone(),
+                kind: SupplementalKind::RatingWall,
+                variant: String::new(),
+                payload,
+                result_state: "found".into(),
+                fetched_at: wall.fetched_at.clone(),
+                next_cursor: None,
+            };
+            backend.database()?.save_supplemental_snapshot(
+                &record,
+                Some(&request.game_id),
+                Some("rating_wall"),
+                Some(&format!("hikarinagi:work:{id}")),
             )?;
             Ok(Response { wall: Some(wall) })
         }

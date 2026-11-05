@@ -1,11 +1,11 @@
 import { reactive } from 'vue';
 export type AccountProvider =
-  'bangumi' | 'hikarinagi' | 'hikarifield' | 'nextmoe';
+  'nekobox' | 'bangumi' | 'hikarinagi' | 'hikarifield' | 'nextmoe';
 export const accountDialog = reactive({
   open: false,
-  provider: 'bangumi' as AccountProvider,
+  provider: 'nekobox' as AccountProvider,
 });
-export function openAccountDialog(provider: AccountProvider = 'bangumi') {
+export function openAccountDialog(provider: AccountProvider = 'nekobox') {
   accountDialog.provider = provider;
   accountDialog.open = true;
 }

@@ -14,3 +14,6 @@ coverage/
 
 # Updater signing private keys belong outside the repository.
 *.key
+
+# Shared hosted-account protocol build output.
+crates/*/target/

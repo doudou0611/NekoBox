@@ -1,3 +1,17 @@
+export interface SupplementalMediaDto {
+  slot_key: string;
+  asset_id: string | null;
+  local_url: string | null;
+  state: 'available' | 'missing';
+  source_attribution: string;
+}
+
+export interface SupplementalMediaSummary {
+  total: number;
+  ready: number;
+  missing: number;
+}
+
 export interface CatalogStorySnapshot {
   remote_id: string;
   refs: unknown[];
@@ -10,6 +24,8 @@ export interface CatalogStorySnapshot {
   cached: boolean;
   stale: boolean;
   message: string | null;
+  media?: SupplementalMediaDto[];
+  media_summary?: SupplementalMediaSummary;
 }
 
 export interface CatalogReviewsSnapshot {
@@ -24,4 +40,6 @@ export interface CatalogCharacterResponse {
   character: Record<string, unknown>;
   stale: boolean;
   message: string | null;
+  media?: SupplementalMediaDto[];
+  media_summary?: SupplementalMediaSummary;
 }
