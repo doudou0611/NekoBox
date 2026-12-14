@@ -74,6 +74,7 @@ export const local = reactive({
 });
 let libraryRevision = 0;
 const libraryWrites = new Set<CommandName>([
+  'restore_detached_installation',
   'add_play_session',
   'confirm_relocation',
   'import_steam_game',

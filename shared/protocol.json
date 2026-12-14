@@ -94,7 +94,8 @@
     "cloud_sync_completed": "cloud_sync:completed"
   },
   "commands": {
-    "nekobox_account_action": "implemented",
+    "list_detached_installations": "implemented",
+    "restore_detached_installation": "implemented",
     "add_play_session": "implemented",
     "preview_relocation": "implemented",
     "confirm_relocation": "implemented",

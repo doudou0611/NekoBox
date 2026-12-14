@@ -36,10 +36,33 @@ const env = localCargo
       ...process.env,
       CARGO_HOME: cargoHome,
       RUSTUP_HOME: resolve(root, '.tools/rustup'),
-      XWIN_CACHE_DIR: resolve(root, '.tools/xwin'),
+      // cargo-xwin 0.23.1 splits native search paths on spaces.
+      XWIN_CACHE_DIR:
+        process.env.XWIN_CACHE_DIR ||
+        (process.platform === 'darwin' && root.includes(' ')
+          ? resolve(homedir(), 'Library/Caches/NekoBox/xwin')
+          : resolve(root, '.tools/xwin')),
       PATH: resolve(cargoHome, 'bin') + delimiter + process.env.PATH,
     }
   : { ...process.env };
+// Source locations in panic messages must not disclose the builder's account or paths.
+const inheritedRustFlags =
+  env.CARGO_ENCODED_RUSTFLAGS !== undefined
+    ? env.CARGO_ENCODED_RUSTFLAGS.split('\x1f').filter(Boolean)
+    : (env.RUSTFLAGS || '').split(/\s+/).filter(Boolean);
+// Older cargo-xwin also re-encodes Rust flags with a space delimiter.
+// Remap the nearest space-free parent so the absolute path stays private.
+let sourcePrefix = root;
+if (localCargo) {
+  while (sourcePrefix.includes(' ')) sourcePrefix = resolve(sourcePrefix, '..');
+}
+env.CARGO_ENCODED_RUSTFLAGS = [
+  ...inheritedRustFlags,
+  '--remap-path-prefix',
+  `${homedir()}=/build/user`,
+  '--remap-path-prefix',
+  `${sourcePrefix}=/build/nekobox`,
+].join('\x1f');
 const defaultKey = resolve(homedir(), '.config/NekoBox/updater.key');
 if (!env.TAURI_SIGNING_PRIVATE_KEY && existsSync(defaultKey)) {
   env.TAURI_SIGNING_PRIVATE_KEY = defaultKey;
@@ -67,7 +90,29 @@ if (licenses.error || licenses.status !== 0) {
 }
 
 for (const target of selectedTargets) {
-  let buildEnv = env;
+  let buildEnv = { ...env };
+  if (runner.length && process.platform === 'darwin') {
+    const shimDirectory = resolve(root, '.tools/windows-private-clang');
+    mkdirSync(shimDirectory, { recursive: true });
+    const shim = resolve(shimDirectory, 'clang-cl');
+    const source = resolve(root, 'scripts/clang-cl-windows.mjs');
+    try {
+      if (lstatSync(shim).isSymbolicLink() && readlinkSync(shim) !== source)
+        unlinkSync(shim);
+    } catch (cause) {
+      if (cause.code !== 'ENOENT') throw cause;
+    }
+    if (!existsSync(shim)) symlinkSync(source, shim);
+    const llvm = ['/opt/homebrew/opt/llvm/bin', '/usr/local/opt/llvm/bin'].find(
+      (path) => existsSync(resolve(path, 'clang-cl')),
+    );
+    if (!llvm) throw Error('隐私发行构建需要 LLVM clang-cl。');
+    buildEnv = {
+      ...buildEnv,
+      NEKOBOX_CLANG_CL: resolve(llvm, 'clang-cl'),
+      PATH: [shimDirectory, llvm, env.PATH].join(delimiter),
+    };
+  }
   if (
     runner.length &&
     target === targets.arm64 &&
@@ -88,9 +133,9 @@ for (const target of selectedTargets) {
       (path) => existsSync(resolve(path, 'clang-cl')),
     );
     buildEnv = {
-      ...env,
+      ...buildEnv,
       NEKOBOX_ARM64_CLANG: llvm ? resolve(llvm, 'clang') : '/usr/bin/clang',
-      PATH: [shimDirectory, ...(llvm ? [llvm] : []), env.PATH].join(delimiter),
+      PATH: [shimDirectory, buildEnv.PATH].join(delimiter),
     };
   }
   console.log(`\n开始构建 Windows ${target}...`);

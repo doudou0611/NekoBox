@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, useId, watch } from 'vue';
 import SettingsSection from './SettingsSection.vue';
+import DetachedInstallations from './DetachedInstallations.vue';
 import SettingsSwitch from './SettingsSwitch.vue';
 import PreviewIcon from '../preview/PreviewIcon.vue';
 import { desktop, errorText, notify } from '../../stores/library';
@@ -284,6 +285,12 @@ function validate(): string {
       endpoint.hash
     )
       return '云端地址只接受不含账号、查询参数或片段的 HTTP/HTTPS 地址。';
+    if (
+      endpoint.protocol !== 'https:' &&
+      !['localhost', '[::1]'].includes(endpoint.hostname) &&
+      !/^127\.\d+\.\d+\.\d+$/.test(endpoint.hostname)
+    )
+      return '云端存储必须使用 HTTPS，避免明文传输凭据和资料；仅本机回环地址允许 HTTP。';
   } catch {
     return '请输入有效的云端服务地址。';
   }
@@ -473,6 +480,7 @@ onMounted(() => {
       :aria-busy="busy"
       aria-label="跨设备游戏库同步设置"
     >
+      <DetachedInstallations v-if="desktop" />
       <section class="sync-scope" aria-label="同步范围">
         <header class="sync-scope-header">
           <h4>同步范围与说明</h4>

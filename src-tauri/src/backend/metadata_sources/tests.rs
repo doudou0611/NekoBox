@@ -38,6 +38,48 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
+#[test]
+#[ignore = "live public YMGal archive; isolated data directory"]
+fn live_ymgal_public_search() {
+    let f = Fixture::new();
+    let rows = ymgal::search_archive(&f.b, "ATRI").unwrap();
+    assert!(rows
+        .iter()
+        .any(|row| row.title.to_uppercase().contains("ATRI")));
+}
+
+#[test]
+#[ignore = "live public VNDB search and cover; isolated data directory"]
+fn live_vndb_search_and_cover() {
+    let f = Fixture::new();
+    let rows = vndb::search(
+        &f.b,
+        &SearchMetadataRequest {
+            manual: true,
+            batch_id: None,
+            query: "ATRI".into(),
+            providers: vec!["vndb".into()],
+            cache: false,
+        },
+    )
+    .unwrap();
+    let entry = rows.iter().find(|row| row.remote_id == "v27448").unwrap();
+    bangumi::cache_image_for(&f.b, "vndb", entry.cover_url.as_deref().unwrap()).unwrap();
+}
+
+#[test]
+fn banner_has_a_longer_transfer_budget_but_respects_outer_deadlines() {
+    use std::time::{Duration, Instant};
+    let mut f = Fixture::new();
+    assert!(remaining(&source_scope(&f.b, "potatovn").unwrap()) > Duration::from_secs(30));
+    assert!(remaining(&source_scope(&f.b, "vndb").unwrap()) <= Duration::from_secs(15));
+    f.b.metadata_deadline = Some(Instant::now() + Duration::from_secs(2));
+    assert_eq!(
+        source_scope(&f.b, "potatovn").unwrap().metadata_deadline,
+        f.b.metadata_deadline
+    );
+}
+
 fn apply_fields(
     b: &Backend,
     q: &ConfirmMetadataMatchRequest,

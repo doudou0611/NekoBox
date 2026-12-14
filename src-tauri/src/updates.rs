@@ -170,19 +170,14 @@ fn validate_release(release: &Release) -> backend::Result<Version> {
     Ok(version)
 }
 fn fetch_release() -> backend::Result<Release> {
-    let mut release_url = reqwest::Url::parse(RELEASE_API).map_err(|_| invalid_release())?;
-    release_url
-        .query_pairs_mut()
-        .append_pair("check_at", &backend::now());
     let response = backend::network::builder()
         .timeout(Duration::from_secs(20))
         .build()
         .and_then(|client| {
             client
-                .get(release_url)
+                .get(RELEASE_API)
                 .header("User-Agent", concat!("NekoBox/", env!("CARGO_PKG_VERSION")))
                 .header("Accept", "application/vnd.github+json")
-                .header("Cache-Control", "no-cache")
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .send()
         })
@@ -193,7 +188,14 @@ fn fetch_release() -> backend::Result<Release> {
             )
         })?;
     let status = response.status();
-    if status.as_u16() == 403 || status.as_u16() == 429 {
+    if status.as_u16() == 429
+        || (status.as_u16() == 403
+            && (response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0")
+                || response.headers().contains_key("retry-after")))
+    {
         return Err(ServiceError(
             ErrorCode::RateLimited,
             "GitHub 请求次数受限，请稍后重试。",
@@ -212,6 +214,51 @@ fn fetch_release() -> backend::Result<Release> {
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid_release())
 }
+// The public latest-release redirect can tell us a version, but cannot
+// establish asset identity. Offer only the release page on this path.
+fn release_page_status(location: &str) -> backend::Result<UpdateStatus> {
+    let tag = location
+        .strip_prefix(&format!("{REPOSITORY}/releases/tag/"))
+        .ok_or_else(invalid_release)?;
+    let version = release_version(tag)?;
+    if !version.pre.is_empty() || tag.contains(['/', '?', '#', '%']) {
+        return Err(invalid_release());
+    }
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| invalid_release())?;
+    let newer = version > current;
+    Ok(UpdateStatus {
+        phase: if newer { "available" } else { "current" }.into(),
+        version: newer.then(|| version.to_string()),
+        release_url: location.to_owned(),
+        message: if newer {
+            "GitHub 接口暂时限流。发布页已有新版本，请查看发布页或稍后重试自动更新。"
+        } else {
+            "已通过 GitHub 发布页核对，当前没有更新版本。"
+        }
+        .into(),
+        ..UpdateStatus::default()
+    })
+}
+
+fn check_release_page() -> backend::Result<UpdateStatus> {
+    let response = backend::network::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("NekoBox/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .and_then(|client| client.get(format!("{REPOSITORY}/releases/latest")).send())
+        .map_err(|_| ServiceError(ErrorCode::NetworkUnavailable, "无法读取 GitHub 发布页面。"))?;
+    if !matches!(response.status().as_u16(), 301 | 302 | 307 | 308) {
+        return Err(invalid_release());
+    }
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(invalid_release)?;
+    release_page_status(location)
+}
+
 async fn check(app: &tauri::AppHandle) -> backend::Result<UpdateStatus> {
     {
         let mut pending = state(app)?;
@@ -237,7 +284,18 @@ async fn check_inner(app: &tauri::AppHandle) -> backend::Result<UpdateStatus> {
     // Blocking HTTP never runs on the UI/runtime thread.
     let release = tauri::async_runtime::spawn_blocking(fetch_release)
         .await
-        .map_err(|_| ServiceError(ErrorCode::InternalError, "更新检查失败，请重试。"))??;
+        .map_err(|_| ServiceError(ErrorCode::InternalError, "更新检查失败，请重试。"))?;
+    let release = match release {
+        Err(e) if e.0 == ErrorCode::RateLimited => {
+            let status = tauri::async_runtime::spawn_blocking(check_release_page)
+                .await
+                .map_err(|_| ServiceError(ErrorCode::InternalError, "更新检查失败，请重试。"))?
+                .map_err(|_| e)?;
+            state(app)?.status = status.clone();
+            return Ok(status);
+        }
+        result => result?,
+    };
     let version = validate_release(&release)?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| invalid_release())?;
     if version <= current {
@@ -571,6 +629,31 @@ mod tests {
             "Verified public GitHub release and both updater targets {} -> {}",
             release.tag_name, version
         );
+    }
+    #[test]
+    #[ignore = "requires the public GitHub release page; no assets are downloaded"]
+    fn live_github_release_page_fallback() {
+        let status = check_release_page().unwrap();
+        assert!(matches!(status.phase.as_str(), "current" | "available"));
+        assert!(!status.signed && status.download_url.is_none());
+    }
+    #[test]
+    fn rate_limited_check_accepts_only_stable_repo_tags_and_never_offers_an_installer() {
+        let status = release_page_status(&format!("{REPOSITORY}/releases/tag/v999.0.0")).unwrap();
+        assert_eq!(status.phase, "available");
+        assert_eq!(status.version.as_deref(), Some("999.0.0"));
+        assert!(!status.signed && status.download_url.is_none());
+        let current = release_page_status(&format!("{REPOSITORY}/releases/tag/0.0.1")).unwrap();
+        assert_eq!(current.phase, "current");
+        assert!(current.version.is_none());
+        for location in [
+            "https://github.com/other/repo/releases/tag/1.2.3",
+            &format!("{REPOSITORY}/releases/tag/1.2.3-beta"),
+            &format!("{REPOSITORY}/releases/tag/1.2.3?other"),
+            &format!("{REPOSITORY}/releases/download/1.2.3/installer.exe"),
+        ] {
+            assert!(release_page_status(location).is_err());
+        }
     }
     #[test]
     fn semantic_version_comparison_and_legacy_tag() {

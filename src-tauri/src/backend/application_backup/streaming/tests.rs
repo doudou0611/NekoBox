@@ -40,34 +40,127 @@ fn png_bytes(width: u32, height: u32) -> Vec<u8> {
 #[test]
 #[ignore = "Run the iOS repository scripts/test-backup-interop.sh with NEKOBOX_BACKUP_INTEROP_DIR"]
 fn restore_real_ios_backup_and_export_for_ios() {
-    let directory = PathBuf::from(std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"));
+    let directory = PathBuf::from(
+        std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"),
+    );
     let fixture = Fixture::new();
     let target = Backend::open(fixture.root.join("target")).unwrap();
-    let before = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
-    before.execute("INSERT INTO games(id,title) VALUES('previous-library','旧资料库')", []).unwrap();
-    let preferences = serde_json::to_string(&super::super::super::metadata_sources::Config::default()).unwrap();
-    before.execute("INSERT INTO settings(id,key,value_json) VALUES('keep-prefs','metadata.sources',?1)", [&preferences]).unwrap();
+    let before =
+        rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    before
+        .execute(
+            "INSERT INTO games(id,title) VALUES('previous-library','旧资料库')",
+            [],
+        )
+        .unwrap();
+    let preferences =
+        serde_json::to_string(&super::super::super::metadata_sources::Config::default()).unwrap();
+    before
+        .execute(
+            "INSERT INTO settings(id,key,value_json) VALUES('keep-prefs','metadata.sources',?1)",
+            [&preferences],
+        )
+        .unwrap();
     drop(before);
     let archive = directory.join("ios.gmbak");
     let mut prepared = preflight_disk(&target, &archive, DiskBackupPolicy::default()).unwrap();
     let categories = prepared.manifest.categories.clone();
     restore_assets_from_disk(&target, &mut prepared, &categories).unwrap();
-    target.database().unwrap().restore_application_data(&prepared.data, &categories).unwrap();
-    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
-    assert_eq!(connection.query_row("SELECT user_rating FROM game_player_state WHERE game_id='interop-game'", [], |r| r.get::<_,f64>(0)).unwrap(), 8.5);
-    assert_eq!(connection.query_row("SELECT duration_seconds FROM play_sessions WHERE id='interop-session'", [], |r| r.get::<_,i64>(0)).unwrap(), 1800);
+    target
+        .database()
+        .unwrap()
+        .restore_application_data(&prepared.data, &categories)
+        .unwrap();
+    let connection =
+        rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT user_rating FROM game_player_state WHERE game_id='interop-game'",
+                [],
+                |r| r.get::<_, f64>(0)
+            )
+            .unwrap(),
+        8.5
+    );
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT duration_seconds FROM play_sessions WHERE id='interop-session'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        1800
+    );
     assert_eq!(connection.query_row("SELECT duration_seconds FROM play_session_corrections WHERE session_id='interop-session'", [], |r| r.get::<_,i64>(0)).unwrap(), 2400);
-    let cover:String = connection.query_row("SELECT cover_path FROM games WHERE id='interop-game'", [], |r|r.get(0)).unwrap();
+    let cover: String = connection
+        .query_row(
+            "SELECT cover_path FROM games WHERE id='interop-game'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert!(target.data_directory.join(cover).is_file());
-    assert_eq!(connection.query_row("SELECT COUNT(*) FROM games WHERE id='previous-library'", [], |r|r.get::<_,i64>(0)).unwrap(),0);
-    assert_eq!(connection.query_row("SELECT value_json FROM settings WHERE key='metadata.sources'", [], |r|r.get::<_,String>(0)).unwrap(),preferences);
-    for table in ["save_snapshots","screenshots","game_custom_field_values","game_supplemental_links","collection_members","game_tags"] {
-        assert_eq!(connection.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r|r.get::<_,i64>(0)).unwrap(),1,"{table}");
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM games WHERE id='previous-library'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT value_json FROM settings WHERE key='metadata.sources'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        preferences
+    );
+    for table in [
+        "save_snapshots",
+        "screenshots",
+        "game_custom_field_values",
+        "game_supplemental_links",
+        "collection_members",
+        "game_tags",
+    ] {
+        assert_eq!(
+            connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1,
+            "{table}"
+        );
     }
-    connection.execute("UPDATE game_player_state SET user_rating=7.75 WHERE game_id='interop-game'", []).unwrap();
+    connection
+        .execute(
+            "UPDATE game_player_state SET user_rating=7.75 WHERE game_id='interop-game'",
+            [],
+        )
+        .unwrap();
     drop(connection);
-    let package = capture_disk(&target, &categories, "manual", BackupMode::LibraryExport, DiskBackupPolicy::default()).unwrap();
-    write_disk_package(&target, package, &directory.join("pc.gmbak"), DiskBackupPolicy::default()).unwrap();
+    let package = capture_disk(
+        &target,
+        &categories,
+        "manual",
+        BackupMode::LibraryExport,
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
+    write_disk_package(
+        &target,
+        package,
+        &directory.join("pc.gmbak"),
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
     // Also exercise the default Windows full backup, including a real current-save
     // tree. iOS retains its history but must never apply these Windows paths.
     let game_root = fixture.root.join("windows-game");
@@ -75,29 +168,77 @@ fn restore_real_ios_backup_and_export_for_ios() {
     fs::create_dir(&game_root).unwrap();
     fs::create_dir(&save_root).unwrap();
     fs::write(save_root.join("slot.dat"), b"current-windows-save").unwrap();
-    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    let connection =
+        rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
     connection.execute("UPDATE game_installations SET absolute_path=?1,normalized_path=?1,device_id='windows-source',availability='available' WHERE id='interop-install'", [game_root.to_str().unwrap()]).unwrap();
     connection.execute("UPDATE save_profiles SET source_path=?1 WHERE id='11111111-1111-4111-8111-111111111111'", [save_root.to_str().unwrap()]).unwrap();
-    connection.execute("DELETE FROM settings WHERE key='metadata.sources'", []).unwrap();
+    connection
+        .execute("DELETE FROM settings WHERE key='metadata.sources'", [])
+        .unwrap();
     drop(connection);
-    let full_categories = super::super::FULL_BACKUP_CATEGORIES.iter().map(|s|s.to_string()).collect::<Vec<_>>();
-    let package = capture_disk(&target, &full_categories, "manual", BackupMode::FullBackup, DiskBackupPolicy::default()).unwrap();
-    write_disk_package(&target, package, &directory.join("pc-full.gmbak"), DiskBackupPolicy::default()).unwrap();
+    let full_categories = super::super::FULL_BACKUP_CATEGORIES
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    let package = capture_disk(
+        &target,
+        &full_categories,
+        "manual",
+        BackupMode::FullBackup,
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
+    write_disk_package(
+        &target,
+        package,
+        &directory.join("pc-full.gmbak"),
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
 }
 
 #[test]
 #[ignore = "Run after the iOS roundtrip export in scripts/test-backup-interop.sh"]
 fn restore_returned_ios_backup_in_pc() {
-    let directory = PathBuf::from(std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"));
+    let directory = PathBuf::from(
+        std::env::var_os("NEKOBOX_BACKUP_INTEROP_DIR").expect("interop directory required"),
+    );
     let fixture = Fixture::new();
     let target = Backend::open(fixture.root.join("target")).unwrap();
-    let mut prepared = preflight_disk(&target, &directory.join("ios-return.gmbak"), DiskBackupPolicy::default()).unwrap();
+    let mut prepared = preflight_disk(
+        &target,
+        &directory.join("ios-return.gmbak"),
+        DiskBackupPolicy::default(),
+    )
+    .unwrap();
     let categories = prepared.manifest.categories.clone();
     restore_assets_from_disk(&target, &mut prepared, &categories).unwrap();
-    target.database().unwrap().restore_application_data(&prepared.data, &categories).unwrap();
-    let connection = rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
-    assert_eq!(connection.query_row("SELECT user_rating FROM game_player_state WHERE game_id='interop-game'", [], |r|r.get::<_,f64>(0)).unwrap(),7.75);
-    assert_eq!(connection.query_row("SELECT COUNT(*) FROM play_session_corrections", [], |r|r.get::<_,i64>(0)).unwrap(),1);
+    target
+        .database()
+        .unwrap()
+        .restore_application_data(&prepared.data, &categories)
+        .unwrap();
+    let connection =
+        rusqlite::Connection::open(target.data_directory.join("galgame-manager.sqlite3")).unwrap();
+    assert_eq!(
+        connection
+            .query_row(
+                "SELECT user_rating FROM game_player_state WHERE game_id='interop-game'",
+                [],
+                |r| r.get::<_, f64>(0)
+            )
+            .unwrap(),
+        7.75
+    );
+    assert_eq!(
+        connection
+            .query_row("SELECT COUNT(*) FROM play_session_corrections", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+        1
+    );
 }
 
 fn rewrite_manifest_version(path: &Path, version: u32) {

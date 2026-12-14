@@ -90,8 +90,6 @@ pub fn run() {
                 .and_then(backend::Backend::open);
             if let Ok(service) = &backend {
                 backend::application_backup::scheduler(service);
-                let account_backend = service.clone();
-                std::thread::spawn(move || backend::nekobox_account::scheduler(account_backend));
                 backend::cloud_sync::scheduler(service, app.handle().clone());
                 let covers = service.data_directory.join("covers");
                 std::fs::create_dir_all(&covers)?;
@@ -162,7 +160,8 @@ pub fn run() {
             commands::list_hikarifield_downloads,
             commands::cancel_hikarifield_download,
             commands::health_check,
-            commands::nekobox_account_action,
+            commands::list_detached_installations,
+            commands::restore_detached_installation,
             commands::check_app_update,
             commands::get_app_update_status,
             commands::download_app_update,

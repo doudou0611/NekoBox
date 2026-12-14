@@ -100,3 +100,49 @@ pub fn cache_image(b: &super::Backend, q: ImageRequest) -> super::Result<String>
     let path = super::bangumi::cache_image_for(&snapshot, provider, &q.url)?;
     Ok(path)
 }
+
+/// Credential-bearing user storage must never use plaintext remote HTTP.
+pub(crate) fn require_secure_storage(url: &reqwest::Url) -> super::Result<()> {
+    let loopback = url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    });
+    if url.scheme() == "https" || (url.scheme() == "http" && loopback) {
+        Ok(())
+    } else {
+        Err(super::invalid(
+            "云端存储必须使用 HTTPS，避免明文泄露凭据和资料；仅本机回环地址允许 HTTP。",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod storage_privacy_tests {
+    #[test]
+    fn remote_storage_requires_tls_and_loopback_http_remains_available() {
+        for endpoint in [
+            "https://storage.example/dav",
+            "http://127.0.0.1:19000",
+            "http://localhost:19000",
+            "http://[::1]:19000",
+        ] {
+            assert!(
+                super::require_secure_storage(&reqwest::Url::parse(endpoint).unwrap()).is_ok(),
+                "{endpoint}"
+            );
+        }
+        for endpoint in [
+            "http://storage.example/dav",
+            "http://192.168.1.2/dav",
+            "http://localhost.example/dav",
+        ] {
+            assert!(
+                super::require_secure_storage(&reqwest::Url::parse(endpoint).unwrap()).is_err(),
+                "{endpoint}"
+            );
+        }
+    }
+}

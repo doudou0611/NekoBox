@@ -14,7 +14,7 @@ use std::{
 };
 
 const PROFILE: &str = "hikarinagi.profile";
-pub(super) const USER_API_BASE: &str = "https://api.hikarinagi.org/api/v3/open/user/me";
+const USER_API_BASE: &str = "https://api.hikarinagi.org/v3/user/me";
 const SCOPES: &str =
     "openid profile offline_access catalog:full user:read status:read status:write";
 #[derive(Clone, Serialize, Deserialize)]
@@ -134,6 +134,9 @@ fn parse_profile(value: &Value) -> Result<Profile> {
             .filter(|url| super::hikarinagi::trusted_image(url))
             .map(str::to_owned),
     })
+}
+pub(super) fn rating_url(id: &str) -> String {
+    format!("{USER_API_BASE}/rates/galgames/{id}")
 }
 fn fetch_profile(token: &str) -> Result<Profile> {
     fetch_profile_at(USER_API_BASE, token)
@@ -567,7 +570,49 @@ pub fn cancel(backend: &Backend, request: FlowRequest) -> Result<bool> {
 mod tests {
     use super::*;
     #[test]
-    fn profile_request_uses_official_path_and_does_not_call_missing_alias() {
+    #[ignore = "public Hikarinagi discovery and unauthenticated GETs only"]
+    fn live_hikarinagi_discovery_and_read_endpoints() {
+        let http = client().unwrap();
+        let discovery: Value = http
+            .get("https://id.hikarinagi.org/oidc/.well-known/openid-configuration")
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .unwrap();
+        let auth = reqwest::Url::parse(&authorization_url("fixture", "fixture").unwrap()).unwrap();
+        assert_eq!(
+            discovery["authorization_endpoint"],
+            auth.as_str().split('?').next().unwrap()
+        );
+        assert_eq!(discovery["token_endpoint"], app::TOKEN_URL);
+        for scope in SCOPES.split_whitespace() {
+            assert!(
+                discovery["scopes_supported"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == scope),
+                "missing scope {scope}"
+            );
+        }
+        for endpoint in [
+            USER_API_BASE,
+            &rating_url("897"),
+            "https://api.hikarinagi.org/v3/search?q=ATRI&types=galgame&page=1&page_size=1",
+            "https://api.hikarinagi.org/v3/galgames/897",
+        ] {
+            let response = http.get(endpoint).send().unwrap();
+            assert_eq!(response.status().as_u16(), 401, "{endpoint}");
+            assert_eq!(
+                response.json::<Value>().unwrap()["error"]["code"],
+                "AUTH_UNAUTHENTICATED"
+            );
+        }
+    }
+    #[test]
+    fn profile_request_uses_public_v3_path_and_bearer_token() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let worker = std::thread::spawn(move || {
@@ -578,7 +623,7 @@ mod tests {
             let mut bytes = [0; 8192];
             let n = stream.read(&mut bytes).unwrap();
             let request = String::from_utf8_lossy(&bytes[..n]);
-            let correct = request.starts_with("GET /api/v3/open/user/me HTTP/1.1\r\n")
+            let correct = request.starts_with("GET /v3/user/me HTTP/1.1\r\n")
                 && request
                     .to_ascii_lowercase()
                     .contains("authorization: bearer account-fixture\r\n");

@@ -1,6 +1,6 @@
 [package]
 name = "galgame-manager"
-version = "0.6.2"
+version = "0.7.0"
 license = "MIT"
 edition = "2021"
 rust-version = "1.98.1"
@@ -14,7 +14,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-nekobox-account-sync-core = { path = "../crates/account-sync-core" }
 tauri = { version = "2", features = ["macos-private-api", "protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "socks", "system-proxy"] }

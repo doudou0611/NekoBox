@@ -64,7 +64,27 @@ try {
           device_id: 'fixture-device',
         });
         let data;
-        if (command === 'get_cloud_sync_config') data = view();
+        if (command === 'list_detached_installations') {
+          data =
+            location.search === '?pending'
+              ? ['a', 'b'].map((id) => ({
+                  id,
+                  title: '待恢复 ' + id,
+                  path: 'C:/fixture/' + id,
+                  folder_name: id,
+                }))
+              : [];
+        } else if (command === 'restore_detached_installation') {
+          data = payload.game_id ?? 'new-game';
+        } else if (command === 'list_games') data = { items: [], total: 0 };
+        else if (
+          command === 'list_collections' ||
+          command === 'get_recommendations'
+        )
+          data = [];
+        else if (command === 'get_home_summary' || command === 'backend_status')
+          data = {};
+        else if (command === 'get_cloud_sync_config') data = view();
         else if (command === 'save_cloud_sync_config') {
           window.syncConfig = structuredClone(payload.config);
           if (payload.secret !== null) window.hasSecret = true;
@@ -112,7 +132,7 @@ try {
     };
   });
 
-  await page.route('**/__library_sync_test', (route) =>
+  await page.route('**/__library_sync_test*', (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: `<html data-theme="light" data-motion="reduced"><head><meta charset="utf-8"></head><body><main id="fixture"></main><script type="module">
@@ -142,15 +162,17 @@ try {
   await page.getByRole('button', { name: /跨设备游戏库同步/ }).click();
 
   const workspace = page.getByLabel('跨设备游戏库同步设置');
-  assert.equal(await page.evaluate(() => window.requests.length), 2);
-  assert.equal(
+  assert.deepEqual(
     await page.evaluate(() =>
-      window.requests.every((request) =>
-        request.command.startsWith('get_cloud_sync_'),
-      ),
+      window.requests.map(({ command }) => command).sort(),
     ),
-    true,
+    [
+      'get_cloud_sync_config',
+      'get_cloud_sync_status',
+      'list_detached_installations',
+    ],
   );
+  assert.equal(await page.getByLabel('待关联的本地安装').count(), 0);
   await page
     .waitForFunction(
       () => {
@@ -552,6 +574,36 @@ try {
         ).length,
     ),
     1,
+  );
+
+  // Offline recovery from old libraries must never require account login.
+  await page.goto(`${base}/__library_sync_test?pending`);
+  await page.getByRole('button', { name: /跨设备游戏库同步/ }).click();
+  await page.evaluate(async () => {
+    const { local } = await import('/src/stores/library.ts');
+    local.records = { existing: { id: 'existing', title: '已有作品' } };
+  });
+  const pending = page.getByLabel('待关联的本地安装');
+  await pending.waitFor();
+  const link = pending.getByRole('button', { name: '重新关联' }).first();
+  assert(await link.isDisabled());
+  await pending.getByRole('combobox').first().selectOption('existing');
+  await link.click();
+  await pending
+    .getByText('待恢复 a', { exact: true })
+    .waitFor({ state: 'detached' });
+  await pending.getByRole('button', { name: '作为独立作品导入' }).click();
+  await pending.waitFor({ state: 'detached' });
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.requests
+        .filter(({ command }) => command === 'restore_detached_installation')
+        .map(({ payload }) => payload),
+    ),
+    [
+      { installation_id: 'a', game_id: 'existing' },
+      { installation_id: 'b', game_id: null },
+    ],
   );
 
   assert.deepEqual(errors, []);

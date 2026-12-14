@@ -19,6 +19,12 @@ pub fn require_true<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, 
     }
 }
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreDetachedInstallationRequest {
+    pub installation_id: String,
+    pub game_id: Option<String>,
+}
+#[derive(Debug, Deserialize)]
 pub struct TaskIdRequest {
     pub task_id: String,
 }

@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import NekoBoxAccount from './NekoBoxAccount.vue';
-import { nekoboxAccount } from '../stores/nekoboxAccount';
 import BangumiLogin from './BangumiLogin.vue';
 import HikariFieldLogin from './HikariFieldLogin.vue';
 import NextMoeLogin from './NextMoeLogin.vue';
@@ -10,7 +8,6 @@ import { nextmoeAccount } from '../stores/nextmoeAccount';
 import AccountCard from './account/AccountCard.vue';
 import { hikariField, loadHikariField } from '../stores/hikariField';
 const accountProviders = [
-  'nekobox',
   'bangumi',
   'hikarinagi',
   'hikarifield',
@@ -123,20 +120,21 @@ function selectTab(value: AccountProvider) {
 function onTabKey(event: KeyboardEvent) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
-  const index = accountProviders.indexOf(tab.value);
+  const controls = Array.from(
+    (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+      '[role="tab"]',
+    ),
+  );
+  const index = controls.indexOf(document.activeElement as HTMLButtonElement);
   const next =
     event.key === 'Home'
       ? 0
       : event.key === 'End'
-        ? accountProviders.length - 1
-        : (index +
-            (event.key === 'ArrowRight' ? 1 : -1) +
-            accountProviders.length) %
-          accountProviders.length;
-  tab.value = accountProviders[next]!;
-  void nextTick(() =>
-    document.getElementById(`account-tab-${tab.value}`)?.focus(),
-  );
+        ? controls.length - 1
+        : (index + (event.key === 'ArrowRight' ? 1 : -1) + controls.length) %
+          controls.length;
+  controls[next]?.click();
+  void nextTick(() => controls[next]?.focus());
 }
 function upload() {
   confirm_sync.value = false;
@@ -191,7 +189,7 @@ onUnmounted(() => {
     <div
       class="account-tabs"
       role="tablist"
-      aria-label="资料账户"
+      aria-label="第三方账户"
       @keydown="onTabKey"
     >
       <span
@@ -200,42 +198,36 @@ onUnmounted(() => {
         :style="{
           transform: `translateX(${accountProviders.indexOf(tab) * 100}%)`,
         }"
-      ></span
-      ><button
+      ></span>
+      <button
         v-for="provider in accountProviders"
         :id="`account-tab-${provider}`"
         :key="provider"
-        role="tab"
         type="button"
+        role="tab"
         :aria-selected="tab === provider"
         :aria-controls="`account-panel-${provider}`"
         :tabindex="tab === provider ? 0 : -1"
         @click="selectTab(provider)"
       >
         {{
-          provider === 'nekobox'
-            ? 'NekoBox'
-            : provider === 'bangumi'
-              ? 'Bangumi'
-              : provider === 'hikarinagi'
-                ? 'Hikarinagi'
-                : provider === 'hikarifield'
-                  ? 'HIKARI FIELD'
-                  : 'NextMoe'
-        }}<span
+          {
+            bangumi: 'Bangumi',
+            hikarinagi: 'Hikarinagi',
+            hikarifield: 'HIKARI FIELD',
+            nextmoe: 'NextMoe',
+          }[provider]
+        }}
+        <span
           class="account-status-dot"
           :class="{
             connected:
-              provider === 'nekobox'
-                ? Boolean(nekoboxAccount.view?.user)
-                : (provider === 'bangumi'
-                    ? bangumi
-                    : provider === 'hikarinagi'
-                      ? hikariAccount
-                      : provider === 'hikarifield'
-                        ? hikariField
-                        : nextmoeAccount
-                  ).account.status === 'authenticated',
+              {
+                bangumi,
+                hikarinagi: hikariAccount,
+                hikarifield: hikariField,
+                nextmoe: nextmoeAccount,
+              }[provider].account.status === 'authenticated',
           }"
         ></span>
       </button>
@@ -253,9 +245,8 @@ onUnmounted(() => {
           role="tabpanel"
           :aria-labelledby="`account-tab-${tab}`"
         >
-          <NekoBoxAccount v-if="tab === 'nekobox'" />
           <BangumiLogin
-            v-else-if="tab === 'bangumi'"
+            v-if="tab === 'bangumi'"
             embedded
             :locked="accountSync.busy"
           />
@@ -426,6 +417,9 @@ onUnmounted(() => {
                 成功 {{ accountSync.results[tab]!.synced }} 项 · 失败
                 {{ accountSync.results[tab]!.failed }} 项 · 跳过
                 {{ accountSync.results[tab]!.skipped }} 项
+              </p>
+              <p v-if="accountSync.results[tab]!.failed">
+                {{ accountSync.results[tab]!.message }}
               </p>
               <details v-if="accountSync.results[tab]!.failures.length">
                 <summary>查看失败原因</summary>

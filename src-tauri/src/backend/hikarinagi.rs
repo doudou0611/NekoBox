@@ -2,13 +2,12 @@
 //!
 //! User-authorized application identity is bundled. Personal account credentials
 //! live in the native vault and are never exposed in metadata responses.
-use super::*;
+use super::{hikarinagi_app::TOKEN_URL, *};
 use reqwest::{blocking::Client, header};
 use serde_json::Value;
 use std::time::Duration;
 
 const API_BASE: &str = "https://api.hikarinagi.org/v3";
-const TOKEN_URL: &str = "https://id.hikarinagi.org/oidc/token";
 const USER_AGENT: &str = "GalgameManager/0.1 (Hikarinagi metadata; local desktop app)";
 
 fn oauth_error(status: u16, code: Option<&str>) -> ServiceError {

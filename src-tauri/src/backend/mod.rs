@@ -37,7 +37,6 @@ pub mod metadata_search;
 pub mod metadata_sources;
 pub(crate) mod metadata_text;
 pub mod mixed;
-pub mod nekobox_account;
 pub mod network;
 pub mod nextmoe_access;
 pub mod nextmoe_account;
@@ -614,6 +613,7 @@ impl Backend {
         backend.recover_cloud_saves()?;
         backend.recover_save_restore()?;
         application_backup::recover(&backend)?;
+        backend.retire_legacy_account()?;
         // Recovery may roll the database back to a safety snapshot. Reload
         // scope-bound status after the final database image is in place.
         backend.cloud_sync = Arc::new({
@@ -623,6 +623,25 @@ impl Backend {
         #[cfg(not(test))]
         network::configure(app_settings::get(&backend)?);
         Ok(backend)
+    }
+    // Clean the active library only, after any startup recovery has finished.
+    fn retire_legacy_account(&self) -> Result<()> {
+        let pending = self.database()?.retire_legacy_account()?;
+        if pending {
+            #[cfg(not(test))]
+            {
+                use credential::{NativeVault, Vault};
+                if NativeVault::new(self, "dev.galgame.manager.nekobox_account.refresh")
+                    .and_then(|vault| vault.delete())
+                    .is_err()
+                {
+                    eprintln!("旧版账号凭据清理未完成，下次启动时重试。");
+                    return Ok(());
+                }
+            }
+            self.database()?.finish_account_cleanup()?;
+        }
+        Ok(())
     }
     pub fn database(&self) -> Result<std::sync::MutexGuard<'_, Database>> {
         self.ensure_search_active()?;

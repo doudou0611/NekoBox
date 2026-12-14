@@ -155,7 +155,7 @@ src-tauri/target/x86_64-pc-windows-msvc/release/
 src-tauri/target/aarch64-pc-windows-msvc/release/
 ```
 
-可执行文件为 `NekoBox.exe`，NSIS 安装包位于各自的 `bundle/nsis/` 子目录。非 Windows 环境交叉构建还需配置 `cargo-xwin` 等工具，不能只安装 Rust 目标后直接构建。
+可执行文件为 `NekoBox.exe`，NSIS 安装包位于各自的 `bundle/nsis/` 子目录。非 Windows 环境交叉构建还需配置 `cargo-xwin` 等工具。使用本地工具链时可用 `XWIN_CACHE_DIR` 指定不含空格的 SDK 缓存目录。在 macOS 上，如果项目路径含空格，默认使用 `~/Library/Caches/NekoBox/xwin`。
 
 构建脚本会先生成第三方授权声明，再将安装包、包含授权文件的便携包及 `SHA256SUMS.txt` 整理到 `.tools/releases/v版本号/`。授权声明生成需要安装前端依赖，并能访问上游授权文件；可单独运行 `pnpm release:licenses`。
 
@@ -172,6 +172,8 @@ src-tauri/target/aarch64-pc-windows-msvc/release/
 `latest.json` 包含版本、说明、日期和 `windows-x86_64` / `windows-aarch64` 的下载地址与签名**内容**，下载地址固定到对应版本标签。可在构建或生成清单前设置 `NEKOBOX_RELEASE_NOTES_PATH` 指向更新说明文件，写入清单。软件只检查正式版本，不自动下载或强制安装；缺少清单的旧 Release 会提供手动更新入口。
 
 更新签名用于验证应用更新包，与 Windows Authenticode 证书不同。
+
+GitHub API 限流时，客户端通过本仓库的正式发布页核对版本，仅提供发布页入口。待接口恢复后可以重新检查并使用签名更新。
 
 ### 代码检查
 

@@ -547,6 +547,7 @@ fn parse_endpoint(value: &str, allow_path: bool) -> Result<Url> {
     {
         return Err(invalid("云同步服务地址无效。"));
     }
+    super::super::network::require_secure_storage(&url)?;
     Ok(url)
 }
 

@@ -17,3 +17,6 @@ coverage/
 
 # Shared hosted-account protocol build output.
 crates/*/target/
+
+# Local Codex MCP configuration is machine-specific.
+/.codex/config.toml

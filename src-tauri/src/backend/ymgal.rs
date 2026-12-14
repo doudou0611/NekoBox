@@ -188,18 +188,21 @@ pub fn search(b: &Backend, q: &SearchMetadataRequest) -> Result<Vec<MetadataCand
     if cfg!(test) {
         return Ok(vec![]);
     }
+    search_archive(b, q.query.trim())
+}
+pub(super) fn search_archive(b: &Backend, query: &str) -> Result<Vec<MetadataCandidate>> {
     candidates(
         &get(
             b,
             "/open/archive/search-game",
             &[
-                ("keyword", q.query.trim()),
+                ("keyword", query),
                 ("pageNum", "1"),
                 ("pageSize", "20"),
                 ("mode", "list"),
             ],
         )?,
-        &q.query,
+        query,
     )
 }
 fn fields(data: &Value) -> Result<Vec<(String, String)>> {

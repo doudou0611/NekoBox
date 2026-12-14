@@ -125,7 +125,7 @@ try {
                   skipped: 2,
                   failed: 1,
                   failures: [{ title: '测试作品', message: '隔离服务失败' }],
-                  message: '同步已结束',
+                  message: '平台暂时限制请求频率，本轮同步已停止。',
                 }),
               ),
             );
@@ -166,7 +166,18 @@ try {
   );
   assert.equal(await page.getByRole('tabpanel').count(), 1);
   assert.equal(await page.getByRole('dialog').count(), 1);
-  checks += 3;
+  assert.deepEqual(
+    await page
+      .getByRole('tab')
+      .evaluateAll((tabs) => tabs.map((tab) => tab.id)),
+    [
+      'account-tab-bangumi',
+      'account-tab-hikarinagi',
+      'account-tab-hikarifield',
+      'account-tab-nextmoe',
+    ],
+  );
+  checks += 4;
   await page.getByRole('tab', { name: 'Bangumi' }).focus();
   await page.keyboard.press('ArrowRight');
   await page
@@ -264,10 +275,13 @@ try {
   await page
     .getByText('成功 1 项 · 失败 1 项 · 跳过 2 项', { exact: true })
     .waitFor();
+  await page
+    .getByText('平台暂时限制请求频率，本轮同步已停止。', { exact: true })
+    .waitFor();
   await page.getByText('查看失败原因', { exact: true }).click();
   await page.getByText('测试作品：隔离服务失败', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.fixtureOperations.length), 1);
-  checks += 2;
+  checks += 3;
   await mkdir('.tools/account-evidence', { recursive: true });
   await page.screenshot({
     path: '.tools/account-evidence/hikarinagi-desktop.png',

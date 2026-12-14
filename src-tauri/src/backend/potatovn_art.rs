@@ -171,11 +171,21 @@ mod tests {
     fn live_banner_download_and_offline_reuse() {
         let root = std::env::temp_dir().join(format!("potatovn-live-{}", id()));
         let b = Backend::open(root.clone()).unwrap();
-        let result = fetch(&b, "v31813", true);
-        let art = result.as_ref().unwrap().as_ref().expect("banner");
-        assert!(showroom_art::usable(&b, &art.path));
-        assert_eq!(fetch(&b, "v31813", false).unwrap().unwrap().path, art.path);
+        let scope = metadata_sources::source_scope(&b, "potatovn").unwrap();
+        let result = fetch(&scope, "v31813", true).map(|art| {
+            let art = art.expect("banner");
+            assert!(showroom_art::usable(&b, &art.path));
+            assert_eq!(
+                fetch_with(&b, "v31813", false, |_, _| panic!("cache miss"))
+                    .unwrap()
+                    .unwrap()
+                    .path,
+                art.path
+            );
+        });
+        drop(scope);
         drop(b);
         std::fs::remove_dir_all(root).unwrap();
+        result.unwrap();
     }
 }

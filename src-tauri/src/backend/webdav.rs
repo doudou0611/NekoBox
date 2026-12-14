@@ -37,6 +37,7 @@ pub fn base(c: &Config) -> Result<reqwest::Url> {
     {
         return Err(invalid("WebDAV 地址只接受不含账号的 HTTP/HTTPS 地址。"));
     }
+    super::network::require_secure_storage(&url)?;
     let prefix = url.path().trim_end_matches('/').to_owned();
     url.set_path(&format!("{prefix}/"));
     let parts = c.webdav_directory.trim_matches('/');

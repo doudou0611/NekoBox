@@ -207,7 +207,8 @@ pub(crate) fn source_scope(b: &Backend, provider: &str) -> Result<Backend> {
                 .then(|| config.source_timeouts.values().copied().max())
                 .flatten()
         })
-        .unwrap_or(15);
+        // Banners are multi-megabyte PNGs, unlike catalog JSON.
+        .unwrap_or(if provider == "potatovn" { 45 } else { 15 });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     scope.metadata_deadline = Some(
         b.metadata_deadline

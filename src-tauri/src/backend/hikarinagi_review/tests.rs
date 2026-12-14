@@ -207,6 +207,23 @@ fn record_conflicts_and_rebindings_never_write() {
     );
 }
 #[test]
+fn planned_games_cannot_be_rated_or_silently_marked_as_played() {
+    let f = Fixture::new();
+    let mut record = old();
+    record["rate"] = Value::Null;
+    record["status"] = json!("PLAN");
+    let error = submit_with(
+        &f.backend,
+        f.request(),
+        token,
+        |_, _| Ok(Some(record)),
+        |_, _, _| panic!("PLAN must not submit"),
+    )
+    .unwrap_err();
+    assert_eq!(error.0, ErrorCode::InvalidRequest);
+    assert!(error.1.contains("想玩"));
+}
+#[test]
 fn submissions_preserve_other_remote_fields_and_public_snapshot() {
     let f = Fixture::new();
     let wall = json!({"remote_id":"897","source_url":"https://www.hikarinagi.org/galgames/897/rates","average":8.2,"rated_count":9,"distribution":[],"status_counts":{"completed":0,"going":0,"on_hold":0,"dropped":0},"keywords":[],"fetched_at":"2026-10-03T01:00:00Z","cached":false,"stale":false,"message":null});
@@ -230,20 +247,7 @@ fn submissions_preserve_other_remote_fields_and_public_snapshot() {
         |id, token, data| {
             assert_eq!(id, "897");
             assert_eq!(token, "account-fixture");
-            for field in [
-                "status",
-                "status_private",
-                "is_spoiler",
-                "rate_scenario",
-                "rate_direction",
-                "rate_music",
-                "rate_visual",
-                "rate_character",
-                "rate_system",
-                "time_to_finish_minutes",
-            ] {
-                assert_eq!(data[field], old()[field]);
-            }
+            assert_eq!(data.as_object().unwrap().len(), 2);
             assert_eq!(data["rate"], 8);
             assert_eq!(data["rate_content"], "新评论\n第二行");
             assert!(data.get("id").is_none());
@@ -327,9 +331,9 @@ fn new_review_and_malformed_receipts_are_distinguished() {
 }
 #[test]
 fn official_path_and_bearer_put_are_exercised_with_an_isolated_http_server() {
-    let official = reqwest::Url::parse(&url("897")).unwrap();
+    let official = reqwest::Url::parse(&hikarinagi_account::rating_url("897")).unwrap();
     assert_eq!(official.host_str(), Some("api.hikarinagi.org"));
-    assert_eq!(official.path(), "/api/v3/open/user/me/rates/galgames/897");
+    assert_eq!(official.path(), "/v3/user/me/rates/galgames/897");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
@@ -360,9 +364,9 @@ fn official_path_and_bearer_put_are_exercised_with_an_isolated_http_server() {
                 }
             }
             let request = String::from_utf8(bytes).unwrap();
-            assert!(request.starts_with(&format!(
-                "{method} /api/v3/open/user/me/rates/galgames/897 HTTP/1.1"
-            )));
+            assert!(
+                request.starts_with(&format!("{method} /v3/user/me/rates/galgames/897 HTTP/1.1"))
+            );
             assert!(request
                 .to_ascii_lowercase()
                 .contains("authorization: bearer account-fixture\r\n"));

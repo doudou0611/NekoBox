@@ -45,24 +45,22 @@ fn payload(provider: &str, game: &GameDetail, previous: &Value) -> Result<Value>
         }
         return Ok(data);
     }
-    let mut data = serde_json::Map::new();
-    for field in [
-        "rate",
-        "rate_scenario",
-        "rate_direction",
-        "rate_music",
-        "rate_visual",
-        "rate_character",
-        "rate_system",
-        "rate_content",
-        "is_spoiler",
-        "status_private",
-        "time_to_finish_minutes",
-    ] {
-        if let Some(value) = previous.get(field) {
-            data.insert(field.into(), value.clone());
-        }
+    // v3 only changes supplied fields. Never echo a possibly stale review,
+    // dimension score or visibility flag from the preliminary GET.
+    if status == 1
+        && (rating.is_some()
+            || previous.as_object().is_some_and(|fields| {
+                fields.iter().any(|(key, value)| {
+                    (key == "rate" || key.starts_with("rate_") && key != "rate_content")
+                        && value.is_number()
+                })
+            }))
+    {
+        return Err(invalid(
+            "Hikarinagi 的“想玩”状态不支持评分。请核对游玩状态和评分后重试。",
+        ));
     }
+    let mut data = serde_json::Map::new();
     if previous.is_null() {
         data.insert("status_private".into(), json!(true));
     }
@@ -136,10 +134,7 @@ fn send_one(
             ));
         }
     } else {
-        let url = format!(
-            "{}/rates/galgames/{remote}",
-            super::hikarinagi_account::USER_API_BASE
-        );
+        let url = super::hikarinagi_account::rating_url(&remote.to_string());
         let response = client.get(&url).bearer_auth(token).send().map_err(|_| {
             ServiceError(
                 ErrorCode::NetworkUnavailable,
@@ -191,7 +186,8 @@ fn run_with(
             "本轮上传已结束，请查看游玩状态、评分与通关耗时的成功、失败与跳过数量。"
         },
     };
-    for (game, remote) in games {
+    let mut games = games.into_iter();
+    while let Some((game, remote)) = games.next() {
         if game.summary.status == GameStatus::PendingConfirmation {
             report.skipped += 1;
             continue;
@@ -206,6 +202,13 @@ fn run_with(
                         title: game.summary.title.clone(),
                         message: e.1,
                     });
+                }
+                // The quota is shared across works. Do not retry uploads or
+                // continue issuing requests for the rest of this batch.
+                if e.0 == ErrorCode::RateLimited {
+                    report.skipped += games.len();
+                    report.message = "平台暂时限制请求频率，本轮同步已停止。未处理的作品已计入跳过，请稍后重试。";
+                    break;
                 }
             }
         }
@@ -278,6 +281,51 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn rate_limit_stops_the_batch_and_counts_unattempted_games() {
+        let root = std::env::temp_dir().join(format!("gm-account-sync-{}", id()));
+        let b = Backend::open(root.clone()).unwrap();
+        for remote in ["123", "456", "789"] {
+            let mut db = b.database().unwrap();
+            let gid = db
+                .import_installation(
+                    &format!("C:/sync/{remote}"),
+                    remote,
+                    None,
+                    crate::domain::protocol::InstallSource::Manual,
+                    &[],
+                    remote,
+                )
+                .unwrap();
+            db.apply_remote_fields(
+                &gid,
+                "hikarinagi",
+                remote,
+                &[("title".into(), remote.into())],
+                &[],
+                &now(),
+                true,
+            )
+            .unwrap();
+            db.update_game(&crate::backend::types::UpdateGameRequest {
+                game_id: gid,
+                title: remote.into(),
+                status: GameStatus::Playing,
+                favorite: false,
+                hidden: false,
+                user_rating: None,
+            })
+            .unwrap();
+        }
+        let report = run_with(&b, "hikarinagi", |_, _| {
+            Err(ServiceError(ErrorCode::RateLimited, "限流"))
+        })
+        .unwrap();
+        assert_eq!((report.processed, report.failed, report.skipped), (1, 1, 2));
+        assert!(report.message.contains("已停止"));
+        drop(b);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn bound_games_preserve_reviews_and_report_actual_failures() {
         let root = std::env::temp_dir().join(format!("gm-account-sync-{}", id()));
         let b = Backend::open(root.clone()).unwrap();
@@ -319,13 +367,22 @@ mod tests {
             .unwrap();
         game.summary.status = GameStatus::NotStarted;
         let previous = json!({"rate_content":"keep review","status_private":true,"rate_visual":9,"time_to_finish_minutes":500});
+        assert!(payload("hikarinagi", &game, &previous).is_err());
+        assert_eq!(
+            payload("hikarinagi", &game, &Value::Null).unwrap(),
+            json!({"status":"PLAN","status_private":true})
+        );
+        game.summary.user_rating = Some(8.4);
+        assert!(payload("hikarinagi", &game, &Value::Null).is_err());
+        assert_eq!(payload("bangumi", &game, &Value::Null).unwrap()["rate"], 8);
+        game.summary.status = GameStatus::Playing;
         let data = payload("hikarinagi", &game, &previous).unwrap();
-        assert_eq!(data["rate_content"], "keep review");
-        assert_eq!(data["rate_visual"], 9);
-        assert_eq!(data["time_to_finish_minutes"], 500);
-        assert_eq!(data["status"], "PLAN");
-        assert!(data.get("title").is_none());
-        assert!(data.get("directory").is_none());
+        assert_eq!(data, json!({"status":"GOING","rate":8.4}));
+        game.summary.user_rating = None;
+        assert_eq!(
+            payload("hikarinagi", &game, &previous).unwrap(),
+            json!({"status":"GOING"})
+        );
         game.summary.status = GameStatus::Completed;
         game.summary.total_playtime_seconds = 3660;
         game.summary.user_rating = Some(8.4);

@@ -365,27 +365,6 @@ struct SupplementalShadow {
     links: BTreeMap<String, String>,
 }
 
-pub(super) fn apply_hosted_transaction(
-    tx: &rusqlite::Transaction<'_>,
-    scope: &str,
-    device: &str,
-    name: &str,
-    snapshot: &SupplementalExtensionSnapshot,
-) -> Result<()> {
-    snapshot.validate()?;
-    let mut state = load_state(tx, scope, device, name)?;
-    apply_extension_snapshot(tx, snapshot)?;
-    state.shadow = shadow_from_projection(&capture(tx)?);
-    state.snapshot = snapshot.clone();
-    for document in state.snapshot.documents.values() {
-        state.clock = state.clock.max(document.version.counter);
-    }
-    for link in state.snapshot.links.values() {
-        state.clock = state.clock.max(link.version.counter);
-    }
-    save_state(tx, &state)
-}
-
 impl Database {
     /// Capture local source changes and return this device's complete extension
     /// view before any attachment transfer starts.

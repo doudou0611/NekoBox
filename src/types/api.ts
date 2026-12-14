@@ -1,4 +1,3 @@
-import type { NekoBoxAction } from './nekoboxAccount';
 import type {
   CatalogReviewsSnapshot,
   CatalogCharacterResponse,
@@ -177,7 +176,11 @@ export interface SteamImportResult {
 }
 /** Actual implementation status is tracked in shared/protocol.json. */
 export interface CommandPayloads {
-  nekobox_account_action: NekoBoxAction;
+  list_detached_installations: Record<string, never>;
+  restore_detached_installation: {
+    installation_id: string;
+    game_id: string | null;
+  };
   add_play_session: {
     entry_id: string;
     game_id: string;
@@ -493,7 +496,13 @@ export interface CommandPayloads {
   delete_save_snapshot: { snapshot_id: string; confirmed: true };
 }
 export interface CommandResults {
-  nekobox_account_action: unknown;
+  list_detached_installations: {
+    id: string;
+    title: string;
+    folder_name: string;
+    path: string;
+  }[];
+  restore_detached_installation: string;
   add_play_session: PlaySession;
   preview_relocation: RelocationPreview;
   confirm_relocation: number;
@@ -701,7 +710,8 @@ export interface CommandResults {
   open_external_source: boolean;
 }
 export const IMPLEMENTED_COMMANDS = [
-  'nekobox_account_action',
+  'list_detached_installations',
+  'restore_detached_installation',
   'add_play_session',
   'preview_relocation',
   'confirm_relocation',

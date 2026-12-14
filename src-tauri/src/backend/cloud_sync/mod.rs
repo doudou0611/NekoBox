@@ -492,11 +492,6 @@ pub fn save_config(backend: &Backend, request: SaveConfig) -> Result<View> {
 
 fn save_config_locked(backend: &Backend, request: SaveConfig) -> Result<View> {
     let config = normalize_config(request.config)?;
-    if config.enabled && super::nekobox_account::hosted_mode_enabled(backend)? {
-        return Err(super::invalid(
-            "请先退出 NekoBox 账号同步，再启用自定义存储同步。",
-        ));
-    }
     let old = load_config(backend).ok();
     let old_scope = old.as_ref().map(|old| storage_scope(&old.storage));
     validate_ready_config(&config)?;
@@ -609,11 +604,6 @@ fn sync_locked(
     app: Option<&tauri::AppHandle>,
 ) -> Result<SyncReport> {
     let config = load_config(backend)?;
-    if super::nekobox_account::hosted_mode_enabled(backend)? {
-        return Err(super::invalid(
-            "NekoBox 账号同步启用时不能运行自定义存储同步。",
-        ));
-    }
     if !config.enabled {
         return Err(super::invalid("请先启用跨设备同步。"));
     }
@@ -1018,6 +1008,11 @@ fn normalize_config(mut config: Config) -> Result<Config> {
 }
 
 fn validate_ready_config(config: &Config) -> Result<()> {
+    if !config.storage.endpoint.is_empty() {
+        let endpoint = reqwest::Url::parse(&config.storage.endpoint)
+            .map_err(|_| super::invalid("云端地址无效。"))?;
+        super::network::require_secure_storage(&endpoint)?;
+    }
     if config.device_name.is_empty() || config.device_name.chars().count() > 64 {
         return Err(super::invalid("设备名称应为 1～64 个字符。"));
     }
@@ -1363,6 +1358,12 @@ fn restore_secret(vault: &dyn Vault, previous: Option<String>) -> Result<()> {
 }
 
 fn public_error(error: &ServiceError) -> &'static str {
+    if error.1.contains("云同步快照版本不受支持")
+        || error.1.contains("云同步记录标识冲突")
+        || error.1.contains("云同步快照")
+    {
+        return "云端快照与当前统一数据库投影不兼容，请先升级所有设备后重试；本机资料未删除。";
+    }
     match error.0 {
         ErrorCode::NetworkUnavailable => "无法连接云端，待同步变更已保留。",
         ErrorCode::PermissionDenied

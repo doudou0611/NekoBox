@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { homedir } from 'node:os';
 import { writeReleaseChecksums } from './release-update.mjs';
 import { spawnSync } from 'node:child_process';
 
@@ -31,6 +32,21 @@ const binaryDirectory = resolve(
   'release',
 );
 const exe = readFileSync(join(binaryDirectory, `${productName}.exe`));
+for (const directory of [root, homedir()]) {
+  for (const path of [
+    directory.replaceAll('\\', '/'),
+    directory.replaceAll('/', '\\'),
+  ]) {
+    if (
+      ['utf8', 'utf16le'].some((encoding) =>
+        exe.includes(Buffer.from(path, encoding)),
+      )
+    )
+      throw Error(
+        '发行程序包含构建机器绝对路径，请启用 Rust/C 路径映射后重新构建。',
+      );
+  }
+}
 const pe = exe.readUInt32LE(0x3c);
 if (
   exe.toString('ascii', pe, pe + 4) !== 'PE\0\0' ||

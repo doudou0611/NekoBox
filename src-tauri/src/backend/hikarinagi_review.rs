@@ -100,32 +100,6 @@ fn parse(value: &Value) -> Result<Review> {
         updated_at: updated_at.into(),
     })
 }
-fn payload(request: &SubmitRequest, previous: Option<&Value>) -> Value {
-    let mut value = json!({"rate":request.score,"rate_content":request.comment.trim()});
-    // Keep the user's existing remote status, visibility, spoilers and dimensions.
-    if let Some(previous) = previous {
-        for field in [
-            "status",
-            "status_private",
-            "is_spoiler",
-            "rate_scenario",
-            "rate_direction",
-            "rate_music",
-            "rate_visual",
-            "rate_character",
-            "rate_system",
-            "time_to_finish_minutes",
-        ] {
-            if let Some(existing) = previous.get(field) {
-                value[field] = existing.clone();
-            }
-        }
-    }
-    value
-}
-fn url(id: &str) -> String {
-    format!("{}/rates/galgames/{id}", hikarinagi_account::USER_API_BASE)
-}
 fn read_at(client: &Client, url: &str, token: &str) -> Result<Option<Value>> {
     let response = client.get(url).bearer_auth(token).send().map_err(|_| {
         ServiceError(
@@ -158,7 +132,13 @@ pub fn get(backend: &Backend, request: GetRequest) -> Result<GetResponse> {
         backend,
         request,
         || hikarinagi_account::token(backend),
-        |id, token| read_at(&hikarinagi_account::client()?, &url(id), token),
+        |id, token| {
+            read_at(
+                &hikarinagi_account::client()?,
+                &hikarinagi_account::rating_url(id),
+                token,
+            )
+        },
     )
 }
 fn get_with(
@@ -192,8 +172,8 @@ pub fn submit(backend: &Backend, request: SubmitRequest) -> Result<SubmitRespons
         backend,
         request,
         || hikarinagi_account::token(backend),
-        |id, token| read_at(&client, &url(id), token),
-        |id, token, data| write_at(&client, &url(id), token, data),
+        |id, token| read_at(&client, &hikarinagi_account::rating_url(id), token),
+        |id, token, data| write_at(&client, &hikarinagi_account::rating_url(id), token, data),
     )
 }
 fn submit_with(
@@ -235,7 +215,19 @@ fn submit_with(
             "作品绑定已变化，请重新打开评分窗口。",
         ));
     }
-    let result = write(&id, &token, &payload(&request, previous.as_ref()))?;
+    if previous
+        .as_ref()
+        .and_then(|v| v.get("status"))
+        .and_then(Value::as_str)
+        == Some("PLAN")
+    {
+        return Err(invalid(
+            "Hikarinagi 的“想玩”状态不支持评分。请先修改网站上的游玩状态。",
+        ));
+    }
+    // Omitted fields are preserved by v3, including privacy and dimensions.
+    let payload = json!({"rate":request.score,"rate_content":request.comment.trim()});
+    let result = write(&id, &token, &payload)?;
     let review = parse(&result)?;
     if review.score != Some(f64::from(request.score)) {
         return Err(ServiceError(
